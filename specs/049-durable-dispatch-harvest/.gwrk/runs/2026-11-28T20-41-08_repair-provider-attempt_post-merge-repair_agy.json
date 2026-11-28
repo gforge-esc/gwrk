@@ -1,0 +1,23 @@
+{
+  "runId": "agy-harvest-baseline-green",
+  "feature": "049-durable-dispatch-harvest",
+  "phase": "post-merge-repair",
+  "command": "repair-provider-attempt",
+  "agent": "agy",
+  "model": "claude-sonnet-5-5-high",
+  "startedAt": "2026-11-28T20:41:08.200053Z",
+  "finishedAt": "2026-11-28T20:41:13.200053Z",
+  "durationS": 5,
+  "exitCode": 1,
+  "attempt": 2,
+  "reviewVerdict": null,
+  "filesChanged": 0,
+  "linesAdded": 0,
+  "linesDeleted": 0,
+  "gitCommit": "e4aab6b2a4c3285a2e82acd38f89f44dcda8d9ae",
+  "gitBranch": "codex/harvest-enrollment-baseline-nov28",
+  "digest": [],
+  "tokensIn": 0,
+  "tokensOut": 0,
+  "verification": "Provider quota rejection before code changes. No fallback provider used."
+}
