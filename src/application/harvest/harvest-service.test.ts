@@ -1510,4 +1510,281 @@ describe("DurableHarvestService", () => {
       }),
     );
   });
+
+  describe("historical harvest replay on new enrollment baseline", () => {
+    it("first poll on newly enrolled repository does not execute gates or send completion notices for merges before enrollment", async () => {
+      const harness = createHarness();
+      vi.mocked(harness.github.listTerminalPullRequests).mockResolvedValueOnce([
+        prFact({
+          prNumber: 40,
+          merged: true,
+          mergedAt: "2026-11-17T22:00:00.000Z",
+          closedAt: "2026-11-17T22:00:00.000Z",
+        }),
+        prFact({
+          prNumber: 41,
+          merged: true,
+          mergedAt: "2026-11-17T23:00:00.000Z",
+          closedAt: "2026-11-17T23:00:00.000Z",
+        }),
+        prFact({
+          prNumber: 42,
+          merged: false,
+          mergeCommitSha: null,
+          mergedAt: null,
+          closedAt: "2026-11-17T23:30:00.000Z",
+        }),
+      ]);
+
+      const polled = await harness.service.pollProject(
+        alphaProject,
+        "poller-1",
+      );
+
+      expect(harness.executor.verifyGatesAtCheckout).not.toHaveBeenCalled();
+      expect(harness.notify).not.toHaveBeenCalled();
+      expect(harness.github.listTerminalPullRequests).toHaveBeenCalledWith(
+        expect.objectContaining({
+          sinceIso: alphaProject.createdAt,
+        }),
+      );
+      expect(polled).toHaveLength(0);
+      const outboxCount = db
+        .prepare(
+          "SELECT COUNT(*) AS count FROM notification_outbox WHERE project_id = ?",
+        )
+        .get(alphaProject.projectId) as { count: number };
+      expect(outboxCount.count).toBe(0);
+    });
+
+    it("preserves recovery of post-enrollment offline merges when poller starts later", async () => {
+      const harness = createHarness();
+      vi.mocked(harness.github.listTerminalPullRequests).mockResolvedValueOnce([
+        prFact({
+          prNumber: 43,
+          merged: true,
+          mergedAt: "2026-11-18T00:30:00.000Z",
+          closedAt: "2026-11-18T00:30:00.000Z",
+        }),
+      ]);
+
+      const polled = await harness.service.pollProject(
+        alphaProject,
+        "poller-1",
+      );
+
+      expect(polled).toHaveLength(1);
+      expect(polled[0].status).toBe("completed");
+      expect(harness.executor.verifyGatesAtCheckout).toHaveBeenCalledTimes(1);
+      expect(harness.notify).toHaveBeenCalledTimes(1);
+      expect(
+        harness.store.getHarvestCursor(alphaProject.projectId),
+      ).toMatchObject({
+        lastTerminalAt: "2026-11-18T00:30:00.000Z",
+        lastPrNumber: 43,
+        lastError: null,
+      });
+    });
+
+    it("preserves already accepted operations across enrollment and poller convergence", async () => {
+      const harness = createHarness();
+      const signed = signWebhook(
+        prWebhookPayload({
+          prNumber: 44,
+          mergedAt: "2026-11-18T00:10:00.000Z",
+        }),
+      );
+      const firstWebhook = await harness.service.ingestWebhook({
+        deliveryId: "del-44",
+        eventType: "pull_request",
+        ...signed,
+        webhookSecret: SECRET,
+      });
+      expect(firstWebhook.accepted).toBe(true);
+
+      await harness.service.resumeIncomplete("runner-1");
+      expect(harness.executor.verifyGatesAtCheckout).toHaveBeenCalledTimes(1);
+      expect(harness.notify).toHaveBeenCalledTimes(1);
+
+      vi.mocked(harness.github.listTerminalPullRequests).mockResolvedValueOnce([
+        prFact({
+          prNumber: 44,
+          merged: true,
+          mergedAt: "2026-11-18T00:10:00.000Z",
+        }),
+      ]);
+
+      const polled = await harness.service.pollProject(
+        alphaProject,
+        "poller-1",
+      );
+      expect(polled).toHaveLength(1);
+      expect(polled[0].deduplicatedWork).toBe(true);
+      expect(harness.executor.verifyGatesAtCheckout).toHaveBeenCalledTimes(1);
+      expect(harness.notify).toHaveBeenCalledTimes(1);
+    });
+
+    it("preserves project isolation so historical replay policy is scoped per project", async () => {
+      const harness = createHarness();
+      const betaLate: EnrolledProject = {
+        ...betaProject,
+        createdAt: "2026-11-18T02:00:00.000Z",
+        updatedAt: "2026-11-18T02:00:00.000Z",
+      };
+      harness.registry.enrollProject(betaLate);
+
+      vi.mocked(harness.github.listTerminalPullRequests)
+        .mockResolvedValueOnce([
+          prFact({
+            repoSlug: "acme/alpha",
+            prNumber: 50,
+            merged: true,
+            mergedAt: "2026-11-18T01:00:00.000Z",
+          }),
+        ])
+        .mockResolvedValueOnce([
+          prFact({
+            repoSlug: "acme/beta",
+            prNumber: 60,
+            merged: true,
+            mergedAt: "2026-11-18T01:00:00.000Z",
+          }),
+        ]);
+
+      const alphaPolled = await harness.service.pollProject(
+        alphaProject,
+        "poller-alpha",
+      );
+      expect(alphaPolled).toHaveLength(1);
+      expect(harness.executor.verifyGatesAtCheckout).toHaveBeenCalledTimes(1);
+      expect(harness.notify).toHaveBeenCalledTimes(1);
+
+      const betaPolled = await harness.service.pollProject(
+        betaLate,
+        "poller-beta",
+      );
+      expect(harness.github.listTerminalPullRequests).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          sinceIso: betaLate.createdAt,
+        }),
+      );
+      expect(betaPolled).toHaveLength(0);
+      expect(harness.executor.verifyGatesAtCheckout).toHaveBeenCalledTimes(1);
+      expect(harness.notify).toHaveBeenCalledTimes(1);
+
+      const betaOutbox = db
+        .prepare(
+          "SELECT COUNT(*) AS count FROM notification_outbox WHERE project_id = ?",
+        )
+        .get(betaLate.projectId) as { count: number };
+      expect(betaOutbox.count).toBe(0);
+    });
+
+    it("handles same-time events and orders concurrent same-timestamp pull requests deterministically", async () => {
+      const harness = createHarness();
+      const sameTimestamp = "2026-11-18T00:15:00.000Z";
+      vi.mocked(harness.github.listTerminalPullRequests).mockResolvedValueOnce([
+        prFact({
+          prNumber: 72,
+          mergeCommitSha: "2".repeat(40),
+          mergedAt: sameTimestamp,
+        }),
+        prFact({
+          prNumber: 71,
+          mergeCommitSha: "1".repeat(40),
+          mergedAt: sameTimestamp,
+        }),
+      ]);
+
+      const polled = await harness.service.pollProject(
+        alphaProject,
+        "poller-1",
+      );
+      expect(polled).toHaveLength(2);
+      expect(polled[0].workKey).toContain("71");
+      expect(polled[1].workKey).toContain("72");
+      expect(
+        harness.store.getHarvestCursor(alphaProject.projectId),
+      ).toMatchObject({
+        lastTerminalAt: sameTimestamp,
+        lastPrNumber: 72,
+        lastError: null,
+      });
+    });
+
+    it("preserves inclusive enrollment boundary so merge exactly at enrollment timestamp is harvested", async () => {
+      const harness = createHarness();
+      vi.mocked(harness.github.listTerminalPullRequests).mockResolvedValueOnce([
+        prFact({
+          prNumber: 45,
+          merged: true,
+          mergedAt: alphaProject.createdAt,
+          closedAt: alphaProject.createdAt,
+        }),
+      ]);
+
+      const polled = await harness.service.pollProject(
+        alphaProject,
+        "poller-1",
+      );
+
+      expect(polled).toHaveLength(1);
+      expect(polled[0].status).toBe("completed");
+      expect(harness.executor.verifyGatesAtCheckout).toHaveBeenCalledTimes(1);
+      expect(harness.notify).toHaveBeenCalledTimes(1);
+      expect(
+        harness.store.getHarvestCursor(alphaProject.projectId),
+      ).toMatchObject({
+        lastTerminalAt: alphaProject.createdAt,
+        lastPrNumber: 45,
+        lastError: null,
+      });
+    });
+
+    it("does not discover pre-enrollment work when an existing cursor predates enrollment", async () => {
+      const harness = createHarness();
+      harness.store.saveHarvestCursor({
+        projectId: alphaProject.projectId,
+        lastPolledAt: "2026-11-17T12:00:00.000Z",
+        lastTerminalAt: "2026-11-17T12:00:00.000Z",
+        lastPrNumber: 10,
+        lastError: null,
+      });
+
+      vi.mocked(harness.github.listTerminalPullRequests).mockResolvedValueOnce([
+        prFact({
+          prNumber: 20,
+          merged: true,
+          mergedAt: "2026-11-17T18:00:00.000Z",
+          closedAt: "2026-11-17T18:00:00.000Z",
+        }),
+      ]);
+
+      const polled = await harness.service.pollProject(
+        alphaProject,
+        "poller-1",
+      );
+
+      expect(harness.github.listTerminalPullRequests).toHaveBeenCalledWith(
+        expect.objectContaining({
+          sinceIso: alphaProject.createdAt,
+        }),
+      );
+      expect(polled).toHaveLength(0);
+      expect(harness.executor.verifyGatesAtCheckout).not.toHaveBeenCalled();
+      expect(harness.notify).not.toHaveBeenCalled();
+    });
+
+    it("rejects polling when project enrollment timestamp is invalid", async () => {
+      const harness = createHarness();
+      const invalidProject = {
+        ...alphaProject,
+        createdAt: "invalid-date",
+      } as unknown as EnrolledProject;
+
+      await expect(
+        harness.service.pollProject(invalidProject, "poller-1"),
+      ).rejects.toThrow("Invalid project enrollment timestamp");
+    });
+  });
 });
