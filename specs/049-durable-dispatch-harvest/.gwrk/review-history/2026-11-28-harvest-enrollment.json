@@ -1,0 +1,24 @@
+{
+  "reviewedCommit": "20c583c48d0f29b9873d9310b9dc467fe4f07df2",
+  "baseCommit": "e4aab6b2a4c3285a2e82acd38f89f44dcda8d9ae",
+  "verdict": "GO",
+  "scope": "source-review",
+  "mergeOrLiveReady": false,
+  "changedFiles": [
+    "src/application/harvest/index.ts",
+    "src/application/harvest/harvest-service.test.ts",
+    "src/server/integration.test.ts"
+  ],
+  "blockingFindings": [],
+  "coverageHoles": [],
+  "nonBlockingNotes": [
+    "src/application/harvest/index.ts:1348-1363: Extract one helper for fact.merged ? fact.mergedAt : fact.closedAt across filtering, sorting and cursor updates.",
+    "src/application/harvest/index.ts:1307-1318: Validate project.createdAt and existingCursor.lastTerminalAt with z.string().datetime({ offset: true }) instead of loose Date.parse checks.",
+    "src/application/harvest/harvest-service.test.ts:1744-1788: Add unit tests for Invalid harvest cursor timestamp and resumeIncomplete on pre-enrollment accepted operations.",
+    "src/application/harvest/harvest-service.test.ts:1552-1558: Assert zero harvest_operations and harvest_deliveries rows alongside notification_outbox for dropped pre-enrollment pull requests.",
+    "src/db/operations.ts:2076-2083: Break equal-timestamp ties on lastPrNumber inside saveHarvestCursor across separate poll batches."
+  ],
+  "reportPath": "docs/operations/reviews/2026-11-28-harvest-enrollment.md",
+  "reviewerBackend": "agy",
+  "reviewerModel": "gemini-4-carbon-high"
+}
