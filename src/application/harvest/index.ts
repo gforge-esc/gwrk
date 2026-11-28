@@ -1304,14 +1304,30 @@ export function createDurableHarvestService(
       if (!github || !project.repoSlug || !projectRoot) return [];
       if (pollOptions?.signal?.aborted) return [];
 
+      const enrollmentMs = Date.parse(project.createdAt);
+      if (!Number.isFinite(enrollmentMs)) {
+        throw new Error("Invalid project enrollment timestamp");
+      }
+
       const existingCursor = store.getHarvestCursor(project.projectId);
+      let sinceIso = project.createdAt;
+      if (existingCursor?.lastTerminalAt != null) {
+        const cursorMs = Date.parse(existingCursor.lastTerminalAt);
+        if (!Number.isFinite(cursorMs)) {
+          throw new Error("Invalid harvest cursor timestamp");
+        }
+        if (cursorMs >= enrollmentMs) {
+          sinceIso = existingCursor.lastTerminalAt;
+        }
+      }
+
       let facts: HarvestPullRequestFact[];
       try {
         facts = await github.listTerminalPullRequests({
           cwd: projectRoot,
           repoSlug: project.repoSlug,
           baseBranch: project.trunkBranch,
-          sinceIso: existingCursor?.lastTerminalAt ?? null,
+          sinceIso,
           ...(pollOptions?.signal ? { signal: pollOptions.signal } : {}),
         });
       } catch (error) {
@@ -1328,7 +1344,18 @@ export function createDurableHarvestService(
       }
       if (pollOptions?.signal?.aborted) return [];
 
-      const sorted = [...facts].sort((a, b) => {
+      const eligibleFacts = facts.filter((fact) => {
+        const terminalAt =
+          (fact.merged ? fact.mergedAt : fact.closedAt) ??
+          fact.mergedAt ??
+          fact.closedAt;
+        if (!terminalAt) return false;
+        const terminalMs = Date.parse(terminalAt);
+        if (!Number.isFinite(terminalMs)) return false;
+        return terminalMs >= enrollmentMs;
+      });
+
+      const sorted = [...eligibleFacts].sort((a, b) => {
         const aTime = Date.parse(a.mergedAt ?? a.closedAt ?? "");
         const bTime = Date.parse(b.mergedAt ?? b.closedAt ?? "");
         if (aTime !== bTime) return aTime - bTime;

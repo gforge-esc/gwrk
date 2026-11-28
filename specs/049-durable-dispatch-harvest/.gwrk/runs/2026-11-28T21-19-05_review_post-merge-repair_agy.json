@@ -1,0 +1,24 @@
+{
+  "runId": "agy-harvest-independent-review-2",
+  "feature": "049-durable-dispatch-harvest",
+  "phase": "post-merge-repair",
+  "command": "review",
+  "agent": "agy",
+  "model": "gemini-4-carbon-high",
+  "startedAt": "2026-11-28T21:19:05.529885Z",
+  "finishedAt": "2026-11-28T21:27:54.529885Z",
+  "durationS": 529,
+  "exitCode": 0,
+  "attempt": 1,
+  "reviewVerdict": "GO",
+  "filesChanged": 0,
+  "linesAdded": 0,
+  "linesDeleted": 0,
+  "gitCommit": "20c583c48d0f29b9873d9310b9dc467fe4f07df2",
+  "gitBranch": "detached-review",
+  "digest": [
+    "No blocking source findings. CI and live acceptance remain separate."
+  ],
+  "tokensIn": 223752,
+  "tokensOut": 40797
+}

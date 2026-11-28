@@ -1,0 +1,23 @@
+{
+  "runId": "agy-harvest-baseline-red",
+  "feature": "049-durable-dispatch-harvest",
+  "phase": "post-merge-repair",
+  "command": "repair-regression",
+  "agent": "agy",
+  "model": "gemini-3.8-flash-high",
+  "startedAt": "2026-11-28T19:05:31.193297Z",
+  "finishedAt": "2026-11-28T20:38:24.193297Z",
+  "durationS": 5573,
+  "exitCode": 0,
+  "attempt": 1,
+  "reviewVerdict": "NO-GO",
+  "filesChanged": 1,
+  "linesAdded": 202,
+  "linesDeleted": 0,
+  "gitCommit": "e4aab6b2a4c3285a2e82acd38f89f44dcda8d9ae",
+  "gitBranch": "codex/harvest-enrollment-baseline-nov28",
+  "digest": [],
+  "tokensIn": 338605,
+  "tokensOut": 41953,
+  "verification": "Regression reproduction succeeded. Two tests failed as intended before the repair."
+}

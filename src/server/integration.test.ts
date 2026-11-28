@@ -1265,7 +1265,8 @@ setInterval(() => {}, 1000);
   it("uses scoped persistence when the startup watcher sees terminal pull requests", async () => {
     const watcher = vi.spyOn(HarvestWatcher.prototype, "runCheck");
     const repoSlug = "synthetic/startup-watcher";
-    const closedAt = "2026-01-01T00:00:00Z";
+    const closedAt = "2026-11-24T00:00:00Z";
+    const historicalClosedAt = "2026-01-01T00:00:00Z";
     const origin = await createServerFixture("routes", {
       routes: ["dispatch"],
     });
@@ -1291,6 +1292,7 @@ setInterval(() => {}, 1000);
       { id: "already-harvested", state: "CLOSED" as const },
       { id: "pending-harvest", state: "CLOSED" as const },
       { id: "merged-feature", state: "MERGED" as const },
+      { id: "pre-enrollment", state: "CLOSED" as const },
     ];
     try {
       const enrolled = enrollFixtureProject(fixture, {
@@ -1299,6 +1301,10 @@ setInterval(() => {}, 1000);
         localOriginPath: origin.projectRoot,
       });
       const projectId = enrolled.projectId;
+      expect(Date.parse(enrolled.createdAt)).toBeLessThan(Date.parse(closedAt));
+      expect(Date.parse(historicalClosedAt)).toBeLessThan(
+        Date.parse(enrolled.createdAt),
+      );
       fixtureGit(fixture.projectRoot, "fetch", "origin", "develop");
       fixtureGit(fixture.projectRoot, "reset", "--hard", "origin/develop");
 
@@ -1428,7 +1434,7 @@ setInterval(() => {}, 1000);
         operationId: "op-already-harvested-1",
         leaseOwner: "prior-watcher",
         nowIso: closedAt,
-        leaseExpiresAt: "2026-01-01T00:05:00Z",
+        leaseExpiresAt: "2026-11-24T00:05:00Z",
       });
       expect(priorClaim).not.toBeNull();
       if (priorClaim) {
@@ -1525,7 +1531,7 @@ setInterval(() => {}, 1000);
         headSha: null,
         mergeCommitSha: state === "MERGED" ? mergeCommitSha : null,
         mergedAt: state === "MERGED" ? closedAt : null,
-        closedAt,
+        closedAt: id === "pre-enrollment" ? historicalClosedAt : closedAt,
       }));
 
       stubListener();
@@ -1541,6 +1547,9 @@ setInterval(() => {}, 1000);
       expect(getDb).not.toHaveBeenCalled();
       expect(listRuns("pending-harvest", projectId, fixture.db)).toEqual([
         expect.objectContaining({ status: "closed", finished_at: closedAt }),
+      ]);
+      expect(listRuns("pre-enrollment", projectId, fixture.db)).toEqual([
+        expect.objectContaining({ status: null, finished_at: null }),
       ]);
       expect(listRuns("already-harvested", projectId, fixture.db)).toEqual([
         expect.objectContaining({ finished_at: null }),
