@@ -5,12 +5,12 @@
 import { execSync } from "node:child_process";
 import { basename } from "node:path";
 import { ShipOrchestrator } from "../engine/ship-orchestrator.js";
-import type { ShipProcessRequest, ShipProcessResult } from "./ship-process.js";
+import type { ShipProcessMessage, ShipProcessResult } from "./ship-process.js";
 
 async function execute(
-  request: ShipProcessRequest,
+  request: ShipProcessMessage,
 ): Promise<ShipProcessResult> {
-  const { setup, ...config } = request;
+  const { setup, verificationEnv, ...config } = request;
   try {
     if (setup) {
       try {
@@ -32,7 +32,11 @@ async function execute(
         };
       }
     }
-    const ship = new ShipOrchestrator({ ...config, gitEnv: process.env });
+    const ship = new ShipOrchestrator({
+      ...config,
+      gitEnv: process.env,
+      verificationEnv,
+    });
     const exitCode = await ship.run();
     const { prNumber, prUrl } = ship.getResult();
     return { exitCode, prNumber, prUrl };
@@ -44,7 +48,7 @@ async function execute(
   }
 }
 
-process.once("message", (request: ShipProcessRequest) => {
+process.once("message", (request: ShipProcessMessage) => {
   void execute(request).then((result) => {
     process.send?.(result, (error) => {
       if (error) process.exitCode = 1;

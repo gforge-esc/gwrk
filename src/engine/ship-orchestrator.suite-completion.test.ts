@@ -48,8 +48,8 @@ type Driver = {
   runIntegrationGate(): Promise<unknown>;
 };
 
-function orchestrator(wholeSuiteTimeoutMs?: number): Driver {
-  const runner = new ShipOrchestrator({ cwd: "/suite-fixture", featureId: "suite-completion", phaseId: "phase-01", backend: "claude", maxIterations: 3, ciTimeout: 30, wholeSuiteTimeoutMs }) as unknown as Driver;
+function orchestrator(wholeSuiteTimeoutMs?: number, verificationEnv?: NodeJS.ProcessEnv): Driver {
+  const runner = new ShipOrchestrator({ cwd: "/suite-fixture", featureId: "suite-completion", phaseId: "phase-01", backend: "claude", maxIterations: 3, ciTimeout: 30, wholeSuiteTimeoutMs, verificationEnv }) as unknown as Driver;
   runner.getPhaseTestFiles = vi.fn().mockResolvedValue([]);
   runner.getPhaseGate = vi.fn().mockReturnValue(null);
   return runner;
@@ -155,6 +155,19 @@ describe("suite execution completion", () => {
     const result = await orchestrator().runTestSuite([]);
     expect(result.executionError).toBeUndefined();
     expect(result).toMatchObject({ testsRun: 16, passed: 14, failCount: 2 });
+  });
+
+  it("passes the hosted verification environment to suites and authored integration tests", async () => {
+    const env = { CI: "true", GWRK_HOME: "/isolated-verification" };
+    const runner = orchestrator(undefined, env);
+    loadTaskState("/suite-fixture").phases[0].doneWhen = ["pnpm test"];
+    await runner.runTestSuite([]);
+    await runner.runTestSuite(["phase.test.ts"]);
+    await runner.runIntegrationGate();
+    expect(vi.mocked(execSync).mock.calls).toHaveLength(3);
+    for (const [, options] of vi.mocked(execSync).mock.calls) {
+      expect(options?.env).toEqual(env);
+    }
   });
 
   it("uses a longer hosted budget only for the whole suite", async () => {
