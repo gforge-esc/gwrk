@@ -1,0 +1,27 @@
+{
+  "featureId": "053-hosted-write-acceptance",
+  "createdAt": "2026-11-29T00:52:41.439999Z",
+  "generatedFrom": {
+    "plan": {
+      "hash": "2c86e5b8dbe67b5a2bf1e2b4de83ac53f8be76fa9abb0f3c0f6a2c0fd4e421bf",
+      "modifiedAt": "2026-11-29T00:52:41.439999Z"
+    }
+  },
+  "phases": [
+    {
+      "id": "phase-01",
+      "title": "Write acceptance receipt",
+      "sp_estimate": 1,
+      "tasks": [
+        {
+          "id": "T001",
+          "title": "Write hosted acceptance receipt",
+          "description": "Create specs/053-hosted-write-acceptance/result.txt with exactly one line: gwrk hosted write acceptance. Run the phase gate.",
+          "status": "open",
+          "gateScript": "gates/phase-01.sh",
+          "sp": 1
+        }
+      ]
+    }
+  ]
+}
