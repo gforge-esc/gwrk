@@ -1,5 +1,42 @@
 # Changelog
 
+## [1.6.0-beta.4](https://github.com/gforge-esc/gwrk/compare/cli-v1.6.0-beta.3...cli-v1.6.0-beta.4) (2026-11-29)
+
+
+### Bug Fixes
+
+* **dispatch:** bound hosted full-suite checks by runner capacity ([8183e9b](https://github.com/gforge-esc/gwrk/commit/8183e9ba3e2b61bd6d74d0655610e20373861e5e))
+* **dispatch:** give hosted whole-suite checks a bounded budget ([a3836f6](https://github.com/gforge-esc/gwrk/commit/a3836f60ab454ca63b230247cea8ee697be72283))
+* **dispatch:** isolate hosted verification from service state ([b20bbac](https://github.com/gforge-esc/gwrk/commit/b20bbac599410aa731810920a40b81e601015364))
+* **dispatch:** keep hosted leases alive during ship tests ([#252](https://github.com/gforge-esc/gwrk/issues/252)) ([0fd04d8](https://github.com/gforge-esc/gwrk/commit/0fd04d805bb55e6d09fbb1e913b397ecfcabeb7d))
+* **dispatch:** signal each worker group once ([58c76ca](https://github.com/gforge-esc/gwrk/commit/58c76caa24b2584794273393cedd6a1c670cb7c4))
+* **release:** exclude generated verification caches ([9ba3830](https://github.com/gforge-esc/gwrk/commit/9ba383058409b0a08ff90351bfdedba881043f4d))
+* **release:** include bounded hosted verification budgets ([5f42503](https://github.com/gforge-esc/gwrk/commit/5f42503b037342ac45d124b155e5ce802b93d113))
+* **release:** integrate verified Slack receipt correction ([0beb7fd](https://github.com/gforge-esc/gwrk/commit/0beb7fd31a75a4c93100fd80ddf80d0a054e5911))
+* **release:** isolate hosted verification and preserve timeout outcomes ([3acc8e5](https://github.com/gforge-esc/gwrk/commit/3acc8e5151780d044a5866218c8ceb328e36d7a5))
+* **release:** promote hosted worker recovery for beta.4 ([b91b52c](https://github.com/gforge-esc/gwrk/commit/b91b52c01e4d6ee10e3426943dcc1ffe7f7fccef))
+* **slack:** avoid wrong trunk in harvest receipts ([6a7d828](https://github.com/gforge-esc/gwrk/commit/6a7d8288bb85f0e1b35c02f5a693e79a24236f89))
+
+## [1.6.0-beta.3](https://github.com/gforge-esc/gwrk/compare/cli-v1.6.0-beta.2...cli-v1.6.0-beta.3) (2026-11-28)
+
+
+### Features
+
+* **slack:** add scoped multi-project daily-driver control ([cbe24a3](https://github.com/gforge-esc/gwrk/commit/cbe24a3b1c052e1ad390a201a4316f38780c9060))
+
+
+### Bug Fixes
+
+* **harvest:** bound automatic discovery by project enrollment ([7b42659](https://github.com/gforge-esc/gwrk/commit/7b42659572f1dc15aa3e5a92699a8fd2da6d540b))
+* **portal:** preserve guide document and section URLs through clicks, reload and browser history ([7658c01](https://github.com/gforge-esc/gwrk/commit/7658c01540f45acde5ef2b4be0bedc5be5533dca))
+* **portal:** preserve guide document and section URLs through clicks, reload and browser history ([66f1aad](https://github.com/gforge-esc/gwrk/commit/66f1aad09ab17a1715b2aecca7c11414e0064f43))
+* **portal:** preserve guide sections and verify browser navigation ([8d1152f](https://github.com/gforge-esc/gwrk/commit/8d1152f13af45143ec4e61f947d686ff9cad939e))
+* **portal:** preserve guide sections and verify browser navigation ([48d8fe3](https://github.com/gforge-esc/gwrk/commit/48d8fe3dfba4039f6a1964bc194f43d918f95360))
+* **slack:** add manifest parity, App Home project selection, and multi-project durable dispatch ([51ffa1e](https://github.com/gforge-esc/gwrk/commit/51ffa1edb8e8821836ebd71479e4daf74cb8001e))
+* **slack:** enforce scoped intake and handle durable dispatch failures ([5d1adb1](https://github.com/gforge-esc/gwrk/commit/5d1adb1b3e5b6c4564c7808b1f98cd0da12b3d50))
+* **slack:** isolate App Home startup project status and scope defaults ([ba15c58](https://github.com/gforge-esc/gwrk/commit/ba15c587b334bbccceab50202f020ec803b91297))
+* **slack:** recheck Home scope after asynchronous status loading ([9e44c0a](https://github.com/gforge-esc/gwrk/commit/9e44c0aed34ca992dc4c132927e996bdd2bbe830))
+
 ## [1.6.0-beta.2](https://github.com/gforge-esc/gwrk/compare/cli-v1.6.0-beta.1...cli-v1.6.0-beta.2) (2026-11-26)
 
 

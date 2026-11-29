@@ -1,5 +1,13 @@
 # Hosted write acceptance
 
-Verify one hosted gwrk operation through a signed pull request and Slack harvest. Blocked: fixture baseline approval.
+Verify hosted delivery through signed pull requests and durable Slack harvest receipts. Blocked: none in fixture definition. Live proof remains separate from source verification.
 
-The implementation phase writes one receipt under this feature directory. The gate checks the receipt content. The operator records the dispatch operation and its pull request. GitHub must verify the worker commit signature. The harvest record must identify the merge and its Slack delivery.
+## Initial operation
+
+The first implementation phase writes one receipt under this feature directory. Its gate checks exact content and excludes unrelated tracked artifacts. GitHub must verify the worker commit signature. The operator records any assistance without changing failed durable rows manually.
+
+## Published release
+
+A second phase runs as a fresh dispatch after canonical package installation and trunk synchronization. It writes a new receipt while preserving the first. Its gate checks the installed CLI version against the project package. Required CI and review must pass. After merge, the durable harvest must deliver one receipt to the authorized Slack destination without per-run manual repair.
+
+Both phases use isolated worktrees and at most two implementation iterations. Production household evidence and private source records remain outside this fixture.

@@ -14,12 +14,18 @@ Use a root shell for service setup. The commands use the paths in `.env.example`
    ```bash
    : "${RUNNER_GIT_NAME:?Set the runner Git author name}"
    : "${RUNNER_GIT_EMAIL:?Set the runner Git author email}"
+   : "${RUNNER_GIT_SIGNING_KEY:?Set the service-owned SSH signing key path}"
    runuser -u gwrk -- git -C /var/lib/gwrk/repos/pilot config user.name "$RUNNER_GIT_NAME"
    runuser -u gwrk -- git -C /var/lib/gwrk/repos/pilot config user.email "$RUNNER_GIT_EMAIL"
+   runuser -u gwrk -- git -C /var/lib/gwrk/repos/pilot config gpg.format ssh
+   runuser -u gwrk -- git -C /var/lib/gwrk/repos/pilot config user.signingkey "$RUNNER_GIT_SIGNING_KEY"
+   runuser -u gwrk -- git -C /var/lib/gwrk/repos/pilot config commit.gpgsign true
    cd /var/lib/gwrk/repos/pilot
    runuser -u gwrk -- env GWRK_HOME=/var/lib/gwrk GWRK_RUNTIME_DIR=/run/gwrk \
      node /opt/gwrk/current/dist/cli.js init --non-interactive --server
    ```
+
+   Register only the signing public key with the GitHub account before dispatch. Keep its private key service-owned with mode `0600`. Configure the [repository-local Git helper](#hosted-checkout-git-configuration) before the first dispatch.
 
 5. Copy `.env.example` to `/etc/gwrk/runner.env`. Fill in the pilot repository and approved agent ID. Match the project bind to the private listener in `runner.env`. Configure one worker and one approved local agent backend for define and implement. Give that backend one registry slot and one fallback entry.
 6. Set `AGENT_PROBE_SOURCE`, `PILOT_GIT_CREDENTIAL_SOURCE` and `AGENT_CREDENTIAL_SOURCE` to the source file paths. Install the probe at `GWRK_AGENT_PROBE` and supply the [credentials](#credentials). If you enable Slack, supply both Slack credential files before starting the service.
