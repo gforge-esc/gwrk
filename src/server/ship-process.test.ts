@@ -11,11 +11,12 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { launchShipProcess } from "./ship-process.js";
 
 const scratch: string[] = [];
 afterEach(() => {
+  vi.restoreAllMocks();
   for (const path of scratch.splice(0))
     rmSync(path, { recursive: true, force: true });
 });
@@ -81,6 +82,14 @@ it.skipIf(process.platform === "win32").each(["timeout", "reported failure"])(
       }
     });
   `);
+    const realKill = process.kill.bind(process);
+    let groupSignals = 0;
+    vi.spyOn(process, "kill").mockImplementation((pid, signal) => {
+      if (pid < 0 && signal === "SIGKILL" && ++groupSignals > 1) {
+        throw Object.assign(new Error("kill EPERM"), { code: "EPERM" });
+      }
+      return realKill(pid, signal);
+    });
     const run = launchShipProcess(request, { entry, timeoutMs: 1800 });
     if (outcome === "timeout") await expect(run).rejects.toThrow("timed out");
     else
@@ -88,6 +97,7 @@ it.skipIf(process.platform === "win32").each(["timeout", "reported failure"])(
         exitCode: 1,
         error: "baseline timed out",
       });
+    expect(groupSignals).toBe(1);
     const home = readFileSync(join(request.cwd, "verification-home"), "utf8");
     expect(existsSync(home)).toBe(false);
     const pid = Number(

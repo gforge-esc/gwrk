@@ -1,12 +1,14 @@
 # Release 1.6.0-beta.4
 
-Beta.4 adds hosted dispatch recovery to the beta.3 daily-driver release. Blocked: live worker and harvest acceptance remains in progress. Final merge and publication need David’s approval.
+Beta.4 adds hosted dispatch recovery to the beta.3 daily-driver release. Blocked: none in source review. Publication requires passing source checks and separate live acceptance.
 
 ## Worker recovery
 
 A durable ship operation now runs in a child process. The server can renew its lease while worktree setup and baseline tests run. The worker boundary filters inbound credentials. Failure and timeout cleanup terminate the process group before settling the operation.
 
 [Recovery PR 252](https://github.com/gforge-esc/gwrk/pull/252) passed required Node 20 and Node 22 CI. Its focused process tests cover heartbeat progress and descendant cleanup. Live acceptance records remain separate from passing source tests.
+
+Verification commands use isolated temporary state without hosted authentication settings or repository credentials. The coding worker retains its authorized provider login and repository access. Successful process termination is idempotent so duplicate cleanup cannot replace the original timeout result.
 
 ## Verification budgets
 
@@ -16,7 +18,7 @@ Hosted whole-repository checks have a 25-minute limit. Scoped checks retain thei
 
 The first hosted attempt lacked Vitest in its fresh worktree. The next attempt exposed a blocked heartbeat and an orphaned test process. Both failed attempts remain preserved. The recovery candidate resumed the existing operation with a fresh lease. Its baseline later reached the ten-minute limit after 3,714 passing assertions. That operation settled as failed and cleared its lease without leaving worker descendants.
 
-The forced timeout proof recorded a failed terminal operation with its lease cleared. No worker descendants remained. A successful signed worker pull request and durable Slack harvest receipt are still pending.
+The forced timeout proof recorded a failed terminal operation with its lease cleared. No worker descendants remained. A successful signed worker pull request and durable Slack harvest receipt must clear before publication. [Integration PR 253](https://github.com/gforge-esc/gwrk/pull/253) records the final acceptance evidence.
 
 ## Publication
 

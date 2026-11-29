@@ -1,15 +1,15 @@
 # Hosted dispatch recovery review
 
-GO for the reviewed source changes. Blocked: successful hosted worker and harvest acceptance remain separate delivery gates. Slack core scope review owns live acceptance.
+GO for the reviewed source changes. Blocked: none in source review. Operational acceptance remains a separate gate under Slack core scope review.
 
 ## Scope
 
 | Source | Reviewer | Scope | Verdict |
 |---|---|---|---|
 | Merged PR 252 at 0fd04d80 | Antigravity | Six worker boundary files | GO |
-| PR 254 at 8183e9ba | Daily-driver delivery chat | Five verification budget files | GO |
+| PR 254 at 58c76caa | Daily-driver delivery chat | Seven verification and lifecycle files | GO |
 
-The two changes overlap in the dispatch and process adapter. The review covers nine distinct files. The first review checked credential filtering and recovery. The second review checked the hosted budget override and unchanged default behavior.
+The two changes overlap in four files. The review covers nine distinct files. The first review checked credential filtering and recovery. The second review checked hosted budgets and verification isolation. It also checked idempotent successful termination.
 
 ## Boundaries
 
@@ -31,7 +31,7 @@ The hosted outer deadline increases from 60 to 90 minutes. The overall deadline 
 |---|---|---|
 | Combined TypeScript build | Zero errors | Pass |
 | Combined lint | Zero errors | Pass |
-| Focused combined suites | 72 tests across four files | Pass |
+| Focused combined suites | 73 tests across four files | Pass |
 | Budget regression | Whole-suite override with scoped limit preserved | Pass |
 | Interrupted report behavior | Partial output cannot pass | Pass |
 | Live forced timeout | Settled lease with zero running descendants | Pass |
@@ -40,10 +40,18 @@ The combined local run initially failed one fixture because the launcher inherit
 
 Antigravity’s original review receipt reports gemini-3.8-flash-high. It records typecheck and lint success. Its five process tests passed. The receipt remains in the operator evidence directory under hosted-dispatch-recovery-merged-review-nov28-result.json.
 
+## Verification isolation
+
+The hosted fixture suite failed with inherited authentication settings and passed with synthetic isolated settings on Linux. Verification now receives a temporary HOME and state directory. Its environment retains declared toolchain controls without server authentication or live state paths. Repository credentials remain available to the coding worker and stay outside verification subprocesses. Success and failure tests verify temporary state cleanup.
+
+One combined macOS run returned EPERM during post-termination cleanup. Six standalone runs did not establish its kernel cause. A deterministic fault probe then proved that a secondary cleanup error could replace the original timeout. The correction makes successful process termination idempotent. Regression tests prove one termination signal and actual descendant exit. They also verify cleanup of temporary verification state.
+
 ## Delivery limits
 
-Source clearance does not establish successful hosted delivery. The first live attempts lacked Vitest or lost their lease. The recovered operation later reached its ten-minute baseline limit. It settled as failed and left no worker running. The budget candidate still needs a signed worker pull request and a durable project-scoped Slack harvest receipt.
+Source clearance does not establish successful hosted delivery. The first live attempts lacked Vitest or lost their lease. The recovered operation later reached its ten-minute baseline limit. It settled as failed and left no worker running. A successful delivery requires a signed worker pull request and a durable project-scoped Slack harvest receipt. [Integration PR 253](https://github.com/gforge-esc/gwrk/pull/253) records that evidence separately.
+
+The live acceptance workload is GWRK’s TypeScript repository. Other projects need their own toolchain and enrollment checks. Those rollout checks do not reopen completed core phases.
 
 ## Blocking findings
 
-None in the reviewed source. The live acceptance gates remain open.
+None in the reviewed source. Live acceptance has its own recorded gates.
