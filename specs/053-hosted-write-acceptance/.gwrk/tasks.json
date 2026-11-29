@@ -31,7 +31,7 @@
           "id": "T002",
           "title": "Write the unattended release receipt",
           "description": "Create specs/053-hosted-write-acceptance/post-release-result.txt with exactly one line: gwrk hosted unattended acceptance. Preserve the Phase 1 receipt. Do not edit the authored gates, package metadata, completed tasks or files outside this feature. Run the Phase 2 gate. The installed CLI must match the project package version.",
-          "status": "open",
+          "status": "completed",
           "gateScript": "gates/phase-02.sh",
           "sp": 1
         }
