@@ -77,15 +77,19 @@ export async function launchShipProcess(
     });
     let result: ShipProcessResult | undefined;
     let failure: Error | undefined;
+    let terminationSent = false;
 
     const killGroup = () => {
-      if (child.pid === undefined) return;
+      if (child.pid === undefined || terminationSent) return;
       try {
         if (processGroup) process.kill(-child.pid, "SIGKILL");
         else child.kill("SIGKILL");
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error;
       }
+      // SIGKILL already covered the process group. On macOS a second signal
+      // can raise EPERM while its killed members are being reaped.
+      terminationSent = true;
     };
     const timeoutMs = options.timeoutMs ?? shipDeadlineMs;
     const deadline = setTimeout(() => {
