@@ -59,6 +59,7 @@ import { NetworkMonitor } from "./network.js";
 import * as persistence from "./persistence.js";
 import { removePid, writePid } from "./pid.js";
 import { notifyRoutes } from "./routes/notify.js";
+import { launchShipProcess } from "./ship-process.js";
 import * as slackCommands from "./slack-commands.js";
 import { notifySlack } from "./slack-notify.js";
 import { presenceManager } from "./slack-presence.js";
@@ -95,6 +96,10 @@ vi.mock("./telegram.js", async (importOriginal) => ({
 vi.mock("../engine/ship-orchestrator.js", () => ({
   ShipOrchestrator: vi.fn(),
 }));
+vi.mock("./ship-process.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./ship-process.js")>();
+  return { ...actual, launchShipProcess: vi.fn(actual.launchShipProcess) };
+});
 vi.mock("../engine/compression.js", async (importOriginal) => {
   const original =
     await importOriginal<typeof import("../engine/compression.js")>();
@@ -382,12 +387,15 @@ describe("Server E2E Integration", () => {
 
       const launchedCwds = new Map<string, string>();
       const run = vi.fn(() => ships);
-      vi.mocked(ShipOrchestrator).mockImplementation((config) => {
-        if (config?.featureId && config?.cwd) {
-          launchedCwds.set(config.featureId, config.cwd);
-        }
-        return { run, getResult: () => ({}) } as ShipOrchestrator;
-      });
+      const launch = async (
+        config: Parameters<typeof launchShipProcess>[0],
+      ) => {
+        launchedCwds.set(config.featureId, config.cwd);
+        return { exitCode: await run() };
+      };
+      vi.mocked(launchShipProcess)
+        .mockImplementationOnce(launch)
+        .mockImplementationOnce(launch);
       const responses = await Promise.all(
         fixtures.map((fixture, index) =>
           fixture.app.inject({
