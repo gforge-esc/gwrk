@@ -52,6 +52,10 @@ Source clearance does not establish successful hosted delivery. The first live a
 
 The live acceptance workload is GWRK’s TypeScript repository. Other projects need their own toolchain and enrollment checks. Those rollout checks do not reopen completed core phases.
 
+## Completion receipt
+
+The live harvest exposed a hard-coded main branch in Slack completion text. [Receipt correction PR 258](https://github.com/gforge-esc/gwrk/pull/258) removes that false claim. Independent review checked its two-file diff and passing Node 20 and Node 22 CI. The regression asserts the merged-pull-request wording. Original receipts remain unchanged. The next live receipt must use the corrected text.
+
 ## Blocking findings
 
 None in the reviewed source. Live acceptance has its own recorded gates.
