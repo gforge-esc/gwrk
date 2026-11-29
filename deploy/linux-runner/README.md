@@ -64,6 +64,19 @@ Install the approved provider CLI and its operator-owned wrapper on the host. Th
 
 Revoke a GitHub token or agent credential at its provider. Replace the credential file and restart the service to run preflight again. Revoke Slack credentials in the Slack app settings.
 
+## Hosted checkout Git configuration
+
+Give each enrolled GitHub HTTPS checkout a repository-local credential helper. Verify its origin against the enrolled repository before changing Git configuration. Run these commands as the service account from that checkout.
+
+```bash
+git config --local credential.https://github.com.helper '!gh auth git-credential'
+git config --local --replace-all remote.origin.fetch '+refs/heads/*:refs/remotes/origin/*'
+```
+
+The GitHub CLI helper uses the existing service token. The runner filters inherited Git selectors before execution. The repository-local helper remains available in worker worktrees. A normal fetch refspec lets GitHub CLI find a pushed feature branch.
+
+As the service account, verify a push dry run with `GIT_CONFIG_COUNT` and `GIT_CONFIG_PARAMETERS` unset. Use the same credential environment as the worker. After an authorized branch push, verify that `git rev-parse --symbolic-full-name @{upstream}` returns its remote-tracking branch.
+
 ## Automatic retention
 
 The installer runs retention and a disk preflight before extraction, dependency installation or activation. It holds the same lock as rollback throughout installation.
