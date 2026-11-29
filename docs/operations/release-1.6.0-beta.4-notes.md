@@ -18,9 +18,13 @@ Hosted whole-repository checks have a 25-minute limit. Scoped checks retain thei
 
 The first hosted attempt lacked Vitest in its fresh worktree. The next attempt exposed a blocked heartbeat and an orphaned test process. Both failed attempts remain preserved. The recovery candidate resumed the existing operation with a fresh lease. Its baseline later reached the ten-minute limit after 3,714 passing assertions. That operation settled as failed and cleared its lease without leaving worker descendants.
 
-The forced timeout proof recorded a failed terminal operation with its lease cleared. No worker descendants remained. A successful signed worker pull request and durable Slack harvest receipt must clear before publication. [Integration PR 253](https://github.com/gforge-esc/gwrk/pull/253) records the final acceptance evidence.
+The forced timeout proof recorded a failed terminal operation with its lease cleared. No worker descendants remained. The later worker completed baseline checks and passed independent code and acceptance reviews. Operator-assisted PR creation resumed its saved delivery stage after repairing repository credential lookup. [Worker PR 256](https://github.com/gforge-esc/gwrk/pull/256) passed required CI and merged into develop. Its durable harvest delivered one scoped Slack receipt. This assisted result does not establish unattended completion.
 
-The repository ignores generated Python verification caches. Live review rejected two such files from the first implementation checkpoint despite its passing gate. The bounded retry must remove those files before a clean worker result can pass review.
+The repository ignores generated Python verification caches. Live review rejected two such files from the first implementation checkpoint despite its passing gate. The second bounded iteration removed those files and strengthened its gate against tracked bytecode and unrelated changes.
+
+The Linux runner guide now documents persistent repository-local credential lookup and commit signing. Scoped Git commands remove inherited counted configuration. The credential helper reads the protected service token without storing that token in Git configuration.
+
+A separate post-release phase requires the installed CLI version to match the project version. That fresh phase must create its receipt through an unattended worker pull request. Final readiness also requires passing CI and one durable project-scoped Slack harvest receipt.
 
 ## Publication
 

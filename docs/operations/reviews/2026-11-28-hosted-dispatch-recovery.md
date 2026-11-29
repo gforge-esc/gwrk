@@ -48,7 +48,7 @@ One combined macOS run returned EPERM during post-termination cleanup. Six stand
 
 ## Delivery limits
 
-Source clearance does not establish successful hosted delivery. The first live attempts lacked Vitest or lost their lease. The recovered operation later reached its ten-minute baseline limit. It settled as failed and left no worker running. A successful delivery requires a signed worker pull request and a durable project-scoped Slack harvest receipt. [Integration PR 253](https://github.com/gforge-esc/gwrk/pull/253) records that evidence separately.
+Source clearance does not establish successful hosted delivery. The first live attempts lacked Vitest or lost their lease. The recovered operation later reached its ten-minute baseline limit. It settled as failed and left no worker running. The later reviewed worker result merged through [Worker PR 256](https://github.com/gforge-esc/gwrk/pull/256) after both required CI checks passed. Its saved delivery stage required operator-assisted credential repair. Durable harvest delivered one scoped Slack receipt. A fresh post-release phase must establish unattended completion on the published package. [Integration PR 253](https://github.com/gforge-esc/gwrk/pull/253) records that evidence separately.
 
 The live acceptance workload is GWRK’s TypeScript repository. Other projects need their own toolchain and enrollment checks. Those rollout checks do not reopen completed core phases.
 
