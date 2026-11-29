@@ -2,14 +2,21 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { launchShipProcess } from "./ship-process.js";
 
 const scratch: string[] = [];
 afterEach(() => {
+  vi.restoreAllMocks();
   for (const path of scratch.splice(0))
     rmSync(path, { recursive: true, force: true });
 });
@@ -62,7 +69,8 @@ it.skipIf(process.platform === "win32").each(["timeout", "reported failure"])(
     const { entry, request } = fixture(`
     const { spawn } = require('node:child_process');
     const { writeFileSync } = require('node:fs');
-    process.on('message', () => {
+    process.on('message', ({ verificationEnv }) => {
+      writeFileSync('verification-home', verificationEnv.HOME);
       const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'],
         { stdio: 'ignore' });
       writeFileSync('descendant.pid', String(child.pid));
@@ -74,6 +82,14 @@ it.skipIf(process.platform === "win32").each(["timeout", "reported failure"])(
       }
     });
   `);
+    const realKill = process.kill.bind(process);
+    let groupSignals = 0;
+    vi.spyOn(process, "kill").mockImplementation((pid, signal) => {
+      if (pid < 0 && signal === "SIGKILL" && ++groupSignals > 1) {
+        throw Object.assign(new Error("kill EPERM"), { code: "EPERM" });
+      }
+      return realKill(pid, signal);
+    });
     const run = launchShipProcess(request, { entry, timeoutMs: 1800 });
     if (outcome === "timeout") await expect(run).rejects.toThrow("timed out");
     else
@@ -81,6 +97,9 @@ it.skipIf(process.platform === "win32").each(["timeout", "reported failure"])(
         exitCode: 1,
         error: "baseline timed out",
       });
+    expect(groupSignals).toBe(1);
+    const home = readFileSync(join(request.cwd, "verification-home"), "utf8");
+    expect(existsSync(home)).toBe(false);
     const pid = Number(
       readFileSync(join(request.cwd, "descendant.pid"), "utf8"),
     );
@@ -102,12 +121,21 @@ it.skipIf(process.platform === "win32").each(["timeout", "reported failure"])(
   },
 );
 
-it("keeps GitHub credentials and drops inbound server credentials", async () => {
+it("keeps repository credentials in the worker and isolates verification", async () => {
   const { entry, request } = fixture(`
-    process.on('message', () => {
+    const { existsSync, writeFileSync } = require('node:fs');
+    const { join } = require('node:path');
+    process.on('message', ({ verificationEnv: env }) => {
       const filtered = !process.env.GWRK_AUTH_TEST && !process.env.GITHUB_WEBHOOK_SECRET;
       const outbound = process.env.GH_TOKEN === 'outbound-fixture';
-      process.send({ exitCode: filtered && outbound ? 0 : 1 }, () => process.disconnect());
+      const isolated = env.HOME !== process.env.HOME &&
+        existsSync(env.HOME) && env.GWRK_HOME === join(env.HOME, '.gwrk') &&
+        env.CI === 'true' && env.VITEST_MAX_FORKS === '2' &&
+        !env.GWRK_RUNTIME_DIR && !env.GWRK_DB_PATH &&
+        !env.GWRK_AGENT_CREDENTIAL_FILE && !env.GH_TOKEN &&
+        !env.GIT_CONFIG_COUNT && !env.SLACK_BOT_TOKEN;
+      writeFileSync('verification-home', env.HOME);
+      process.send({ exitCode: filtered && outbound && isolated ? 0 : 1 }, () => process.disconnect());
     });
   `);
   await expect(
@@ -118,10 +146,19 @@ it("keeps GitHub credentials and drops inbound server credentials", async () => 
         ...process.env,
         GH_TOKEN: "outbound-fixture",
         GWRK_AUTH_TEST: "inbound-fixture",
+        GWRK_RUNTIME_DIR: "/hosted-runtime",
+        GWRK_DB_PATH: "/hosted-data/live.db",
+        GWRK_AGENT_CREDENTIAL_FILE: "/hosted-credentials/provider",
+        GIT_CONFIG_COUNT: "1",
+        SLACK_BOT_TOKEN: "slack-fixture",
+        CI: "true",
+        VITEST_MAX_FORKS: "2",
         GITHUB_WEBHOOK_SECRET: "inbound-fixture",
       },
     }),
   ).resolves.toEqual({ exitCode: 0 });
+  const home = readFileSync(join(request.cwd, "verification-home"), "utf8");
+  expect(existsSync(home)).toBe(false);
 });
 
 it("preserves a failed result for the durable ledger", async () => {

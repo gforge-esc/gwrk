@@ -49,7 +49,10 @@ import { pillarBackend } from "../utils/resolve-agent.js";
 import type { SystemMonitor } from "./monitor.js";
 import { persistDispatch } from "./persistence.js";
 import { SandboxManager } from "./sandbox.js";
-import { launchShipProcess } from "./ship-process.js";
+import {
+  hostedWholeSuiteTimeoutMs,
+  launchShipProcess,
+} from "./ship-process.js";
 import { MessageBuilder } from "./slack-messages.js";
 import { notifySlack } from "./slack-notify.js";
 import type {
@@ -591,6 +594,7 @@ export class DispatchQueue {
               backend: input.backend as AgentBackendId,
               maxIterations: 2,
               ciTimeout: 30,
+              wholeSuiteTimeoutMs: hostedWholeSuiteTimeoutMs,
               cwd: worktreeDir,
               setup: this.config.worktree?.setup,
               stateRoot: input.projectRoot,

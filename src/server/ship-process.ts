@@ -3,11 +3,17 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { fork } from "node:child_process";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ShipRunConfig } from "../domain/ship-types.js";
 import { filterWorkerAuthEnvironment } from "../domain/worker-auth-environment.js";
 
 export type ShipProcessRequest = ShipRunConfig & { setup?: string };
+export type ShipProcessMessage = ShipProcessRequest & {
+  verificationEnv: NodeJS.ProcessEnv;
+};
 export type ShipProcessResult = {
   exitCode: number;
   prNumber?: number;
@@ -18,7 +24,8 @@ export type ShipProcessResult = {
 const workerEntry = fileURLToPath(
   new URL("./ship-process-entry.js", import.meta.url),
 );
-const shipDeadlineMs = 60 * 60_000;
+export const hostedWholeSuiteTimeoutMs = 25 * 60_000;
+const shipDeadlineMs = 90 * 60_000;
 
 function shipResult(value: unknown): value is ShipProcessResult {
   if (value === null || typeof value !== "object") return false;
@@ -32,31 +39,57 @@ function shipResult(value: unknown): value is ShipProcessResult {
   );
 }
 
+const verificationToolchainKeys = [
+  "PATH",
+  "TMPDIR",
+  "TMP",
+  "TEMP",
+  "LANG",
+  "LC_ALL",
+  "CI",
+  "COREPACK_HOME",
+  "PNPM_HOME",
+  "VITEST_MAX_FORKS",
+  "VITEST_MIN_FORKS",
+];
+
 /** Keep blocking ship stages off the server loop that renews durable leases. */
-export function launchShipProcess(
+export async function launchShipProcess(
   request: ShipProcessRequest,
   options: { env?: NodeJS.ProcessEnv; entry?: string; timeoutMs?: number } = {},
 ): Promise<ShipProcessResult> {
-  return new Promise((resolve, reject) => {
+  const workerEnv = filterWorkerAuthEnvironment(options.env ?? process.env);
+  const home = mkdtempSync(join(tmpdir(), "gwrk-ship-verification-"));
+  const verificationEnv = Object.fromEntries(
+    verificationToolchainKeys.map((key) => [key, workerEnv[key]]),
+  );
+  verificationEnv.HOME = home;
+  verificationEnv.GWRK_HOME = join(home, ".gwrk");
+
+  return new Promise<ShipProcessResult>((resolve, reject) => {
     const processGroup = process.platform !== "win32";
     const child = fork(options.entry ?? workerEntry, [], {
       cwd: request.cwd,
       execArgv: [],
-      env: filterWorkerAuthEnvironment(options.env ?? process.env),
+      env: workerEnv,
       detached: processGroup,
       stdio: ["ignore", "inherit", "inherit", "ipc"],
     });
     let result: ShipProcessResult | undefined;
     let failure: Error | undefined;
+    let terminationSent = false;
 
     const killGroup = () => {
-      if (child.pid === undefined) return;
+      if (child.pid === undefined || terminationSent) return;
       try {
         if (processGroup) process.kill(-child.pid, "SIGKILL");
         else child.kill("SIGKILL");
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error;
       }
+      // SIGKILL already covered the process group. On macOS a second signal
+      // can raise EPERM while its killed members are being reaped.
+      terminationSent = true;
     };
     const timeoutMs = options.timeoutMs ?? shipDeadlineMs;
     const deadline = setTimeout(() => {
@@ -88,10 +121,11 @@ export function launchShipProcess(
           ),
         );
     });
-    child.send(request, (error) => {
+    const message: ShipProcessMessage = { ...request, verificationEnv };
+    child.send(message, (error) => {
       if (!error) return;
       failure ??= error;
       killGroup();
     });
-  });
+  }).finally(() => rmSync(home, { recursive: true, force: true }));
 }

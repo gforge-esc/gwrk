@@ -360,6 +360,7 @@ function inferSpanFromBody(body: string): PrPhaseRecord[] {
 
 type ShipOrchestratorConfig = ShipRunConfig & {
   gitEnv?: NodeJS.ProcessEnv;
+  verificationEnv?: NodeJS.ProcessEnv;
   explicitBackend?: string;
 };
 
@@ -381,6 +382,15 @@ export class ShipOrchestrator extends EventEmitter {
     return {
       cwd: this.config.cwd,
       ...(this.config.gitEnv ? { env: this.config.gitEnv } : {}),
+    };
+  }
+
+  private verificationOptions() {
+    return {
+      ...this.childOptions(),
+      ...(this.config.verificationEnv
+        ? { env: this.config.verificationEnv }
+        : {}),
     };
   }
 
@@ -954,7 +964,7 @@ export class ShipOrchestrator extends EventEmitter {
       if (!result) {
         result = await runTaskGate(task, {
           featureDir,
-          ...this.childOptions(),
+          ...this.verificationOptions(),
         });
         gateCache.set(task.gateScript, result);
       }
@@ -1026,7 +1036,7 @@ export class ShipOrchestrator extends EventEmitter {
       }
       const gatePath = path.join(featureDir, task.gateScript);
       if (fs.existsSync(gatePath)) {
-        const gateResult = await runGate(gatePath, this.childOptions());
+        const gateResult = await runGate(gatePath, this.verificationOptions());
         if (gateResult.passed) {
           logCliOutput(`  ✓ pre-flight PASS: ${task.id}`);
           // Mark task as completed in state
@@ -1143,7 +1153,7 @@ export class ShipOrchestrator extends EventEmitter {
 
     try {
       execSync(buildCommand, {
-        ...this.childOptions(),
+        ...this.verificationOptions(),
         stdio: "pipe",
         timeout: 60_000, // 60s — build should never take longer
       });
@@ -1362,7 +1372,7 @@ export class ShipOrchestrator extends EventEmitter {
     for (const cmd of commands) {
       logCliOutput(`    integration: ${cmd}`);
       const result = executeTestCommand(cmd, {
-        ...this.childOptions(),
+        ...this.verificationOptions(),
         timeout: 300_000,
       });
       if (result.executionError) return this.rejectTestExecution(result);
@@ -1412,8 +1422,7 @@ export class ShipOrchestrator extends EventEmitter {
       { gateScript },
       {
         featureDir: path.join(this.config.cwd, "specs", this.config.featureId),
-        cwd: this.config.cwd,
-        env: this.config.gitEnv,
+        ...this.verificationOptions(),
       },
     );
   }
@@ -1461,9 +1470,11 @@ export class ShipOrchestrator extends EventEmitter {
     const result = executeTestCommand(
       command,
       {
-        ...this.childOptions(),
+        ...this.verificationOptions(),
         // Include the verification wrapper's bounded 300-second capacity wait.
-        timeout: scoped ? 360_000 : 600_000,
+        timeout: scoped
+          ? 360_000
+          : (this.config.wholeSuiteTimeoutMs ?? 600_000),
       },
       {
         purpose: initialBaseline ? "initial-baseline" : undefined,
@@ -1914,7 +1925,7 @@ export class ShipOrchestrator extends EventEmitter {
       if (!gateResult) {
         gateResult = await runTaskGate(task, {
           featureDir,
-          ...this.childOptions(),
+          ...this.verificationOptions(),
         });
         gateCache.set(task.gateScript, gateResult);
       }
