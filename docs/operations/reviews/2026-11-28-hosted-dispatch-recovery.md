@@ -56,6 +56,10 @@ The live acceptance workload is GWRK’s TypeScript repository. Other projects n
 
 The live harvest exposed a hard-coded main branch in Slack completion text. [Receipt correction PR 258](https://github.com/gforge-esc/gwrk/pull/258) removes that false claim. Independent review checked its two-file diff and passing Node 20 and Node 22 CI. The regression asserts the merged-pull-request wording. Original receipts remain unchanged. The next live receipt must use the corrected text.
 
+## Executable setup guide
+
+Final integration CI caught a missing synthetic signing-key input in the executable guide fixture. The guide now requires that input. The corrected fixture also verifies repository-local signing, credential lookup and fetch configuration. All seven Linux runner bundle tests pass locally. The failed integration log remains preserved. Required CI must pass on the corrected head.
+
 ## Blocking findings
 
 None in the reviewed source. Live acceptance has its own recorded gates.
