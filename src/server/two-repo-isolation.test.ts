@@ -40,6 +40,7 @@ import { HarvestWatcher } from "./harvest-watcher.js";
 import { startServer } from "./index.js";
 import { SystemMonitor } from "./monitor.js";
 import { SandboxManager } from "./sandbox.js";
+import { launchShipProcess } from "./ship-process.js";
 import * as slackNotify from "./slack-notify.js";
 import { presenceManager } from "./slack-presence.js";
 import * as slackModule from "./slack.js";
@@ -47,6 +48,10 @@ import * as slackModule from "./slack.js";
 vi.mock("../engine/ship-orchestrator.js", () => ({
   ShipOrchestrator: vi.fn(),
 }));
+vi.mock("./ship-process.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./ship-process.js")>();
+  return { ...actual, launchShipProcess: vi.fn(actual.launchShipProcess) };
+});
 
 function runGit(cwd: string, ...args: string[]): string {
   return execFileSync("git", args, {
@@ -956,16 +961,13 @@ describe("TR-024: two-repo isolation across identical feature IDs and synthetic 
     vi.spyOn(slackNotify, "notifySlack").mockResolvedValue({ delivered: true });
 
     const observedCwds: Array<{ stateRoot: string; cwd: string }> = [];
-    vi.mocked(ShipOrchestrator).mockImplementation((opts) => {
-      observedCwds.push({
-        stateRoot: opts.stateRoot ?? "",
-        cwd: opts.cwd ?? "",
-      });
-      return {
-        run: async () => 0,
-        getResult: () => ({}),
-      } as unknown as ShipOrchestrator;
-    });
+    const launch = async (opts: Parameters<typeof launchShipProcess>[0]) => {
+      observedCwds.push({ stateRoot: opts.stateRoot ?? "", cwd: opts.cwd });
+      return { exitCode: 0 };
+    };
+    vi.mocked(launchShipProcess)
+      .mockImplementationOnce(launch)
+      .mockImplementationOnce(launch);
 
     const notifier = createSyntheticNotificationPort();
     const vcs = createSyntheticVcsPort();
