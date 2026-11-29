@@ -1,0 +1,30 @@
+{
+  "runId": "2026-11-29T03:36:33.974Z_ship_p02",
+  "feature": "053-hosted-write-acceptance",
+  "phase": "phase-02",
+  "command": "ship",
+  "agent": "agy",
+  "model": "unknown",
+  "deviceId": "0ca9a1be-983b-4d38-8294-2593b734e340",
+  "hostname": "ip-172-31-0-183",
+  "usage": {
+    "inputTokens": 201196,
+    "outputTokens": 21021,
+    "totalTokens": 222217
+  },
+  "startedAt": "2026-11-29T03:36:33.974Z",
+  "finishedAt": "2026-11-29T04:01:26.067Z",
+  "durationS": 1492,
+  "exitCode": 0,
+  "attempt": 1,
+  "gateResult": "PASS",
+  "reviewVerdict": "GO",
+  "filesChanged": 1,
+  "linesAdded": 3,
+  "linesDeleted": 3,
+  "gitCommit": "2f8df44cb6bcb10f90dfed5ae8a3d91550e5497a",
+  "gitBranch": "feat/053-hosted-write-acceptance-phase-02--dispatch-a48dd3b13730705f49c614051676b7773636cf5dc2d54ad92bf3a742327670d9",
+  "digest": [],
+  "requestedModel": "unknown",
+  "observedModel": "unknown"
+}
