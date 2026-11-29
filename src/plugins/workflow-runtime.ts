@@ -550,6 +550,7 @@ export class WorkflowRuntime {
       );
       if (
         !options.reportOnly &&
+        !result.timedOut &&
         result.exitCode !== 0 &&
         exhaustedStructuredOutput &&
         hasArtifacts()

@@ -8,6 +8,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import * as detector from "../engine/profile-detector.js";
 import * as conditioner from "../engine/prompt-conditioner.js";
 import * as agentUtils from "../utils/agent.js";
+import { AgyAdapter } from "./builtins/agents/agy/adapter.js";
 import { PluginLoader } from "./loader.js";
 import {
   WorkflowRuntime,
@@ -564,6 +565,57 @@ describe("WorkflowRuntime tolerant JSON extraction", () => {
       expect.anything(),
     );
   });
+
+  it.each([false, true])(
+    "rejects a native print timeout despite partial artifacts and earlier serialization failure %j",
+    async (earlierSerializationFailure) => {
+      vi.mocked(PluginLoader.prototype.resolvePlugin).mockResolvedValue({
+        manifest: { name: "test-workflow", type: "workflow" } as any,
+        path: "/mock/plugin/path",
+      });
+      vi.mocked(fs.readFile).mockResolvedValue("# Synthetic prompt");
+      vi.mocked(detector.detectProfile).mockResolvedValue({ type: "generic" });
+      vi.mocked(conditioner.conditionPrompt).mockImplementation(
+        (prompt) => prompt,
+      );
+      vi.mocked(execSync).mockReturnValue(Buffer.from(" M draft.md"));
+      const events = [
+        ...(earlierSerializationFailure
+          ? [
+              {
+                type: "result",
+                subtype: "error_max_structured_output_retries",
+                is_error: true,
+              },
+            ]
+          : []),
+        {
+          event: "result",
+          result: {
+            status: "SUCCESS",
+            finished_reason: "print_timeout",
+            response: "",
+          },
+        },
+      ];
+      const result = new AgyAdapter().parseResult(
+        events.map((event) => JSON.stringify(event)).join("\n"),
+        "",
+        0,
+      );
+      await expect(
+        new WorkflowRuntime().executeWorkflow(
+          "test-workflow",
+          "Synthetic input",
+          {
+            projectRoot: "/mock/root",
+            tolerant: true,
+            dispatcher: vi.fn().mockResolvedValue(result),
+          },
+        ),
+      ).rejects.toThrow(/print_timeout/);
+    },
+  );
 
   it("recovers native success when Claude exhausts structured-output retries but wrote artifacts (exit 1)", async () => {
     const mockManifest = {

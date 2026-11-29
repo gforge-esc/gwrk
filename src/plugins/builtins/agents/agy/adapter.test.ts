@@ -288,6 +288,50 @@ describe("AgyAdapter", () => {
       unwrappedStdout: "GO",
     });
   });
+  it.each(["", "Partial draft"])(
+    "rejects print_timeout even with SUCCESS and response %j",
+    (response) => {
+      const stdout = JSON.stringify({
+        event: "result",
+        result: {
+          status: "SUCCESS",
+          finished_reason: "print_timeout",
+          response,
+        },
+      });
+      expect(new AgyAdapter().parseResult(stdout, "", 0)).toMatchObject({
+        exitCode: 1,
+        rawExitCode: 0,
+        status: "failure",
+        terminalStatus: "failure",
+        timedOut: true,
+        error: expect.stringContaining("print_timeout"),
+      });
+    },
+  );
+
+  it("keeps a print timeout failed after a later success payload", () => {
+    const stdout = [
+      {
+        event: "result",
+        result: {
+          status: "SUCCESS",
+          finished_reason: "print_timeout",
+          response: "Partial",
+        },
+      },
+      { event: "result", result: { status: "SUCCESS", response: "GO" } },
+    ]
+      .map((event) => JSON.stringify(event))
+      .join("\n");
+    expect(new AgyAdapter().parseResult(stdout, "", 0)).toMatchObject({
+      status: "failure",
+      terminalStatus: "failure",
+      timedOut: true,
+      exitCode: 1,
+    });
+  });
+
   it("forwards typed effort and records the observed model separately", async () => {
     const adapter = new AgyAdapter();
     const dispatch = await adapter.dispatch({
