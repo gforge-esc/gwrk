@@ -1,0 +1,97 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+import { fork } from "node:child_process";
+import { fileURLToPath } from "node:url";
+import type { ShipRunConfig } from "../domain/ship-types.js";
+import { filterWorkerAuthEnvironment } from "../domain/worker-auth-environment.js";
+
+export type ShipProcessRequest = ShipRunConfig & { setup?: string };
+export type ShipProcessResult = {
+  exitCode: number;
+  prNumber?: number;
+  prUrl?: string;
+  error?: string;
+};
+
+const workerEntry = fileURLToPath(
+  new URL("./ship-process-entry.js", import.meta.url),
+);
+const shipDeadlineMs = 60 * 60_000;
+
+function shipResult(value: unknown): value is ShipProcessResult {
+  if (value === null || typeof value !== "object") return false;
+  const result = value as Partial<ShipProcessResult>;
+  return (
+    Number.isInteger(result.exitCode) &&
+    (result.prNumber === undefined ||
+      (Number.isSafeInteger(result.prNumber) && result.prNumber > 0)) &&
+    (result.prUrl === undefined || typeof result.prUrl === "string") &&
+    (result.error === undefined || typeof result.error === "string")
+  );
+}
+
+/** Keep blocking ship stages off the server loop that renews durable leases. */
+export function launchShipProcess(
+  request: ShipProcessRequest,
+  options: { env?: NodeJS.ProcessEnv; entry?: string; timeoutMs?: number } = {},
+): Promise<ShipProcessResult> {
+  return new Promise((resolve, reject) => {
+    const processGroup = process.platform !== "win32";
+    const child = fork(options.entry ?? workerEntry, [], {
+      cwd: request.cwd,
+      execArgv: [],
+      env: filterWorkerAuthEnvironment(options.env ?? process.env),
+      detached: processGroup,
+      stdio: ["ignore", "inherit", "inherit", "ipc"],
+    });
+    let result: ShipProcessResult | undefined;
+    let failure: Error | undefined;
+
+    const killGroup = () => {
+      if (child.pid === undefined) return;
+      try {
+        if (processGroup) process.kill(-child.pid, "SIGKILL");
+        else child.kill("SIGKILL");
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error;
+      }
+    };
+    const timeoutMs = options.timeoutMs ?? shipDeadlineMs;
+    const deadline = setTimeout(() => {
+      failure = new Error(`Hosted ship worker timed out after ${timeoutMs} ms`);
+      killGroup();
+    }, timeoutMs);
+
+    child.on("message", (message) => {
+      if (!result && shipResult(message)) result = message;
+    });
+    child.on("error", (error) => {
+      failure ??= error;
+      killGroup();
+    });
+    child.once("close", (code, signal) => {
+      clearTimeout(deadline);
+      try {
+        if (processGroup) killGroup();
+      } catch (error) {
+        reject(error);
+        return;
+      }
+      if (failure) reject(failure);
+      else if (code === 0 && result) resolve(result);
+      else
+        reject(
+          new Error(
+            `Hosted ship worker closed without a result (${signal ?? code})`,
+          ),
+        );
+    });
+    child.send(request, (error) => {
+      if (!error) return;
+      failure ??= error;
+      killGroup();
+    });
+  });
+}
