@@ -1,0 +1,27 @@
+# Release 1.6.0-beta.4
+
+Beta.4 adds hosted dispatch recovery to the beta.3 daily-driver release. Blocked: live worker and harvest acceptance remains in progress. Final merge and publication need David’s approval.
+
+## Worker recovery
+
+A durable ship operation now runs in a child process. The server can renew its lease while worktree setup and baseline tests run. The worker boundary filters inbound credentials. Failure and timeout cleanup terminate the process group before settling the operation.
+
+[Recovery PR 252](https://github.com/gforge-esc/gwrk/pull/252) passed required Node 20 and Node 22 CI. Its focused process tests cover heartbeat progress and descendant cleanup. Live acceptance records remain separate from passing source tests.
+
+## Acceptance record
+
+The first hosted attempt lacked Vitest in its fresh worktree. The next attempt exposed a blocked heartbeat and an orphaned test process. Both failed attempts remain preserved. The recovery candidate resumed the existing operation with a fresh lease.
+
+The forced timeout proof recorded a failed terminal operation with its lease cleared. No worker descendants remained. A successful signed worker pull request and durable Slack harvest receipt are still pending.
+
+## Publication
+
+Release-please owns the published version manifest and changelog. This preparation targets beta.4. Existing beta.3 tags and assets remain intact. The installer enforces retention and disk preflight before activation. Operators preserve the active release and verified recovery candidate during cutover.
+
+The beta.3 signed native evidence remains bound to its original reviewed source. It does not attest to the new worker boundary. Beta.4 requires its own final source checks and Linux worker evidence.
+
+## Consumer entry points
+
+Start at [gwrk.gforge.ai](https://gwrk.gforge.ai) for the hosted portal and guides. Agents should read the [Consumer-Agent Guide](../site/agent-guide.md) inside their project checkout. External backends and framework guidance live in [gwrk-plugins](https://github.com/gforge-esc/gwrk-plugins).
+
+Keep production household evidence outside hosted GWRK. Project enrollment and role grants remain explicit operator actions.

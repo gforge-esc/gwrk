@@ -1,5 +1,25 @@
 # Changelog
 
+## [1.6.0-beta.3](https://github.com/gforge-esc/gwrk/compare/cli-v1.6.0-beta.2...cli-v1.6.0-beta.3) (2026-11-28)
+
+
+### Features
+
+* **slack:** add scoped multi-project daily-driver control ([cbe24a3](https://github.com/gforge-esc/gwrk/commit/cbe24a3b1c052e1ad390a201a4316f38780c9060))
+
+
+### Bug Fixes
+
+* **harvest:** bound automatic discovery by project enrollment ([7b42659](https://github.com/gforge-esc/gwrk/commit/7b42659572f1dc15aa3e5a92699a8fd2da6d540b))
+* **portal:** preserve guide document and section URLs through clicks, reload and browser history ([7658c01](https://github.com/gforge-esc/gwrk/commit/7658c01540f45acde5ef2b4be0bedc5be5533dca))
+* **portal:** preserve guide document and section URLs through clicks, reload and browser history ([66f1aad](https://github.com/gforge-esc/gwrk/commit/66f1aad09ab17a1715b2aecca7c11414e0064f43))
+* **portal:** preserve guide sections and verify browser navigation ([8d1152f](https://github.com/gforge-esc/gwrk/commit/8d1152f13af45143ec4e61f947d686ff9cad939e))
+* **portal:** preserve guide sections and verify browser navigation ([48d8fe3](https://github.com/gforge-esc/gwrk/commit/48d8fe3dfba4039f6a1964bc194f43d918f95360))
+* **slack:** add manifest parity, App Home project selection, and multi-project durable dispatch ([51ffa1e](https://github.com/gforge-esc/gwrk/commit/51ffa1edb8e8821836ebd71479e4daf74cb8001e))
+* **slack:** enforce scoped intake and handle durable dispatch failures ([5d1adb1](https://github.com/gforge-esc/gwrk/commit/5d1adb1b3e5b6c4564c7808b1f98cd0da12b3d50))
+* **slack:** isolate App Home startup project status and scope defaults ([ba15c58](https://github.com/gforge-esc/gwrk/commit/ba15c587b334bbccceab50202f020ec803b91297))
+* **slack:** recheck Home scope after asynchronous status loading ([9e44c0a](https://github.com/gforge-esc/gwrk/commit/9e44c0aed34ca992dc4c132927e996bdd2bbe830))
+
 ## [1.6.0-beta.2](https://github.com/gforge-esc/gwrk/compare/cli-v1.6.0-beta.1...cli-v1.6.0-beta.2) (2026-11-26)
 
 
