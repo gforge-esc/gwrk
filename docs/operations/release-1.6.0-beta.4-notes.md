@@ -20,6 +20,8 @@ The first hosted attempt lacked Vitest in its fresh worktree. The next attempt e
 
 The forced timeout proof recorded a failed terminal operation with its lease cleared. No worker descendants remained. A successful signed worker pull request and durable Slack harvest receipt must clear before publication. [Integration PR 253](https://github.com/gforge-esc/gwrk/pull/253) records the final acceptance evidence.
 
+The repository ignores generated Python verification caches. Live review rejected two such files from the first implementation checkpoint despite its passing gate. The bounded retry must remove those files before a clean worker result can pass review.
+
 ## Publication
 
 Release-please owns the published version manifest and changelog. This preparation targets beta.4. Existing beta.3 tags and assets remain intact. The installer enforces retention and disk preflight before activation. Operators preserve the active release and verified recovery candidate during cutover.
