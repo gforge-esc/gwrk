@@ -48,8 +48,8 @@ type Driver = {
   runIntegrationGate(): Promise<unknown>;
 };
 
-function orchestrator(): Driver {
-  const runner = new ShipOrchestrator({ cwd: "/suite-fixture", featureId: "suite-completion", phaseId: "phase-01", backend: "claude", maxIterations: 3, ciTimeout: 30 }) as unknown as Driver;
+function orchestrator(wholeSuiteTimeoutMs?: number): Driver {
+  const runner = new ShipOrchestrator({ cwd: "/suite-fixture", featureId: "suite-completion", phaseId: "phase-01", backend: "claude", maxIterations: 3, ciTimeout: 30, wholeSuiteTimeoutMs }) as unknown as Driver;
   runner.getPhaseTestFiles = vi.fn().mockResolvedValue([]);
   runner.getPhaseGate = vi.fn().mockReturnValue(null);
   return runner;
@@ -155,6 +155,15 @@ describe("suite execution completion", () => {
     const result = await orchestrator().runTestSuite([]);
     expect(result.executionError).toBeUndefined();
     expect(result).toMatchObject({ testsRun: 16, passed: 14, failCount: 2 });
+  });
+
+  it("uses a longer hosted budget only for the whole suite", async () => {
+    const configured = 25 * 60_000;
+    const runner = orchestrator(configured);
+    await runner.runTestSuite([]);
+    await runner.runTestSuite(["phase.test.ts"]);
+    expect(vi.mocked(execSync).mock.calls[0][1]?.timeout).toBe(configured);
+    expect(vi.mocked(execSync).mock.calls[1][1]?.timeout).toBe(360_000);
   });
 
   it("gives a whole suite more time than a scoped run while keeping both bounded", async () => {

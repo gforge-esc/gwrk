@@ -1,0 +1,49 @@
+# Hosted dispatch recovery review
+
+GO for the reviewed source changes. Blocked: successful hosted worker and harvest acceptance remain separate delivery gates. Slack core scope review owns live acceptance.
+
+## Scope
+
+| Source | Reviewer | Scope | Verdict |
+|---|---|---|---|
+| Merged PR 252 at 0fd04d80 | Antigravity | Six worker boundary files | GO |
+| PR 254 at 8183e9ba | Daily-driver delivery chat | Five verification budget files | GO |
+
+The two changes overlap in the dispatch and process adapter. The review covers nine distinct files. The first review checked credential filtering and recovery. The second review checked the hosted budget override and unchanged default behavior.
+
+## Boundaries
+
+| File | Layer | Constraint | Verdict |
+|---|---|---|---|
+| domain/ship-types.ts | Domain contract | Optional numeric configuration without adapter imports | Pass |
+| engine/ship-orchestrator.ts | Workflow engine | Explicit hosted budget with existing fallback | Pass |
+| server/dispatch.ts | Driving adapter | Fixed hosted configuration before worker launch | Pass |
+| server/ship-process.ts | Process adapter | Bounded lifecycle with filtered environment | Pass |
+| server/ship-process-entry.ts | Worker composition | Child execution outside the server loop | Pass |
+
+The changed code adds no HTTP route or public request field. The fixed hosted timeout does not come from an inbound request. Scoped checks retain their six-minute limit. Other callers retain the ten-minute whole-suite default. Interrupted suites remain failed executions even when output contains passing counts.
+
+The hosted outer deadline increases from 60 to 90 minutes. The overall deadline remains independent of inner verification budgets. Deadline expiry still terminates the process group and settles the durable operation.
+
+## Verification
+
+| Check | Target | Result |
+|---|---|---|
+| Combined TypeScript build | Zero errors | Pass |
+| Combined lint | Zero errors | Pass |
+| Focused combined suites | 72 tests across four files | Pass |
+| Budget regression | Whole-suite override with scoped limit preserved | Pass |
+| Interrupted report behavior | Partial output cannot pass | Pass |
+| Live forced timeout | Settled lease with zero running descendants | Pass |
+
+The combined local run initially failed one fixture because the launcher inherited GIT_CONFIG_COUNT without its matching key. The corrected launcher cleared that variable. All four suites then passed. Both logs remain preserved. No application change masked that failure.
+
+Antigravity’s original review receipt reports gemini-3.8-flash-high. It records typecheck and lint success. Its five process tests passed. The receipt remains in the operator evidence directory under hosted-dispatch-recovery-merged-review-nov28-result.json.
+
+## Delivery limits
+
+Source clearance does not establish successful hosted delivery. The first live attempts lacked Vitest or lost their lease. The recovered operation later reached its ten-minute baseline limit. It settled as failed and left no worker running. The budget candidate still needs a signed worker pull request and a durable project-scoped Slack harvest receipt.
+
+## Blocking findings
+
+None in the reviewed source. The live acceptance gates remain open.

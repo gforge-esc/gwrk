@@ -18,7 +18,8 @@ export type ShipProcessResult = {
 const workerEntry = fileURLToPath(
   new URL("./ship-process-entry.js", import.meta.url),
 );
-const shipDeadlineMs = 60 * 60_000;
+export const hostedWholeSuiteTimeoutMs = 25 * 60_000;
+const shipDeadlineMs = 90 * 60_000;
 
 function shipResult(value: unknown): value is ShipProcessResult {
   if (value === null || typeof value !== "object") return false;

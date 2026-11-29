@@ -1463,7 +1463,9 @@ export class ShipOrchestrator extends EventEmitter {
       {
         ...this.childOptions(),
         // Include the verification wrapper's bounded 300-second capacity wait.
-        timeout: scoped ? 360_000 : 600_000,
+        timeout: scoped
+          ? 360_000
+          : (this.config.wholeSuiteTimeoutMs ?? 600_000),
       },
       {
         purpose: initialBaseline ? "initial-baseline" : undefined,

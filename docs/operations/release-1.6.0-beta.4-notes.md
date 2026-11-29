@@ -8,9 +8,13 @@ A durable ship operation now runs in a child process. The server can renew its l
 
 [Recovery PR 252](https://github.com/gforge-esc/gwrk/pull/252) passed required Node 20 and Node 22 CI. Its focused process tests cover heartbeat progress and descendant cleanup. Live acceptance records remain separate from passing source tests.
 
+## Verification budgets
+
+Hosted whole-repository checks have a 25-minute limit. Scoped checks retain their six-minute limit. Other callers retain the ten-minute whole-suite default. The hosted worker has a 90-minute outer deadline. Interrupted reports still fail verification even when they contain passing assertion counts.
+
 ## Acceptance record
 
-The first hosted attempt lacked Vitest in its fresh worktree. The next attempt exposed a blocked heartbeat and an orphaned test process. Both failed attempts remain preserved. The recovery candidate resumed the existing operation with a fresh lease.
+The first hosted attempt lacked Vitest in its fresh worktree. The next attempt exposed a blocked heartbeat and an orphaned test process. Both failed attempts remain preserved. The recovery candidate resumed the existing operation with a fresh lease. Its baseline later reached the ten-minute limit after 3,714 passing assertions. That operation settled as failed and cleared its lease without leaving worker descendants.
 
 The forced timeout proof recorded a failed terminal operation with its lease cleared. No worker descendants remained. A successful signed worker pull request and durable Slack harvest receipt are still pending.
 
