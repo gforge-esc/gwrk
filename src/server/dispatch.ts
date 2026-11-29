@@ -49,6 +49,10 @@ import { pillarBackend } from "../utils/resolve-agent.js";
 import type { SystemMonitor } from "./monitor.js";
 import { persistDispatch } from "./persistence.js";
 import { SandboxManager } from "./sandbox.js";
+import {
+  hostedWholeSuiteTimeoutMs,
+  launchShipProcess,
+} from "./ship-process.js";
 import { MessageBuilder } from "./slack-messages.js";
 import { notifySlack } from "./slack-notify.js";
 import type {
@@ -581,29 +585,32 @@ export class DispatchQueue {
             projectRoot: input.projectRoot,
             baseBranch: input.trunkBranch,
             branchName: input.branchName,
-            setup: this.config.worktree?.setup,
           });
 
-          const orchestrator = new ShipOrchestrator({
-            featureId: input.featureId,
-            phaseId: input.phaseId,
-            backend: input.backend as AgentBackendId,
-            maxIterations: 3,
-            ciTimeout: 30,
-            cwd: worktreeDir,
-            gitEnv: projectGitEnv,
-            stateRoot: input.projectRoot,
-            branchName: input.branchName,
-          });
+          const result = await launchShipProcess(
+            {
+              featureId: input.featureId,
+              phaseId: input.phaseId,
+              backend: input.backend as AgentBackendId,
+              maxIterations: 2,
+              ciTimeout: 30,
+              wholeSuiteTimeoutMs: hostedWholeSuiteTimeoutMs,
+              cwd: worktreeDir,
+              setup: this.config.worktree?.setup,
+              stateRoot: input.projectRoot,
+              branchName: input.branchName,
+            },
+            { env: projectGitEnv },
+          );
 
-          exitCode = await orchestrator.run();
-          const result = orchestrator.getResult();
+          exitCode = result.exitCode;
           if (result.prNumber) prNumber = result.prNumber;
           if (result.prUrl) prUrl = result.prUrl;
           stderr =
             exitCode === 0
               ? ""
-              : `ShipOrchestrator exited with code ${exitCode}`;
+              : (result.error ??
+                `ShipOrchestrator exited with code ${exitCode}`);
         } catch (error) {
           exitCode = 1;
           stderr = error instanceof Error ? error.message : String(error);

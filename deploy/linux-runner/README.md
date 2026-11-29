@@ -14,12 +14,18 @@ Use a root shell for service setup. The commands use the paths in `.env.example`
    ```bash
    : "${RUNNER_GIT_NAME:?Set the runner Git author name}"
    : "${RUNNER_GIT_EMAIL:?Set the runner Git author email}"
+   : "${RUNNER_GIT_SIGNING_KEY:?Set the service-owned SSH signing key path}"
    runuser -u gwrk -- git -C /var/lib/gwrk/repos/pilot config user.name "$RUNNER_GIT_NAME"
    runuser -u gwrk -- git -C /var/lib/gwrk/repos/pilot config user.email "$RUNNER_GIT_EMAIL"
+   runuser -u gwrk -- git -C /var/lib/gwrk/repos/pilot config gpg.format ssh
+   runuser -u gwrk -- git -C /var/lib/gwrk/repos/pilot config user.signingkey "$RUNNER_GIT_SIGNING_KEY"
+   runuser -u gwrk -- git -C /var/lib/gwrk/repos/pilot config commit.gpgsign true
    cd /var/lib/gwrk/repos/pilot
    runuser -u gwrk -- env GWRK_HOME=/var/lib/gwrk GWRK_RUNTIME_DIR=/run/gwrk \
      node /opt/gwrk/current/dist/cli.js init --non-interactive --server
    ```
+
+   Register only the signing public key with the GitHub account before dispatch. Keep its private key service-owned with mode `0600`. Configure the [repository-local Git helper](#hosted-checkout-git-configuration) before the first dispatch.
 
 5. Copy `.env.example` to `/etc/gwrk/runner.env`. Fill in the pilot repository and approved agent ID. Match the project bind to the private listener in `runner.env`. Configure one worker and one approved local agent backend for define and implement. Give that backend one registry slot and one fallback entry.
 6. Set `AGENT_PROBE_SOURCE`, `PILOT_GIT_CREDENTIAL_SOURCE` and `AGENT_CREDENTIAL_SOURCE` to the source file paths. Install the probe at `GWRK_AGENT_PROBE` and supply the [credentials](#credentials). If you enable Slack, supply both Slack credential files before starting the service.
@@ -63,6 +69,19 @@ Use a token scoped to the pilot repository.
 Install the approved provider CLI and its operator-owned wrapper on the host. The wrapper reads the credential file without printing it. Set `GWRK_AGENT_PROBE` to a root-owned executable that takes the approved plugin ID and runs a headless request with tools disabled. Use the same credential path and provider configuration for the probe and the installed agent wrapper. Preflight bounds the Git ref read, authenticated GitHub API request and headless probe. It rejects Telegram configuration in the service environment.
 
 Revoke a GitHub token or agent credential at its provider. Replace the credential file and restart the service to run preflight again. Revoke Slack credentials in the Slack app settings.
+
+## Hosted checkout Git configuration
+
+Give each enrolled GitHub HTTPS checkout a repository-local credential helper. Verify its origin against the enrolled repository before changing Git configuration. Run these commands as the service account from that checkout.
+
+```bash
+git config --local credential.https://github.com.helper '!gh auth git-credential'
+git config --local --replace-all remote.origin.fetch '+refs/heads/*:refs/remotes/origin/*'
+```
+
+The GitHub CLI helper uses the existing service token. The runner filters inherited Git selectors before execution. The repository-local helper remains available in worker worktrees. A normal fetch refspec lets GitHub CLI find a pushed feature branch.
+
+As the service account, verify a push dry run with `GIT_CONFIG_COUNT` and `GIT_CONFIG_PARAMETERS` unset. Use the same credential environment as the worker. After an authorized branch push, verify that `git rev-parse --symbolic-full-name @{upstream}` returns its remote-tracking branch.
 
 ## Automatic retention
 

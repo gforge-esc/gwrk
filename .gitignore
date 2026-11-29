@@ -4,6 +4,7 @@ docs/site/_build/
 .DS_Store
 *.log
 coverage/
+__pycache__/
 .runs/
 .gwrk/server.pid
 .gwrkrc.local.json

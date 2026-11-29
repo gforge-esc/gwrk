@@ -62,6 +62,7 @@ export interface ShipRunConfig {
   backend: string;
   maxIterations: number;
   ciTimeout: number;
+  wholeSuiteTimeoutMs?: number;
   cwd: string;
   stateRoot?: string;
   branchName?: string;

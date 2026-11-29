@@ -323,7 +323,7 @@ export const MessageBuilder = {
         type: "section",
         text: {
           type: "mrkdwn",
-          text: `Congratulations! *${featureId}* has been fully delivered and merged into the main branch.`,
+          text: `*${featureId}* has been delivered. Its pull request merged.`,
         },
       },
     ];

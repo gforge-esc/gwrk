@@ -387,7 +387,7 @@ fi`,
 [[ "$1" == -u && "$2" == gwrk && "$3" == -- ]]
 if [[ "$4" == git ]]; then
   [[ "$5" == -C && "$6" == "$HOME/repos/pilot" && "$7" == config ]]
-  [[ "$8" == user.name || "$8" == user.email ]]
+  [[ "$8" == user.name || "$8" == user.email || "$8" == gpg.format || "$8" == user.signingkey || "$8" == commit.gpgsign ]]
   shift 3
   exec "$@"
 fi
@@ -447,6 +447,7 @@ esac`,
               GIT_CONFIG_GLOBAL: join(fixture, "empty-gitconfig"),
               RUNNER_GIT_NAME: "Synthetic runner",
               RUNNER_GIT_EMAIL: "runner@example.invalid",
+              RUNNER_GIT_SIGNING_KEY: join(state, ".ssh/runner-signing"),
               GIT_EDITOR: "true",
               EDITOR: "true",
               AGENT_PROBE_SOURCE: join(fixture, "probe"),
@@ -477,6 +478,24 @@ esac`,
       ).toBe(true);
       shell(installCommands.join("\n"));
       expect(readFileSync(join(fixture, "enabled"), "utf8")).toBe("");
+      const configured = (key: string) =>
+        execFileSync("git", ["-C", pilot, "config", "--local", "--get", key], {
+          encoding: "utf8",
+        }).trim();
+      expect(configured("gpg.format")).toBe("ssh");
+      expect(configured("user.signingkey")).toBe(
+        join(state, ".ssh/runner-signing"),
+      );
+      expect(configured("commit.gpgsign")).toBe("true");
+      expect(configured("credential.https://github.com.helper")).toBe(
+        "!gh auth git-credential",
+      );
+      expect(configured("remote.origin.fetch")).toBe(
+        "+refs/heads/*:refs/remotes/origin/*",
+      );
+      expect(readFileSync(join(pilot, ".git/config"), "utf8")).not.toContain(
+        "git-token",
+      );
       expect(
         JSON.parse(readFileSync(join(state, "device.json"), "utf8")).role,
       ).toBe("server");
