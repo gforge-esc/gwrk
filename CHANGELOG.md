@@ -1,5 +1,22 @@
 # Changelog
 
+## [1.6.0-beta.4](https://github.com/gforge-esc/gwrk/compare/cli-v1.6.0-beta.3...cli-v1.6.0-beta.4) (2026-11-29)
+
+
+### Bug Fixes
+
+* **dispatch:** bound hosted full-suite checks by runner capacity ([8183e9b](https://github.com/gforge-esc/gwrk/commit/8183e9ba3e2b61bd6d74d0655610e20373861e5e))
+* **dispatch:** give hosted whole-suite checks a bounded budget ([a3836f6](https://github.com/gforge-esc/gwrk/commit/a3836f60ab454ca63b230247cea8ee697be72283))
+* **dispatch:** isolate hosted verification from service state ([b20bbac](https://github.com/gforge-esc/gwrk/commit/b20bbac599410aa731810920a40b81e601015364))
+* **dispatch:** keep hosted leases alive during ship tests ([#252](https://github.com/gforge-esc/gwrk/issues/252)) ([0fd04d8](https://github.com/gforge-esc/gwrk/commit/0fd04d805bb55e6d09fbb1e913b397ecfcabeb7d))
+* **dispatch:** signal each worker group once ([58c76ca](https://github.com/gforge-esc/gwrk/commit/58c76caa24b2584794273393cedd6a1c670cb7c4))
+* **release:** exclude generated verification caches ([9ba3830](https://github.com/gforge-esc/gwrk/commit/9ba383058409b0a08ff90351bfdedba881043f4d))
+* **release:** include bounded hosted verification budgets ([5f42503](https://github.com/gforge-esc/gwrk/commit/5f42503b037342ac45d124b155e5ce802b93d113))
+* **release:** integrate verified Slack receipt correction ([0beb7fd](https://github.com/gforge-esc/gwrk/commit/0beb7fd31a75a4c93100fd80ddf80d0a054e5911))
+* **release:** isolate hosted verification and preserve timeout outcomes ([3acc8e5](https://github.com/gforge-esc/gwrk/commit/3acc8e5151780d044a5866218c8ceb328e36d7a5))
+* **release:** promote hosted worker recovery for beta.4 ([b91b52c](https://github.com/gforge-esc/gwrk/commit/b91b52c01e4d6ee10e3426943dcc1ffe7f7fccef))
+* **slack:** avoid wrong trunk in harvest receipts ([6a7d828](https://github.com/gforge-esc/gwrk/commit/6a7d8288bb85f0e1b35c02f5a693e79a24236f89))
+
 ## [1.6.0-beta.3](https://github.com/gforge-esc/gwrk/compare/cli-v1.6.0-beta.2...cli-v1.6.0-beta.3) (2026-11-28)
 
 
