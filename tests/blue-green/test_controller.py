@@ -92,6 +92,17 @@ class ControllerTests(unittest.TestCase):
         self.assertEqual(module.deploy(self.request, host, self.journal), first)
         self.assertEqual(host.calls, calls)
 
+    def test_new_actions_attempt_can_retry_a_completed_safe_rollback(self):
+        host = Host('drain')
+        first = dict(self.request, runId='1230001')
+        self.assertEqual(module.deploy(first, host, self.journal)['state'], 'rolled_back')
+        host.fail = None
+        second = dict(self.request, runId='1230002')
+        self.assertTrue(module.deploy(second, host, self.journal)['ok'])
+        calls = host.calls.copy()
+        self.assertTrue(module.deploy(second, host, self.journal)['ok'])
+        self.assertEqual(host.calls, calls)
+
     def test_foreign_request_cannot_overwrite_unfinished_journal(self):
         import json
         self.journal.write_text(json.dumps({'request': self.request, 'old': 'blue', 'new': 'green', 'phase': 'switch'}))

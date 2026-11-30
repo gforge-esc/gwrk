@@ -49,7 +49,7 @@ The deployment job depends on the asset publication job in the same Release work
 
 The client verifies the release identity against its manifest and checksum. The tag must match both the publishing workflow commit and current `main`. It rechecks `main` after waiting for CI and before dispatch. The controller must also reject downgrades and stale release identities. An exact active tuple is an idempotent success on the host.
 
-Rerun the failed deployment job within the original workflow run. Its numeric run ID remains the idempotency key. A full workflow rerun may produce no release-please output and skip deployment. A newer `main` blocks an older queued deployment. Do not bypass that check by dispatching an older release manually.
+Rerun the failed deployment job within the original workflow run. Each explicit attempt gets its own deployment identity. A full workflow rerun may produce no release-please output and skip deployment. A newer `main` blocks an older queued deployment. Do not bypass that check by dispatching an older release manually.
 
 ## Receipts and recovery
 
@@ -63,7 +63,7 @@ state: complete | rolled_back | blocked | recovery_required
 releaseTag: approved cli-v tag
 sourceCommit: 40 lowercase hexadecimal characters
 archiveSha256: 64 lowercase hexadecimal characters
-runId: numeric GitHub run ID
+runId: numeric deployment attempt ID
 activeSlot: blue | green | null, optional
 activeVersion: package version, optional
 checks: fixed check names mapped to booleans
@@ -71,6 +71,8 @@ error: uppercase fixed code, optional
 ```
 
  `activeVersion` is the package version without `cli-v`. The check names are fixed.
+
+The client derives `runId` from the GitHub run and attempt. It multiplies the run ID by 10,000 before adding the attempt number. Attempts range from 1 through 9,999. A deliberate workflow rerun can retry after a safe rollback. Repeated delivery of the same attempt returns the recorded result. An unfinished recovery still blocks a new attempt.
 
 ```text
 provenance

@@ -14,6 +14,16 @@ HASH = 'b' * 64
 REQUEST = {'releaseTag': 'cli-v1.6.0-beta.6', 'sourceCommit': SHA, 'archiveSha256': HASH, 'runId': '12345'}
 
 class DeploymentPolicyTests(unittest.TestCase):
+    def test_actions_attempts_get_distinct_replayable_deployment_ids(self):
+        self.assertEqual(client.deployment_id('12345', '1'), '123450001')
+        self.assertEqual(client.deployment_id('12345', '2'), '123450002')
+        self.assertNotEqual(client.deployment_id('12345', '12'), client.deployment_id('123451', '2'))
+
+    def test_deployment_id_rejects_ambiguous_or_overflowing_attempts(self):
+        for run, attempt in [('01', '1'), ('1', '0'), ('1', '10000'), ('9'*17, '1'), ('1', ';id')]:
+            with self.subTest(run=run, attempt=attempt), self.assertRaises(client.DeploymentError):
+                client.deployment_id(run, attempt)
+
     def test_rejects_shell_input_and_invalid_identity(self):
         for field, bad in [('releaseTag', 'cli-v1.2.3;id'), ('releaseTag', 'cli-v1.2.3\n'), ('sourceCommit', 'a'*39), ('archiveSha256', '../private'), ('runId', '123;id')]:
             with self.subTest(field=field, bad=bad), self.assertRaises(client.DeploymentError):

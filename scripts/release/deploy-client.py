@@ -83,12 +83,19 @@ def save(directory, filename, value):
     temporary.write_text(json.dumps(value, sort_keys=True, indent=2) + '\n')
     temporary.replace(directory / filename)
 
+def deployment_id(run_id, attempt):
+    if not re.fullmatch(r'[1-9][0-9]{0,15}', run_id) or not re.fullmatch(r'[1-9][0-9]{0,3}', attempt):
+        raise DeploymentError('INVALID_WORKFLOW_ATTEMPT')
+    return str(int(run_id) * 10000 + int(attempt))
+
+
 def preflight(directory):
     if os.environ.get('GITHUB_REPOSITORY') != REPO or os.environ.get('GITHUB_REF') != 'refs/heads/main':
         raise DeploymentError('UNAPPROVED_WORKFLOW_CONTEXT')
     tag = os.environ.get('RELEASE_TAG', '')
     source = os.environ.get('SOURCE_COMMIT', '')
-    request = validate_request({'releaseTag': tag, 'sourceCommit': source, 'archiveSha256': '0'*64, 'runId': os.environ.get('GITHUB_RUN_ID', '')})
+    identity = deployment_id(os.environ.get('GITHUB_RUN_ID', ''), os.environ.get('GITHUB_RUN_ATTEMPT', '1'))
+    request = validate_request({'releaseTag': tag, 'sourceCommit': source, 'archiveSha256': '0'*64, 'runId': identity})
     release = gh('releases/tags/' + tag)
     with tempfile.TemporaryDirectory(prefix='gwrk-deploy-assets-') as temporary:
         command(['gh', 'release', 'download', tag, '--repo', REPO, '--pattern', 'release-manifest.json', '--pattern', 'gwrk-' + tag + '.tgz.sha256', '--dir', temporary], json_output=False)
