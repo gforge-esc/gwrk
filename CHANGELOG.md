@@ -1,5 +1,20 @@
 # Changelog
 
+## [1.6.0-beta.5](https://github.com/gforge-esc/gwrk/compare/cli-v1.6.0-beta.4...cli-v1.6.0-beta.5) (2026-11-30)
+
+
+### Features
+
+* **053-hosted-write-acceptance:** implement Phase 2 ([df954db](https://github.com/gforge-esc/gwrk/commit/df954dbdc71fe3a8f7d980c27f75d420b51bc7d2))
+* **hosted-write-acceptance:** Phase 2 ([b1b3b66](https://github.com/gforge-esc/gwrk/commit/b1b3b66e994520432a29b2978e3946e4dad56e4f))
+
+
+### Bug Fixes
+
+* **agy:** reject successful status on print timeout ([80b1bb0](https://github.com/gforge-esc/gwrk/commit/80b1bb0b79f547040fbb3e501859c318cb0d2013))
+* **release:** prepare beta.5 timeout acceptance correction ([c708517](https://github.com/gforge-esc/gwrk/commit/c7085172a23ebeedb2475ba40f44f064fda55539))
+* **release:** prepare beta.5 timeout acceptance correction ([52e6c41](https://github.com/gforge-esc/gwrk/commit/52e6c41cbc0e7333c5dcd64e116be10ea5264030))
+
 ## [1.6.0-beta.4](https://github.com/gforge-esc/gwrk/compare/cli-v1.6.0-beta.3...cli-v1.6.0-beta.4) (2026-11-29)
 
 
