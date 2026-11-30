@@ -1,5 +1,22 @@
 # Changelog
 
+## [1.6.0-beta.6](https://github.com/gforge-esc/gwrk/compare/cli-v1.6.0-beta.5...cli-v1.6.0-beta.6) (2026-11-30)
+
+
+### Bug Fixes
+
+* honor consumer project policy across ship, review and harvest ([f735676](https://github.com/gforge-esc/gwrk/commit/f73567641df35979070fec7d6224dcb7470d59b5))
+* persist consumer branch and private harvest policies ([bf68272](https://github.com/gforge-esc/gwrk/commit/bf6827208ba9a1bf4d06cded2d9c0557e47d7c60))
+* preserve consumer feature identity and plan readiness ([dd77a88](https://github.com/gforge-esc/gwrk/commit/dd77a88faf465767f56742a66324b108dcac6361))
+* reject contradictory timeouts and document consumer operations ([e1c413e](https://github.com/gforge-esc/gwrk/commit/e1c413e131db95db7d84d3d385c1b0cc9a816986))
+* **release:** prepare beta.6 consumer integration corrections ([3b9110d](https://github.com/gforge-esc/gwrk/commit/3b9110d51826bb0ecad70e354505464db20873a5))
+* **release:** prepare beta.6 consumer integration corrections ([db02f47](https://github.com/gforge-esc/gwrk/commit/db02f47fe90069caeb5a6b8d9206cdcee8ddf729))
+* retain enrollment across historical registry upgrades ([8e286ad](https://github.com/gforge-esc/gwrk/commit/8e286ad40b2388b9ec4298c18212392e1b957770))
+* **ship:** honor consumer branch policy and explicit review routes ([47ab206](https://github.com/gforge-esc/gwrk/commit/47ab206888e315298bd1ca5a572a8ba84ca51d86))
+* **ship:** preserve qualified review defaults and branch retries ([aae90b1](https://github.com/gforge-esc/gwrk/commit/aae90b13e190da793440567afd5d708cfbedbe9b))
+* **tests:** carry Node consumer coverage into executable gates ([d569983](https://github.com/gforge-esc/gwrk/commit/d5699833e5d94d5d140a11c2279cf08357b77f3b))
+* **workflows:** honor consumer test toolchains and scope definition artifacts ([1eefc76](https://github.com/gforge-esc/gwrk/commit/1eefc76ffda684cbde7c5bbaf1533f8c33600980))
+
 ## [1.6.0-beta.5](https://github.com/gforge-esc/gwrk/compare/cli-v1.6.0-beta.4...cli-v1.6.0-beta.5) (2026-11-30)
 
 
