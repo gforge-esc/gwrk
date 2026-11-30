@@ -174,11 +174,11 @@ export function createSystemdServicePort(input: {
   if (unit.includes(",")) {
     const names = unit.split(",");
     if (
-      names.length !== 2 ||
-      new Set(names).size !== 2 ||
+      names.length > 3 ||
+      new Set(names).size !== names.length ||
       names.some((name) => !UNIT.test(name))
     ) {
-      throw new Error("Choose two distinct systemd service names.");
+      throw new Error("Choose at most three distinct systemd service names.");
     }
     const services = names.map((name) =>
       createSystemdServicePort({ ...input, unit: name }),

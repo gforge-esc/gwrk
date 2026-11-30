@@ -81,6 +81,27 @@ const port = (p: ServiceProbe, unit = "gwrk-runner.service") =>
   createSystemdServicePort({ unit, releaseRoot: ROOT, probe: p });
 
 describe("running service discovery", () => {
+  it("protects the legacy service and both slots during bootstrap", async () => {
+    const seen: string[] = [];
+    const input = probe();
+    input.systemctl = async (args) => {
+      seen.push(args.at(-1) ?? "");
+      return {
+        code: 0,
+        stdout: show({ ActiveState: "inactive", MainPID: "0" }),
+      };
+    };
+    await port(
+      input,
+      "gwrk-runner.service,gwrk-blue.service,gwrk-green.service",
+    ).discover();
+    expect(seen.sort()).toEqual([
+      "gwrk-blue.service",
+      "gwrk-green.service",
+      "gwrk-runner.service",
+    ]);
+  });
+
   it("protects both slots before allowing retention", async () => {
     const base = probe();
     const input: ServiceProbe = {
