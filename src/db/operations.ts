@@ -43,6 +43,7 @@ import {
   verifyHarvestIntakeOperations,
 } from "../domain/durable-harvest.js";
 import { decodeLegacyDispatchLine } from "../domain/legacy-dispatch.js";
+import { applyNotificationPolicy } from "../domain/project-registry.js";
 import type {
   DeliveryRecipient,
   EnrolledProject,
@@ -210,6 +211,26 @@ const activeDispatchStatuses: readonly DispatchOperationStatus[] = [
   "running",
   "reconciling",
 ];
+
+function projectPolicies(
+  db: Database.Database,
+  projectId: string,
+): Pick<EnrolledProject, "branchPrefix" | "notificationPolicy"> {
+  const row = db
+    .prepare(
+      "SELECT branch_prefix, notification_policy FROM projects WHERE id = ?",
+    )
+    .get(projectId) as
+    | {
+        branch_prefix: string | null;
+        notification_policy: EnrolledProject["notificationPolicy"];
+      }
+    | undefined;
+  return {
+    branchPrefix: row?.branch_prefix ?? undefined,
+    notificationPolicy: row?.notification_policy ?? undefined,
+  };
+}
 
 function leaseIsRecoverable(
   leaseExpiresAt: string | null,
@@ -475,7 +496,7 @@ function matchHarvestScope(
 
   const cleanup = planLateBranchCleanup({
     operationId: existing.operationId,
-    prior: existing,
+    prior: { ...existing, ...projectPolicies(db, existing.projectId) },
     verified: incoming,
     stages: stageRows,
     nowIso: receivedAt,
@@ -1287,7 +1308,10 @@ export function createOperationsStore(
               terminalEvent: op.terminalEvent,
               phaseIds: input.phaseIds,
               hasSlackTarget: recipient !== null,
-              hasRemoteBranchTarget: hasVerifiedBranchCleanupTarget(op),
+              hasRemoteBranchTarget: hasVerifiedBranchCleanupTarget({
+                ...op,
+                ...projectPolicies(db, op.projectId),
+              }),
               stages: input.stages,
             })
           ) {
@@ -1495,7 +1519,13 @@ export function createOperationsStore(
                 failureNotice.featureId,
                 failureNotice.phaseId,
                 JSON.stringify(recipient),
-                JSON.stringify(failureNotice.payload),
+                JSON.stringify(
+                  applyNotificationPolicy(
+                    projectPolicies(db, op.projectId).notificationPolicy,
+                    failureNotice.eventType,
+                    failureNotice.payload,
+                  ),
+                ),
                 failureNotice.clientMetadataKey,
                 input.nowIso,
                 input.nowIso,
@@ -1641,7 +1671,13 @@ export function createOperationsStore(
           input.featureId,
           input.phaseId,
           JSON.stringify(input.recipient),
-          JSON.stringify(input.payload),
+          JSON.stringify(
+            applyNotificationPolicy(
+              projectPolicies(db, input.projectId).notificationPolicy,
+              input.eventType,
+              input.payload,
+            ),
+          ),
           input.clientMetadataKey,
           input.nowIso,
           input.nowIso,

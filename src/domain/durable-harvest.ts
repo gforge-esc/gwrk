@@ -285,16 +285,19 @@ export function scopeVerifiedMergeToPhases(
   }));
 }
 
-function parseHarvestBranch(headBranch: string | null): HarvestTarget | null {
-  const branch = /^(?:feat|phase)\/(.+)$/.exec(headBranch ?? "");
-  if (!branch || branch[1].includes("/")) return null;
-
-  const phase = /^(.+)-(phase-\d+)(?:--dispatch-[a-f0-9]{64})?$/.exec(
-    branch[1],
-  );
+function parseHarvestBranch(
+  headBranch: string | null,
+  branchPrefix?: string,
+): HarvestTarget | null {
+  const prefixes = branchPrefix ? [branchPrefix] : ["feat/", "phase/"];
+  const prefix = prefixes.find((value) => headBranch?.startsWith(value));
+  if (!prefix || !headBranch) return null;
+  const suffix = headBranch.slice(prefix.length);
+  if (!/^[a-z0-9][a-z0-9_-]*$/i.test(suffix)) return null;
+  const phase = /^(.+)-(phase-\d+)(?:--dispatch-[a-f0-9]{64})?$/.exec(suffix);
   return phase
     ? { featureId: phase[1], phaseId: normalizePhaseId(phase[2]) }
-    : { featureId: branch[1], phaseId: null };
+    : { featureId: suffix, phaseId: null };
 }
 
 function matchesPullRequestUrl(
@@ -521,7 +524,7 @@ export function verifyHarvestTarget(
       reason: "Pull request does not target the configured trunk",
     };
   }
-  const target = parseHarvestBranch(candidate.headBranch);
+  const target = parseHarvestBranch(candidate.headBranch, project.branchPrefix);
   if (
     !target ||
     candidate.headBranch === project.trunkBranch ||
@@ -811,6 +814,7 @@ type BranchCleanupTarget = HarvestTarget & {
   repoSlug: string | null;
   headRepoSlug: string | null;
   trunkBranch: string;
+  branchPrefix?: string;
   headBranch: string | null;
   expectedHeadSha: string | null;
 };
@@ -819,7 +823,7 @@ type BranchCleanupTarget = HarvestTarget & {
 export function hasVerifiedBranchCleanupTarget(
   target: BranchCleanupTarget,
 ): boolean {
-  const branch = parseHarvestBranch(target.headBranch);
+  const branch = parseHarvestBranch(target.headBranch, target.branchPrefix);
   return (
     target.terminalEvent === "merged" &&
     target.prNumber !== null &&
@@ -939,6 +943,7 @@ export function evaluateBranchCleanupSafety(input: {
   candidateRepoSlug: string | null;
   headRepoSlug: string | null;
   trunkBranch: string;
+  branchPrefix?: string;
   headBranch: string | null;
   expectedHeadSha: string | null;
   observedRemoteHeadSha: string | null;
@@ -964,7 +969,7 @@ export function evaluateBranchCleanupSafety(input: {
   if (
     !headBranch ||
     headBranch === input.trunkBranch ||
-    !parseHarvestBranch(headBranch)
+    !parseHarvestBranch(headBranch, input.branchPrefix)
   ) {
     return { action: "block_cleanup", code: "PROTECTED_BRANCH" };
   }

@@ -179,6 +179,8 @@ interface ProjectRow {
   name: string;
   repo_slug: string | null;
   trunk_branch: string;
+  branch_prefix: string | null;
+  notification_policy: "full" | "metadata-only" | null;
   local_root: string | null;
   mirror_path: string | null;
   allowed_runners: string;
@@ -225,6 +227,10 @@ export function createProjectRegistry(
       name: row.name,
       repoSlug: row.repo_slug,
       trunkBranch: row.trunk_branch,
+      ...(row.branch_prefix ? { branchPrefix: row.branch_prefix } : {}),
+      ...(row.notification_policy
+        ? { notificationPolicy: row.notification_policy }
+        : {}),
       localRoot: row.local_root,
       mirrorPath: row.mirror_path,
       runnerPolicy: Array.isArray(runners)
@@ -593,18 +599,20 @@ export function createProjectRegistry(
     const row = db
       .prepare(`
       INSERT INTO projects (
-        id, slug, name, path, github_repo, repo_slug, trunk_branch, local_root, mirror_path,
+        id, slug, name, path, github_repo, repo_slug, trunk_branch, branch_prefix, notification_policy, local_root, mirror_path,
         allowed_runners, slack_workspace_id, slack_channel, slack_channel_name,
         slack_ops_channel_id, shared_channel, created_at, updated_at
       ) VALUES (
-        @projectId, @slug, @name, @checkout, @repoSlug, @repoSlug, @trunkBranch, @localRoot,
+        @projectId, @slug, @name, @checkout, @repoSlug, @repoSlug, @trunkBranch, @branchPrefix, @notificationPolicy, @localRoot,
         @mirrorPath, @runners, @workspace, @channel, @channelName, @opsChannel, @shared,
         @createdAt, @updatedAt
       )
       ON CONFLICT(id) DO UPDATE SET
         slug = excluded.slug, name = excluded.name, path = excluded.path,
         github_repo = excluded.github_repo, repo_slug = excluded.repo_slug,
-        trunk_branch = excluded.trunk_branch, local_root = excluded.local_root,
+        trunk_branch = excluded.trunk_branch,
+        branch_prefix = COALESCE(excluded.branch_prefix, projects.branch_prefix),
+        notification_policy = COALESCE(excluded.notification_policy, projects.notification_policy), local_root = excluded.local_root,
         mirror_path = excluded.mirror_path, allowed_runners = excluded.allowed_runners,
         slack_workspace_id = excluded.slack_workspace_id, slack_channel = excluded.slack_channel,
         slack_channel_name = excluded.slack_channel_name,
@@ -616,6 +624,8 @@ export function createProjectRegistry(
       .get({
         ...project,
         checkout,
+        branchPrefix: project.branchPrefix ?? null,
+        notificationPolicy: project.notificationPolicy ?? null,
         runners: JSON.stringify(project.runnerPolicy),
         workspace: project.slack?.workspaceId ?? null,
         channel: project.slack?.channelId ?? null,
