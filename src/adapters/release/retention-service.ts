@@ -171,6 +171,32 @@ export function createSystemdServicePort(input: {
   probe?: ServiceProbe;
 }): RunningServicePort {
   const { unit, releaseRoot } = input;
+  if (unit.includes(",")) {
+    const names = unit.split(",");
+    if (
+      names.length !== 2 ||
+      new Set(names).size !== 2 ||
+      names.some((name) => !UNIT.test(name))
+    ) {
+      throw new Error("Choose two distinct systemd service names.");
+    }
+    const services = names.map((name) =>
+      createSystemdServicePort({ ...input, unit: name }),
+    );
+    return {
+      async discover() {
+        const results = await Promise.all(
+          services.map((service) => service.discover()),
+        );
+        return {
+          releases: [...new Set(results.flatMap((result) => result.releases))],
+          configuredPaths: [
+            ...new Set(results.flatMap((result) => result.configuredPaths)),
+          ],
+        };
+      },
+    };
+  }
   if (unit !== "none" && !UNIT.test(unit))
     throw new Error("Choose a valid systemd unit name, or none.");
   const probe = input.probe ?? nodeServiceProbe;

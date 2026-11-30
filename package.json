@@ -16,6 +16,11 @@
     "deploy/linux-runner/run.sh",
     "deploy/linux-runner/install-release.sh",
     "deploy/linux-runner/rollback-release.sh",
+    "deploy/blue-green/controller.py",
+    "deploy/blue-green/host.py",
+    "deploy/blue-green/slot.service",
+    "deploy/blue-green/reconcile.service",
+    "deploy/blue-green/reconcile.timer",
     "package.json",
     "README.md",
     "LICENSE"

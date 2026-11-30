@@ -13,6 +13,32 @@ const bootstrap = JSON.parse(
 );
 
 describe("pipeline-owned production deployment", () => {
+  it("lets release-please advance beta versions without an operator pin", () => {
+    const config = JSON.parse(
+      readFileSync(".release-please-config.json", "utf8"),
+    ).packages["."];
+    expect(config["release-as"]).toBeUndefined();
+    expect(config.versioning).toBe("prerelease");
+    expect(config.prerelease).toBe(true);
+    expect(config["prerelease-type"]).toBe("beta");
+  });
+  it("runs host rollback and subprocess ownership regressions", () => {
+    const result = spawnSync(
+      "python3",
+      [
+        "-B",
+        "-m",
+        "unittest",
+        "discover",
+        "-s",
+        "tests/blue-green",
+        "-p",
+        "test_*.py",
+      ],
+      { encoding: "utf8" },
+    );
+    expect(result.status, result.stderr).toBe(0);
+  });
   it("runs client rejection, source CI, receipt and bounded polling policies", () => {
     const result = spawnSync(
       "python3",
