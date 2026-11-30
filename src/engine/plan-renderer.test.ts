@@ -36,7 +36,8 @@ describe('PlanRenderer', () => {
     expect(md).toContain('# 000 Build Plan — Consumer Project');
     expect(md).not.toContain('GWRK-PRD-PRFAQ');
     expect(md).not.toContain('docs/grounding/architecture.md');
-    expect(md).toContain('.gwrk/decisions/index.md');
+    expect(md).toContain('](../.gwrk/decisions/index.md)');
+    expect(md).toContain('](../.gwrk/architecture.md)');
   });
 
   it('should render all sections of the build plan', () => {
@@ -111,7 +112,8 @@ describe('029 FR-016: the build plan header links the decision index (US-007)', 
   it('FR-016: links the decision index instead of enumerating ADRs', () => {
     const md = render();
 
-    expect(md).toContain('.gwrk/decisions/index.md');
+    expect(md).toContain('](../.gwrk/decisions/index.md)');
+    expect(md).toContain('](../.gwrk/architecture.md)');
     // No per-ADR enumeration: the list that stopped at ADR-006 is gone.
     expect(md).not.toMatch(/\[ADR-00\d\]\(docs\/decisions\//);
     expect((md.match(/ADR-00\d/g) ?? []).length).toBe(0);

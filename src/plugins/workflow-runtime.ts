@@ -548,6 +548,11 @@ export class WorkflowRuntime {
       }
     };
 
+    if (result.timedOut) {
+      throw new Error(
+        `Workflow execution timed out: ${result.error ?? "incomplete turn"}. Partial artifacts do not establish completion.`,
+      );
+    }
     if (result.exitCode !== 0 || result.status === "failure") {
       // Safety net: Claude under --json-schema can exhaust its structured-output
       // retries (subtype "error_max_structured_output_retries", exit 1) AFTER

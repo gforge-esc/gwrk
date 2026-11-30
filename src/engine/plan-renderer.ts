@@ -35,8 +35,8 @@ export class PlanRenderer {
     return `# 000 Build Plan — ${this.projectName.replace(/[\r\n]+/g, " ")}
 
 > **Status:** Authoritative · **Date:** ${date}
-> **Anchored to:** [Project architecture](.gwrk/architecture.md)
-> **Decisions:** [Decision Index](.gwrk/decisions/index.md)
+> **Anchored to:** [Project architecture](../.gwrk/architecture.md)
+> **Decisions:** [Decision Index](../.gwrk/decisions/index.md)
 
 ---
 

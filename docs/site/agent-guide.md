@@ -84,6 +84,54 @@ gwrk status \
 
 - Operators enroll projects, prepare server checkouts and issue keys with local admin commands on the server host. Never invent HTTP enrollment routes. Never enroll a project or send Slack messages without explicit authorization.
 
+## Consumer project policies
+
+These source additions follow beta.5. Published beta.5 does not include these options. Check the installed command help before use. A source candidate needs independent review and passing checks before release.
+
+Enroll the consumer's existing checkout with its actual trunk and feature namespace. Use a metadata-only notification policy when the repository holds private evidence.
+
+```bash
+gwrk project enroll --path <checkout> --repo <owner/repository> \
+  --slug <project> --trunk main --runners local \
+  --branch-prefix codex/ --notification-policy metadata-only \
+  --workspace <workspace-id> --channel <channel-id>
+```
+
+Enrollment preserves the project identity and aliases. Repeating it preserves the chosen policies unless an explicit option changes them. Initialization supplies architectural context without assessing conformance. It makes no inference calls.
+
+The selected trunk is the pull request target. It is separate from the starting source commit. Ship defaults its source to the caller's committed HEAD. An explicit base must include that HEAD and the committed feature specification. Commit approved definition artifacts before shipping. Missing or incompatible sources stop the command.
+
+```bash
+gwrk ship <feature> <phase> --dry-run --worktree \
+  --base-ref <approved-source-ref> --agent agy --review-agent codex
+```
+
+The actual single-phase run uses the same source and role choices. Add --max-iterations 2 and start it asynchronously. Each feature needs one writer in its own worktree. Ship opens a pull request into the enrolled trunk. The human owner approves merges. An empty diff grants no merge authority.
+
+Explicit review backend selection uses --review-agent. Use --review-model only with an available model identifier verified for that backend. The command records requested backend and model plus the observed model. An explicit selection cannot silently switch backends or models. Subscription and quota checks remain required. These options do not approve API billing or model promotion.
+
+The legacy shell ship runner supports its original branch policy. It rejects consumer branch policies and the new explicit route options. Use native ship for this flow.
+
+### Private projects
+
+Keep private source and evidence on the approved local runner. Local enrollment does not create a hosted checkout or grant hosted access. Do not clone a private project to the hosted service to make enrollment appear ready.
+
+Metadata-only notifications use fixed event labels. They omit generated summaries and blocks. Gate failures omit raw errors. The outbox applies the policy before enqueue and rechecks it before sending. Existing receipt keys preserve retry deduplication. The local operation ledger retains detailed evidence.
+
+Run harvest after the human-approved merge. The command validates repository identity, configured trunk and feature namespace. Gates run against the merged source. A connection-check message proves transport only. It does not prove a completed harvest.
+
+```bash
+gwrk harvest <feature> <phase> --project <project> --pr <merged-pr-number>
+```
+
+### Test generation
+
+The test workflow uses the project's declared harness and filename suffix. A JavaScript project can select node-test with .test.mjs and .mjs. No framework installation is required.
+
+The artifact contract uses JSON WRITE_FILE intents. The runner applies test files and the feature coverage matrix. The model must not perform native file writes or commits. Missing artifacts, failed output and timeouts fail the operation. Existing test files cannot convert a failed attempt into success.
+
+Run the declared test command after generation. Record a failing behavioral assertion before implementation. Definition commits include their own artifacts. They preserve unrelated staged edits.
+
 ## Safe execution rules
 
 1. Check setup with a dry run before an autonomous ship loop:

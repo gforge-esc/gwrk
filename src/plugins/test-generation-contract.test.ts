@@ -111,6 +111,20 @@ describe("consumer test generation contract", () => {
     ).rejects.toThrow(/exit code 1/);
   });
 
+  it("rejects an explicit timeout even when the terminal payload claims success", async () => {
+    await expect(
+      new WorkflowRuntime().executeWorkflow("gwrk-define-tests", "tests", {
+        ...options(),
+        dispatcher: async () => ({
+          ...success(
+            JSON.stringify({ summary: "Contradictory success", intents: [] }),
+          ),
+          timedOut: true,
+        }),
+      }),
+    ).rejects.toThrow(/timeout|timed out/i);
+  });
+
   it("validates a caller's artifact policy before writing any intent", async () => {
     const target = "src/production.mjs";
     await expect(
