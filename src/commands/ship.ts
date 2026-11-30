@@ -9,6 +9,7 @@
 import { execSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import Database from "better-sqlite3";
 import { Command } from "commander";
 import { createAgentPortAdapter } from "../adapters/agents/index.js";
 import { InvalidAgentRegistryError } from "../adapters/agents/registry-loader.js";
@@ -20,7 +21,9 @@ import {
   writeScopedStderr,
   writeScopedStdout,
 } from "../adapters/cli/output-scope.js";
-import { getDb } from "../db/index.js";
+import { resolveCheckoutShipPolicy } from "../adapters/git/ship-policy.js";
+import { getDb, getDbPath } from "../db/index.js";
+import { createProjectRegistry } from "../db/project-registry.js";
 import {
   finishRun as dbFinishRun,
   recordHistory as dbRecordHistory,
@@ -28,6 +31,7 @@ import {
   ensureCheckoutProjectId,
   resolveCheckoutProjectId,
 } from "../db/runs.js";
+import type { EnrolledProject } from "../domain/project-registry.js";
 import {
   isPolyglotSourceFile,
   isPolyglotTestFile,
@@ -156,6 +160,10 @@ async function shipPhase(
   overrides: {
     stateRoot?: string;
     branchName?: string;
+    trunkBranch?: string;
+    baseRef?: string;
+    reviewBackend?: string;
+    explicitReviewBackend?: string;
     projectId: string;
     ledger: ReturnType<typeof getDb> | null;
     selectedEffort?: string;
@@ -338,6 +346,10 @@ async function shipPhase(
           // branch created for the worktree.
           stateRoot: overrides.stateRoot,
           branchName: overrides.branchName,
+          trunkBranch: overrides.trunkBranch,
+          baseRef: overrides.baseRef,
+          reviewBackend: overrides.reviewBackend,
+          explicitReviewBackend: overrides.explicitReviewBackend,
           dryRun: !!opts.dryRun,
           selectedModel,
           selectedEffort: overrides.selectedEffort,
@@ -628,6 +640,12 @@ Examples:
       "--agent <agent>",
       "Override the default agent (e.g., agy, claude, codex)",
     )
+    .option("--review-agent <agent>", "Explicit independent review backend")
+    .option("--review-model <model>", "Explicit review model")
+    .option(
+      "--base-ref <ref>",
+      "Starting source ref including approved HEAD commits (default HEAD)",
+    )
     .option("--format <format>", "Output format (json)")
 
     .option("--legacy", "Use legacy bash ship loop (work-until-done.sh)")
@@ -797,6 +815,54 @@ Examples:
             );
           }
 
+          let enrolled: EnrolledProject | null = null;
+          try {
+            if (fs.existsSync(getDbPath())) {
+              const connection = new Database(getDbPath(), {
+                readonly: true,
+                fileMustExist: true,
+              });
+              try {
+                enrolled = createProjectRegistry(
+                  connection,
+                  () => {},
+                ).getProject(resolveCheckoutProjectId(cwd, connection));
+              } finally {
+                connection.close();
+              }
+            }
+          } catch (error) {
+            warnCli(`Ship enrollment unavailable: ${error}`);
+          }
+          const conventions = config.project.conventions;
+          const branchPolicy = resolveCheckoutShipPolicy({
+            cwd,
+            feature,
+            trunkBranch: enrolled?.trunkBranch,
+            branchPrefix:
+              (enrolled as { branchPrefix?: string } | null)?.branchPrefix ??
+              (typeof conventions === "object"
+                ? conventions.branchPrefix
+                : undefined),
+            baseRef: opts.baseRef as string | undefined,
+            preserveActiveBranch: !opts.worktree && !opts.dryRun,
+          });
+          if (
+            opts.legacy &&
+            (opts.reviewAgent ||
+              opts.reviewModel ||
+              opts.baseRef ||
+              branchPolicy.trunkBranch !== "develop" ||
+              branchPolicy.branchName !== `feat/${feature}`)
+          ) {
+            throw new CommandError(
+              "Independent review, source refs and consumer branch policy require native ship",
+              2,
+            );
+          }
+          if (opts.reviewModel && !opts.reviewAgent) {
+            throw new CommandError("--review-model requires --review-agent", 2);
+          }
           const agentPort = createAgentPortAdapter({ projectRoot: cwd });
           const explicitBackend = opts.agent as string | undefined;
           const routeContext = { feature, language: "typescript", taskSP: 1 };
@@ -835,6 +901,21 @@ Examples:
                 : adapterModel === null
                   ? "default"
                   : adapterModel;
+              if (typeof opts.reviewAgent === "string") {
+                const review = await agentPort.selectRoute({
+                  ...routeContext,
+                  type: "review",
+                  explicitBackend: opts.reviewAgent,
+                  explicitModel: opts.reviewModel as string | undefined,
+                  resolveDispatchModel: true,
+                  useAmbientModelDefaults: true,
+                  backendEligibility: "installed",
+                  preview: true,
+                });
+                logCliOutput(
+                  `  Review requested backend: ${opts.reviewAgent}, selected backend: ${review.backend}, model: ${shipModel(review, false) ?? "default"}`,
+                );
+              }
               const provisional = explicitBackend === undefined;
               const label = provisional
                 ? "Provisional route with"
@@ -855,7 +936,7 @@ Examples:
             }
             if (opts.worktree) {
               dryRunFmt(
-                `create worktree .runs/sandboxes/${feature}-ship-<uuid> on feat/${feature} (base develop)${
+                `create worktree .runs/sandboxes/${feature}-ship-<uuid> on ${branchPolicy.branchName} (source ${branchPolicy.baseRef}, target ${branchPolicy.trunkBranch})${
                   config.worktree?.setup
                     ? `; run "${config.worktree.setup}"`
                     : ""
@@ -931,10 +1012,15 @@ Examples:
           // crash-recovery state in the primary checkout, and ships on the
           // feature branch. Phases stay sequential within the feature.
           let shipCwd = cwd;
-          let overrides: { stateRoot?: string; branchName?: string } = {};
+          let overrides: {
+            stateRoot?: string;
+            branchName?: string;
+            trunkBranch?: string;
+            baseRef?: string;
+          } = { ...branchPolicy };
           let sandbox: SandboxManager | undefined;
           let worktreeDir: string | undefined;
-          const shipBranch = `feat/${feature}`;
+          const shipBranch = branchPolicy.branchName;
 
           if (opts.worktree) {
             sandbox = new SandboxManager(cwd);
@@ -951,12 +1037,12 @@ Examples:
                 opts.agent as string,
               ) as AgentBackendId,
               projectRoot: cwd,
-              baseBranch: "develop",
+              baseBranch: branchPolicy.baseRef,
               branchName: shipBranch,
               setup: config.worktree?.setup,
             });
             shipCwd = worktreeDir;
-            overrides = { stateRoot: cwd, branchName: shipBranch };
+            overrides = { ...branchPolicy, stateRoot: cwd };
             logCliOutput(`  ✓ worktree ready: ${worktreeDir}`);
           }
 
@@ -977,6 +1063,22 @@ Examples:
               logCliOutput(
                 `  🤖 Router selected backend: ${implementation.backend} (${implementation.reason})`,
               );
+              const review =
+                typeof opts.reviewAgent === "string"
+                  ? await agentPort.selectRoute({
+                      ...phaseContext,
+                      type: "review",
+                      explicitBackend: opts.reviewAgent,
+                      explicitModel: opts.reviewModel as string | undefined,
+                      resolveDispatchModel: true,
+                      useAmbientModelDefaults: true,
+                      backendEligibility: "installed",
+                    })
+                  : undefined;
+              if (review)
+                logCliOutput(
+                  `  Review requested backend: ${opts.reviewAgent}, selected backend: ${review.backend}, model: ${shipModel(review, false) ?? "default"}`,
+                );
               const selectedModel = shipModel(
                 implementation,
                 Boolean(opts.legacy),
@@ -992,12 +1094,17 @@ Examples:
                   projectId,
                   ledger,
                   selectedEffort: implementation.effort,
-                  reviewModel:
-                    implementation.reviewModel ??
-                    (!opts.legacy && implementation.useAdapterModelDefaults
-                      ? selectedModel
-                      : undefined),
-                  reviewEffort: implementation.reviewEffort,
+                  reviewBackend: review?.backend,
+                  explicitReviewBackend: opts.reviewAgent as string | undefined,
+                  reviewModel: review
+                    ? shipModel(review, false)
+                    : (implementation.reviewModel ??
+                      (!opts.legacy && implementation.useAdapterModelDefaults
+                        ? selectedModel
+                        : undefined)),
+                  reviewEffort: review
+                    ? review.effort
+                    : implementation.reviewEffort,
                 },
                 selectedModel,
               );

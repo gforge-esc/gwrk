@@ -10,7 +10,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { execSync } from "node:child_process";
+import { execFileSync, execSync } from "node:child_process";
 import { EventEmitter } from "node:events";
 import fs from "node:fs";
 import path from "node:path";
@@ -42,7 +42,6 @@ import { type TaskGateResult, runTaskGate } from "../utils/gate-exec.js";
 import { getPhaseVerificationGate } from "../utils/gate-quality.js";
 import { runGate } from "../utils/gate-runner.js";
 import {
-  createBranch,
   getCurrentBranch,
   getCurrentCommit,
   getDiffStats,
@@ -795,8 +794,7 @@ export class ShipOrchestrator extends EventEmitter {
     const branchName = this.branchName();
     const currentBranch = getCurrentBranch(this.config.cwd, this.config.gitEnv);
 
-    // Already on the correct feature branch — no checkout or merge needed.
-    // The develop merge happens at PR merge time, not during ship.
+    // Preserve the branch already assigned to this checkout.
     if (currentBranch === branchName) {
       logCliOutput(`  Branch ${branchName} — already checked out`);
       const pushable = this.ensurePushable(branchName);
@@ -807,49 +805,32 @@ export class ShipOrchestrator extends EventEmitter {
     }
 
     try {
-      const gitEnv: [NodeJS.ProcessEnv?] = this.config.gitEnv
-        ? [this.config.gitEnv]
-        : [];
-      await createBranch(this.config.cwd, branchName, "develop", ...gitEnv);
-      // A fresh branch off develop plus a stale remote of the same name is
-      // exactly the 005 case — check before any agent runs, not at PR_CI.
+      execFileSync(
+        "git",
+        [
+          "checkout",
+          "-b",
+          branchName,
+          "--no-track",
+          this.config.baseRef ?? "HEAD",
+        ],
+        {
+          ...this.childOptions(),
+          stdio: ["ignore", "pipe", "pipe"],
+        },
+      );
+      // Check stale remote history before dispatch.
       const pushable = this.ensurePushable(branchName);
       if (pushable) return pushable;
       this.state.branchName = branchName;
       if (this.state.iteration === 1) await this.captureTestBaseline();
       return { success: true, exitCode: 0 };
     } catch (err: unknown) {
-      // Branch already exists — just check it out (no develop merge)
       const msg = err instanceof Error ? err.message : String(err);
-      if (msg.includes("already exists")) {
-        try {
-          const { execFileSync } = await import("node:child_process");
-          execFileSync("git", ["checkout", branchName], {
-            ...this.childOptions(),
-            stdio: ["ignore", "ignore", "pipe"],
-          });
-          logCliOutput(`  Branch ${branchName} exists — checked out`);
-          const pushable = this.ensurePushable(branchName);
-          if (pushable) return pushable;
-          this.state.branchName = branchName;
-          if (this.state.iteration === 1) await this.captureTestBaseline();
-          return { success: true, exitCode: 0 };
-        } catch (checkoutErr: unknown) {
-          const checkoutMsg =
-            checkoutErr instanceof Error
-              ? checkoutErr.message
-              : String(checkoutErr);
-          return {
-            success: false,
-            exitCode: 1,
-            error: `Failed to checkout existing branch: ${checkoutMsg}`,
-          };
-        }
-      }
-      const execErr = err as { status?: unknown };
+
       return {
         success: false,
-        exitCode: typeof execErr.status === "number" ? execErr.status : 1,
+        exitCode: 1,
         error: `Failed to create feature branch: ${msg}`,
       };
     }
@@ -2405,7 +2386,7 @@ ${marker}`;
       // Check for existing PR
       const prListRaw = withSpinner("checking for existing PR", () =>
         execSync(
-          `gh pr list --head "${branchName}" --base develop --json number --jq '.[0].number'`,
+          `gh pr list --head "${branchName}" --base "${this.config.trunkBranch ?? "develop"}" --json number --jq '.[0].number'`,
           { ...this.childOptions(), encoding: "utf-8" },
         ).trim(),
       );
@@ -2498,7 +2479,7 @@ ${marker}`;
         try {
           createOutput = withSpinner("creating PR", () =>
             execSync(
-              `gh pr create --title "${prTitle}" --body-file "${prBodyPath}" --base develop`,
+              `gh pr create --title "${prTitle}" --body-file "${prBodyPath}" --base "${this.config.trunkBranch ?? "develop"}"`,
               { ...this.childOptions(), encoding: "utf-8" },
             ),
           );
@@ -2509,25 +2490,7 @@ ${marker}`;
             createMsg.includes("No commits between") ||
             createMsg.includes("same as base branch")
           ) {
-            // Code is already on develop — nothing to PR. This is success.
-            logCliOutput(
-              "    ✓ No diff between branches — code already on develop. Merging branch.",
-            );
-            try {
-              execSync(
-                `git checkout develop && git merge ${branchName} && git push`,
-                {
-                  ...this.childOptions(),
-                  env: {
-                    ...(this.config.gitEnv ?? process.env),
-                    GWRK_SHIP: "1",
-                  },
-                  stdio: ["ignore", "pipe", "pipe"],
-                },
-              );
-            } catch {
-              /* best-effort merge */
-            }
+            logCliOutput("    No diff between branches. No merge performed.");
             return { success: true, exitCode: 0, nextStage: ShipStage.DONE };
           }
           throw createErr;
@@ -2826,9 +2789,23 @@ ${marker}`;
       {
         projectRoot: this.config.cwd,
         evidenceRoot: this.config.stateRoot,
-        agent: this.config.explicitBackend,
+        agent:
+          taskType === "review"
+            ? (this.config.explicitReviewBackend ?? this.config.explicitBackend)
+            : this.config.explicitBackend,
+        model:
+          taskType === "review"
+            ? this.config.reviewModel
+            : this.config.selectedModel,
+        effort:
+          taskType === "review"
+            ? this.config.reviewEffort
+            : this.config.selectedEffort,
         routeDefaults: {
-          backend: this.config.backend,
+          backend:
+            taskType === "review"
+              ? (this.config.reviewBackend ?? this.config.backend)
+              : this.config.backend,
           model:
             taskType === "review"
               ? this.config.reviewModel
@@ -2842,7 +2819,26 @@ ${marker}`;
         taskType,
         nativeOnly: true,
         allowMissingPrompt: true,
-        dispatcher: (task) => this.dispatchWithFailback(task),
+        dispatcher: (task) => {
+          const explicit =
+            taskType === "review"
+              ? (this.config.explicitReviewBackend ??
+                this.config.explicitBackend)
+              : this.config.explicitBackend;
+          const model =
+            taskType === "review"
+              ? this.config.reviewModel
+              : this.config.selectedModel;
+          if (
+            explicit &&
+            (task.agent !== explicit || (model && task.model !== model))
+          ) {
+            throw new Error(
+              "Explicit ship route changed before dispatch. Refusing fallback.",
+            );
+          }
+          return this.dispatchWithFailback(task);
+        },
         quiet: true,
       },
     );
@@ -2854,7 +2850,9 @@ ${marker}`;
    * runs with its own default model.
    */
   private async dispatchWithFailback(task: TaskDispatch): Promise<TaskResult> {
-    if (task.model) logCliOutput(`    🤖 Router model: ${task.model}`);
+    logCliOutput(
+      `    Agent requested backend: ${task.agent}, model: ${task.model ?? "default"}`,
+    );
 
     // 2. Dispatch — run the agent in the ship working tree (cwd), not
     // process.cwd(). Identical for the primary checkout; under worktree-isolated
@@ -2886,6 +2884,10 @@ ${marker}`;
       await this.sleep(wait);
       result = await dispatchToAgent(dispatch);
     }
+
+    logCliOutput(
+      `    Agent dispatched backend: ${dispatch.agent}, observed model: ${result.observedModel ?? "unreported"}`,
+    );
 
     if (result.usage) {
       const prev = this.state.usage ?? {};

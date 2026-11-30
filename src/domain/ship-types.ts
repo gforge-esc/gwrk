@@ -66,6 +66,10 @@ export interface ShipRunConfig {
   cwd: string;
   stateRoot?: string;
   branchName?: string;
+  trunkBranch?: string;
+  baseRef?: string;
+  reviewBackend?: string;
+  explicitReviewBackend?: string;
   dryRun?: boolean;
   selectedModel?: string;
   selectedEffort?: string;

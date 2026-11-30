@@ -17,6 +17,7 @@ const { mockLoadSetupState, mockIsSetupComplete } = vi.hoisted(() => ({
   mockIsSetupComplete: vi.fn(),
 }));
 
+vi.mock("../adapters/git/ship-policy.js", () => ({ resolveCheckoutShipPolicy: () => ({ trunkBranch: "main", branchName: "codex/fixture", baseRef: "fixture-commit" }) }));
 vi.mock("../utils/config.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../utils/config.js")>()),
   loadConfig: () => ({
