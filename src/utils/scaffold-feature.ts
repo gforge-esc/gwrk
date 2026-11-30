@@ -205,18 +205,45 @@ export function scaffoldFeature(
   // Ensure specs/ exists
   fs.mkdirSync(specsDir, { recursive: true });
 
-  // Determine the slug
-  const slug = opts?.shortName
-    ? opts.shortName
+  const explicitId = opts?.shortName?.match(/^(\d+)-(.+)$/);
+  const explicitNumber = explicitId ? Number(explicitId[1]) : undefined;
+  if (
+    explicitNumber !== undefined &&
+    opts?.number !== undefined &&
+    opts.number !== explicitNumber
+  ) {
+    throw new Error(
+      `Feature number ${opts.number} conflicts with explicit ID ${opts.shortName}`,
+    );
+  }
+  const shortName = explicitId ? explicitId[2] : opts?.shortName;
+  const slug = shortName
+    ? shortName
         .toLowerCase()
         .replace(/[^a-z0-9]+/g, "-")
         .replace(/^-|-$/g, "")
     : generateSlug(description);
 
   // Determine the feature number
-  const num = opts?.number ?? getNextFeatureNumber(specsDir);
+  const num = explicitNumber ?? opts?.number ?? getNextFeatureNumber(specsDir);
   const featureNum = String(num).padStart(3, "0");
   const featureId = `${featureNum}-${slug}`;
+
+  if (explicitNumber !== undefined || opts?.number !== undefined) {
+    const conflict = fs.readdirSync(specsDir).find((entry) => {
+      const match = entry.match(/^(\d+)(?:-|$)/);
+      return (
+        match &&
+        Number(match[1]) === num &&
+        entry !== featureId &&
+        fs.statSync(path.join(specsDir, entry)).isDirectory()
+      );
+    });
+    if (conflict)
+      throw new Error(
+        `Feature number ${featureNum} already belongs to ${conflict}`,
+      );
+  }
 
   // Create the feature directory
   const featureDir = path.join(specsDir, featureId);
@@ -226,7 +253,7 @@ export function scaffoldFeature(
   const projectRoot = path.dirname(path.resolve(specsDir));
   const templatePath = path.join(projectRoot, "specs", "spec-template.md");
   const specFile = path.join(featureDir, "spec.md");
-  if (fs.existsSync(templatePath)) {
+  if (fs.existsSync(templatePath) && !fs.existsSync(specFile)) {
     fs.copyFileSync(templatePath, specFile);
   }
 
