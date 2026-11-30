@@ -1,0 +1,190 @@
+{
+  "AWSTemplateFormatVersion": "2010-09-09",
+  "Description": "Fixed GWRK GitHub OIDC and single-instance release handoff. Does not attach the instance profile or install host code.",
+  "Resources": {
+    "DeployDocument": {
+      "Type": "AWS::SSM::Document",
+      "Properties": {
+        "Name": "GwrkDeployRelease",
+        "DocumentType": "Command",
+        "DocumentFormat": "JSON",
+        "Content": {
+          "schemaVersion": "2.2",
+          "description": "Invoke the preinstalled GWRK release controller with validated identity only.",
+          "parameters": {
+            "releaseTag": {
+              "type": "String",
+              "interpolationType": "ENV_VAR",
+              "allowedPattern": "^cli-v(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-(alpha|beta|rc)\\.(0|[1-9][0-9]*))?$"
+            },
+            "sourceCommit": {
+              "type": "String",
+              "interpolationType": "ENV_VAR",
+              "allowedPattern": "^[0-9a-f]{40}$"
+            },
+            "archiveSha256": {
+              "type": "String",
+              "interpolationType": "ENV_VAR",
+              "allowedPattern": "^[0-9a-f]{64}$"
+            },
+            "runId": {
+              "type": "String",
+              "interpolationType": "ENV_VAR",
+              "allowedPattern": "^[1-9][0-9]{0,19}$"
+            }
+          },
+          "mainSteps": [
+            {
+              "action": "aws:runShellScript",
+              "name": "deployRelease",
+              "inputs": {
+                "timeoutSeconds": "1200",
+                "runCommand": [
+                  "set -eu",
+                  "test \"$(id -u)\" = 0",
+                  "test -x /usr/local/libexec/gwrk-deploy",
+                  "exec /usr/local/libexec/gwrk-deploy deploy --release-tag \"$SSM_releaseTag\" --source-commit \"$SSM_sourceCommit\" --archive-sha256 \"$SSM_archiveSha256\" --run-id \"$SSM_runId\""
+                ]
+              }
+            }
+          ]
+        }
+      }
+    },
+    "GitHubDeployRole": {
+      "Type": "AWS::IAM::Role",
+      "Properties": {
+        "RoleName": "gwrk-github-production-deploy",
+        "MaxSessionDuration": 3600,
+        "AssumeRolePolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Allow",
+              "Principal": {
+                "Federated": "arn:aws:iam::469351852979:oidc-provider/token.actions.githubusercontent.com"
+              },
+              "Action": "sts:AssumeRoleWithWebIdentity",
+              "Condition": {
+                "StringEquals": {
+                  "token.actions.githubusercontent.com:aud": "sts.amazonaws.com",
+                  "token.actions.githubusercontent.com:sub": "repo:gforge-esc/gwrk:environment:gwrk-production"
+                }
+              }
+            }
+          ]
+        },
+        "Policies": [
+          {
+            "PolicyName": "FixedReleaseHandoff",
+            "PolicyDocument": {
+              "Version": "2012-10-17",
+              "Statement": [
+                {
+                  "Effect": "Allow",
+                  "Action": "ssm:SendCommand",
+                  "Resource": [
+                    "arn:aws:ssm:us-east-2:469351852979:document/GwrkDeployRelease",
+                    "arn:aws:ec2:us-east-2:469351852979:instance/i-0e1e1453967c7c1c8"
+                  ],
+                  "Condition": {
+                    "StringEquals": {
+                      "aws:RequestedRegion": "us-east-2"
+                    }
+                  }
+                },
+                {
+                  "Effect": "Allow",
+                  "Action": "ssm:GetCommandInvocation",
+                  "Resource": "*",
+                  "Condition": {
+                    "StringEquals": {
+                      "aws:RequestedRegion": "us-east-2"
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      }
+    },
+    "InstanceRole": {
+      "Type": "AWS::IAM::Role",
+      "Properties": {
+        "RoleName": "gwrk-production-ssm-instance",
+        "AssumeRolePolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Allow",
+              "Principal": {
+                "Service": "ec2.amazonaws.com"
+              },
+              "Action": "sts:AssumeRole"
+            }
+          ]
+        },
+        "Policies": [
+          {
+            "PolicyName": "RunCommandTransport",
+            "PolicyDocument": {
+              "Version": "2012-10-17",
+              "Statement": [
+                {
+                  "Effect": "Allow",
+                  "Action": [
+                    "ssmmessages:CreateControlChannel",
+                    "ssmmessages:CreateDataChannel",
+                    "ssmmessages:OpenControlChannel",
+                    "ssmmessages:OpenDataChannel",
+                    "ssm:UpdateInstanceInformation"
+                  ],
+                  "Resource": "*",
+                  "Condition": {
+                    "StringEquals": {
+                      "aws:RequestedRegion": "us-east-2"
+                    }
+                  }
+                },
+                {
+                  "Effect": "Allow",
+                  "Action": ["ssm:GetDocument", "ssm:DescribeDocument"],
+                  "Resource": "arn:aws:ssm:us-east-2:469351852979:document/GwrkDeployRelease"
+                }
+              ]
+            }
+          }
+        ]
+      }
+    },
+    "InstanceProfile": {
+      "Type": "AWS::IAM::InstanceProfile",
+      "Properties": {
+        "InstanceProfileName": "gwrk-production-ssm-instance",
+        "Roles": [
+          {
+            "Ref": "InstanceRole"
+          }
+        ]
+      }
+    }
+  },
+  "Outputs": {
+    "DeployRoleArn": {
+      "Value": {
+        "Fn::GetAtt": ["GitHubDeployRole", "Arn"]
+      }
+    },
+    "InstanceProfileName": {
+      "Value": {
+        "Ref": "InstanceProfile"
+      }
+    },
+    "DocumentName": {
+      "Value": {
+        "Ref": "DeployDocument"
+      }
+    }
+  }
+}

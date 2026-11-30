@@ -16,6 +16,10 @@ permissions:
 jobs:
   release:
     runs-on: ubuntu-latest
+    outputs:
+      release_created: ${{ steps.release.outputs.release_created }}
+      tag: ${{ steps.release.outputs.tag_name }}
+      source_commit: ${{ steps.identity.outputs.source_commit }}
     steps:
       - name: Run release-please
         id: release
@@ -29,6 +33,11 @@ jobs:
         uses: actions/checkout@v4
         with:
           ref: refs/tags/${{ steps.release.outputs.tag_name }}
+
+      - name: Record release source
+        id: identity
+        if: ${{ steps.release.outputs.release_created }}
+        run: echo "source_commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
       - name: Setup Node.js
         if: ${{ steps.release.outputs.release_created }}
@@ -79,3 +88,57 @@ jobs:
           done
           echo "::error::Release ${tag} never became available for asset upload"
           exit 1
+
+  deploy:
+    needs: release
+    if: needs.release.outputs.release_created == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    environment: gwrk-production
+    concurrency:
+      group: gwrk-production-deployment
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+    env:
+      RELEASE_TAG: ${{ needs.release.outputs.tag }}
+      SOURCE_COMMIT: ${{ needs.release.outputs.source_commit }}
+      GH_TOKEN: ${{ github.token }}
+      RECEIPT_DIR: ${{ runner.temp }}/gwrk-deployment
+    steps:
+      - name: Initialize deployment receipt
+        run: |
+          mkdir -p "$RECEIPT_DIR"
+          printf '%s\n' '{"ok":false,"state":"blocked","error":"WORKFLOW_NOT_DISPATCHED"}' > "$RECEIPT_DIR/deployment-receipt.json"
+
+      - name: Checkout approved release source
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.release.outputs.source_commit }}
+          persist-credentials: false
+
+      - name: Verify release identity and required source CI
+        run: python3 scripts/release/deploy-client.py preflight --receipt-dir "$RECEIPT_DIR"
+
+      - name: Assume production deployment role
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: arn:aws:iam::469351852979:role/gwrk-github-production-deploy
+          aws-region: us-east-2
+          role-duration-seconds: 1800
+          allowed-account-ids: '469351852979'
+          unset-current-credentials: true
+
+      - name: Deploy through fixed SSM document
+        run: python3 scripts/release/deploy-client.py deploy --receipt-dir "$RECEIPT_DIR"
+
+      - name: Preserve deployment receipt
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: production-deployment-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ env.RECEIPT_DIR }}/*.json
+          if-no-files-found: warn
+          retention-days: 30
