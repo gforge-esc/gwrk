@@ -2,7 +2,6 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { execSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { Command } from "commander";
@@ -25,6 +24,7 @@ import { loadTaskState } from "../utils/state.js";
 import { isPolyglotTestFile } from "../domain/test-rules.js";
 import { withParentFlags } from "../utils/command-flags.js";
 import {
+  commitPaths,
   getCurrentBranch,
   getCurrentCommit,
   getDiffStats,
@@ -193,31 +193,9 @@ Examples:
             });
 
             if (exitCode !== 0) {
-              // T015: Detect agent-native success by checking for committed test files
-              // even when JSON parsing fails (which causes exitCode 1 in non-tolerant mode)
-              const hasTests = (() => {
-                try {
-                  const srcDir = path.join(projectRoot, "src");
-                  if (!fs.existsSync(srcDir)) return false;
-                  const allFiles = fs.readdirSync(srcDir);
-                  // Look for tests that match the feature ID or are generally feature tests
-                  return allFiles.some(
-                    (f) => f.includes(feature) && f.endsWith(".test.ts"),
-                  );
-                } catch {
-                  return false;
-                }
-              })();
-
-              if (hasTests) {
-                warnCli(
-                  `[define tests] Workflow returned ${exitCode} but test files were detected. Treating as success (native execution).`,
-                );
-              } else {
-                throw new Error(
-                  `Workflow execution failed with exit code ${exitCode}`,
-                );
-              }
+              throw new Error(
+                `Workflow execution failed with exit code ${exitCode}`,
+              );
             }
 
             if (options.dryRun) {
@@ -229,6 +207,7 @@ Examples:
             success("define tests", durationS, runId);
 
             // Write Execution Manifest (ADR-003)
+            let manifestPath: string | undefined;
             try {
               const finishedAt = new Date().toISOString();
               const gitCommit = getCurrentCommit(projectRoot);
@@ -245,7 +224,7 @@ Examples:
                 manifestPhase,
               );
 
-              writeManifest(featureDir, {
+              manifestPath = writeManifest(featureDir, {
                 runId: manifestId,
                 feature,
                 phase: manifestPhase,
@@ -270,19 +249,12 @@ Examples:
               );
             }
 
-            // Define must always leave a clean working tree
-            try {
-              execSync("git add -A", { cwd: projectRoot });
-              execSync(
-                `git commit --author="$(git config user.name) <$(git config user.email)>" -m "chore(${feature}): define tests execution manifest"`,
-                {
-                  cwd: projectRoot,
-                  env: { ...process.env, GWRK_SHIP: "1" },
-                  stdio: "ignore",
-                },
+            if (manifestPath) {
+              commitPaths(
+                projectRoot,
+                `chore(${feature}): define tests execution manifest`,
+                [path.relative(projectRoot, manifestPath)],
               );
-            } catch {
-              // Non-fatal
             }
 
             const planStore = new PlanStore(resolveProjectId(projectRoot));

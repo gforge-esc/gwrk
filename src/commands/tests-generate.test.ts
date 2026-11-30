@@ -101,11 +101,24 @@ describe("testsGenerateCommand", () => {
     vi.restoreAllMocks();
   });
 
+  function generatedArtifacts() {
+    const intents = [
+      { action: "WRITE_FILE", filePath: "src/feature.test.ts", content: "test('TR-001', () => expect(1).toBe(2));" },
+      { action: "WRITE_FILE", filePath: "specs/test-feature/gap-matrix.md", content: "| AC | Acceptance Criterion | Test Type | Test File | Test Exists | Gate |\n|---|---|---|---|---|---|\n| TR-001 | Observable required behavior | unit | src/feature.test.ts | yes | T001 |" },
+    ];
+    for (const intent of intents) {
+      const target = path.join(tempDir, intent.filePath);
+      fs.mkdirSync(path.dirname(target), { recursive: true });
+      fs.writeFileSync(target, intent.content);
+    }
+    return { summary: "Success", intents, summaries: [] };
+  }
+
   it("should dispatch the define-tests workflow", async () => {
     mockExecuteWorkflow.mockImplementation(async () => {
       // Simulate agent producing gap-matrix.md (output contract)
       fs.writeFileSync(path.join(featureDir, "gap-matrix.md"), "| AC | Test File |\n");
-      return { summary: "Success", intents: [], summaries: [] };
+      return generatedArtifacts();
     });
 
     await program.parseAsync(["node", "test", "tests", "test-feature"]);
@@ -128,7 +141,7 @@ describe("testsGenerateCommand", () => {
     fs.writeFileSync(path.join(runsDir, "x_define plan_p00_claude.json"), "{}");
     mockExecuteWorkflow.mockImplementation(async () => {
       fs.writeFileSync(path.join(featureDir, "gap-matrix.md"), "| AC | Test File |\n");
-      return { summary: "Success", intents: [], summaries: [] };
+      return generatedArtifacts();
     });
 
     // No --force: must proceed (not blocked) and dispatch the workflow.
@@ -157,7 +170,7 @@ describe("testsGenerateCommand", () => {
   it("US-019/FR-019: SHOULD write execution manifest after success", async () => {
     mockExecuteWorkflow.mockImplementation(async () => {
       fs.writeFileSync(path.join(featureDir, "gap-matrix.md"), "| AC | Test File |\n");
-      return { summary: "Success", intents: [], summaries: [] };
+      return generatedArtifacts();
     });
 
     await program.parseAsync(["node", "test", "tests", "test-feature"]);
@@ -174,7 +187,7 @@ describe("testsGenerateCommand", () => {
   it("US-026/FR-028: SHOULD pass quiet: true to WorkflowRuntime (Phase 12)", async () => {
     mockExecuteWorkflow.mockImplementation(async () => {
       fs.writeFileSync(path.join(featureDir, "gap-matrix.md"), "| AC | Test File |\n");
-      return { summary: "Success", intents: [], summaries: [] };
+      return generatedArtifacts();
     });
 
     await program.parseAsync(["node", "test", "tests", "test-feature"]);
@@ -200,5 +213,14 @@ describe("testsGenerateCommand", () => {
 
     expect(process.exitCode).toBe(1);
     expect(mockExecuteWorkflow).not.toHaveBeenCalled();
+  });
+
+  it("preserves workflow failure when an old matching test file exists", async () => {
+    fs.mkdirSync(path.join(tempDir, "src"));
+    fs.writeFileSync(path.join(tempDir, "src/test-feature.test.ts"), "old test artifact");
+    mockExecuteWorkflow.mockRejectedValueOnce(new Error("Synthetic interrupted generation"));
+    await program.parseAsync(["node", "test", "tests", "test-feature", "1"]);
+    expect(process.exitCode).toBe(1);
+    expect(mockWriteManifest).not.toHaveBeenCalled();
   });
 });

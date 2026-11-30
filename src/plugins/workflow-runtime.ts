@@ -8,6 +8,7 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { logCliOutput, warnCli } from "../adapters/cli/output-scope.js";
 import { resolveWorkflowPolicyScope } from "../domain/policy-selection.js";
+import { testGenerationContext } from "../domain/test-generation.js";
 import type { ProjectProfile } from "../domain/types.js";
 import { IntentEngine, type IntentSummary } from "../engine/intent-engine.js";
 import { detectProfile } from "../engine/profile-detector.js";
@@ -173,6 +174,9 @@ export function wouldShrinkExistingFile(
 }
 
 interface WorkflowOptions {
+  /** Intents are the sole artifact contract. Native/prose recovery is disabled. */
+  artifactMode?: "intents";
+  validateIntents?: (intents: readonly JsonIntent[]) => void;
   profile?: ProjectProfile;
   /** Assessment requires structured output without mutation intents. */
   reportOnly?: boolean;
@@ -377,6 +381,7 @@ export class WorkflowRuntime {
       (await detectProfile(options.projectRoot || process.cwd()));
     const conditionedPrompt =
       name === "gwrk-specify" ||
+      name === "gwrk-define-tests" ||
       name === "gwrk-plan" ||
       name === "review-code-cli" ||
       name === "review-code-webapp"
@@ -385,9 +390,13 @@ export class WorkflowRuntime {
 
     const userInput = `<user_input>\n${input}\n</user_input>`;
     const outputSchema = manifest?.outputSchema;
+    const workflowPrompt =
+      name === "gwrk-define-tests"
+        ? `${conditionedPrompt}\n\n${testGenerationContext(profile)}`
+        : conditionedPrompt;
     const template = options.nativeOnly
-      ? conditionedPrompt
-      : `${conditionedPrompt}\n\n<output_contract>\nYour output MUST be a single JSON object matching this schema:\n${JSON.stringify(outputSchema, null, 2)}\n</output_contract>`;
+      ? workflowPrompt
+      : `${workflowPrompt}\n\n<output_contract>\nYour output MUST be a single JSON object matching this schema:\n${JSON.stringify(outputSchema, null, 2)}\n</output_contract>`;
 
     return {
       template,
@@ -549,6 +558,7 @@ export class WorkflowRuntime {
         "error_max_structured_output_retries",
       );
       if (
+        options.artifactMode !== "intents" &&
         !options.reportOnly &&
         !result.timedOut &&
         result.exitCode !== 0 &&
@@ -583,6 +593,7 @@ export class WorkflowRuntime {
       // If the agent exited 0, treat prose output as synthetic success.
       // T019: Detect agent-native success by checking for committed artifacts
       if (
+        options.artifactMode !== "intents" &&
         !options.reportOnly &&
         result.exitCode === 0 &&
         (result.nativeWriter || options.tolerant || hasArtifacts())
@@ -626,11 +637,14 @@ export class WorkflowRuntime {
       throw new Error("Report-only workflow cannot execute mutation intents.");
     }
 
+    options.validateIntents?.(output.intents);
+
     // FR-L25-001: Filter direct FS edit attempts in RUN_COMMAND intents.
     // Agents sometimes emit redundant RUN_COMMAND intents with shell redirects
     // (> or tee) after already applying changes natively. These are not malicious —
     // they're the agent echoing its work. Filter them instead of throwing.
     output.intents = output.intents.filter((intent) => {
+      if (options.artifactMode === "intents") return true;
       if (intent.action === "RUN_COMMAND" && intent.command) {
         if (
           intent.command.includes(">") ||
@@ -717,6 +731,12 @@ export class WorkflowRuntime {
       output.intents,
       projectRoot,
     );
+    if (
+      options.artifactMode === "intents" &&
+      summaries.some((summary) => summary.status !== "success")
+    ) {
+      throw new Error("Workflow artifact application failed.");
+    }
 
     return {
       summary: output.summary || "Workflow completed successfully.",

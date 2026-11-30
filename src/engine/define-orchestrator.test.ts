@@ -146,7 +146,10 @@ describe("DefineOrchestrator (Integration)", () => {
       }
       return {
         exitCode: 0,
-        stdout: JSON.stringify({ summary: "Mocked Success", intents: [] }),
+        stdout: JSON.stringify({ summary: "Mocked Success", intents: opts.workflow === "gwrk-define-tests" ? [
+          { action: "WRITE_FILE", filePath: "src/setup.test.ts", content: "test('TR-001',()=>expect(1).toBe(2));" },
+          { action: "WRITE_FILE", filePath: `specs/${config.featureId}/gap-matrix.md`, content: "| AC | Acceptance Criterion | Test Type | Test File | Test Exists | Gate |\n|---|---|---|---|---|---|\n| TR-001 | Observable required behavior | unit | src/feature.test.ts | yes | T001 |" },
+        ] : [] }),
         stderr: "",
         durationS: 1,
         logPath: "mock.log"

@@ -377,14 +377,7 @@ interface GapMatrixRow {
  * extra columns (`Phase` is common) in any order. Positional parsing is what
  * produced `2, 3-gate.sh` — a `Phase` value read as a gate id.
  */
-const GAP_MATRIX_COLUMNS = [
-  "AC",
-  "Acceptance Criterion",
-  "Test Type",
-  "Test File",
-  "Test Exists",
-  "Gate",
-] as const;
+import { GAP_MATRIX_COLUMNS } from "../domain/test-generation.js";
 
 /** Outcome of a gate-generation pass. `invalidGateIds` are gap-matrix Gate
  *  values that match no task id — reported so a mis-authored matrix is visible
