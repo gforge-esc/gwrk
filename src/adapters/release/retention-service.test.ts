@@ -81,6 +81,70 @@ const port = (p: ServiceProbe, unit = "gwrk-runner.service") =>
   createSystemdServicePort({ unit, releaseRoot: ROOT, probe: p });
 
 describe("running service discovery", () => {
+  it("protects the legacy service and both slots during bootstrap", async () => {
+    const seen: string[] = [];
+    const input = probe();
+    input.systemctl = async (args) => {
+      seen.push(args.at(-1) ?? "");
+      return {
+        code: 0,
+        stdout: show({ ActiveState: "inactive", MainPID: "0" }),
+      };
+    };
+    await port(
+      input,
+      "gwrk-runner.service,gwrk-blue.service,gwrk-green.service",
+    ).discover();
+    expect(seen.sort()).toEqual([
+      "gwrk-blue.service",
+      "gwrk-green.service",
+      "gwrk-runner.service",
+    ]);
+  });
+
+  it("protects both slots before allowing retention", async () => {
+    const base = probe();
+    const input: ServiceProbe = {
+      ...base,
+      async systemctl(args) {
+        return {
+          code: 0,
+          stdout: show({
+            MainPID: args.at(-1) === "gwrk-blue.service" ? "101" : "102",
+          }),
+        };
+      },
+      async readProc(path) {
+        if (path.endsWith("/cmdline")) {
+          const version = path.includes("/101/") ? "1.0.0" : "1.1.0";
+          return Buffer.from(
+            `${launch(`/opt/gwrk/releases/${version}/dist/cli.js`).join("\0")}\0`,
+          );
+        }
+        return Buffer.from("GWRK_HOME=/var/lib/gwrk\0");
+      },
+    };
+    const result = await port(
+      input,
+      "gwrk-blue.service,gwrk-green.service",
+    ).discover();
+    expect(result.releases.sort()).toEqual(["1.0.0", "1.1.0"]);
+  });
+
+  it("fails closed if either slot cannot be identified", async () => {
+    const input = probe();
+    input.systemctl = async (args) => ({
+      code: 0,
+      stdout: show({
+        MainPID: args.at(-1) === "gwrk-blue.service" ? "0" : "102",
+        ActiveState: "inactive",
+      }),
+    });
+    await expect(
+      port(input, "gwrk-blue.service,gwrk-green.service").discover(),
+    ).rejects.toThrow();
+  });
+
   it("protects effective configured paths when the loaded service is stopped", async () => {
     const p = probe({ show: show({ ActiveState: "inactive" }) });
     const result = await port({

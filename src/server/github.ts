@@ -64,6 +64,7 @@ export interface GithubWebhookPluginOptions {
   clock?: ClockPort;
   ownerId?: string;
   autoResume?: boolean;
+  trackWork?: (work: Promise<unknown>) => void;
 }
 
 function resolveEnrolledCheckout(project: EnrolledProject): string | null {
@@ -342,6 +343,7 @@ export async function githubWebhookPlugin(
                   : issueNotifier,
               );
               issueDeliveries.add(delivery);
+              options.trackWork?.(delivery);
               try {
                 await delivery;
               } finally {
@@ -411,6 +413,7 @@ export async function githubWebhookPlugin(
             .finally(() => inFlight.delete(resume));
           resumeChain = resume;
           inFlight.add(resume);
+          options.trackWork?.(resume);
         }
 
         return reply.status(200).send({
@@ -537,6 +540,7 @@ export async function githubWebhookPlugin(
         })
         .finally(() => inFlight.delete(harvest));
       inFlight.add(harvest);
+      options.trackWork?.(harvest);
 
       return reply.status(200).send({
         status: "accepted",

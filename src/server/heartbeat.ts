@@ -72,6 +72,14 @@ export class PlanHeartbeat {
     check();
   }
 
+  pause(): void | Promise<void> {
+    if (this.interval) {
+      clearInterval(this.interval);
+      this.interval = null;
+    }
+    return this.inFlight;
+  }
+
   stop(): void | Promise<void> {
     if (this.interval) {
       clearInterval(this.interval);

@@ -6,7 +6,7 @@ import { execSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { readPid } from "./pid.js";
+import { readPid, removePid, writePid } from "./pid.js";
 
 vi.mock("node:child_process");
 vi.mock("node:fs");
@@ -21,6 +21,19 @@ describe("FR-015: PID Authority", () => {
   afterEach(() => {
     vi.restoreAllMocks();
     vi.unstubAllEnvs();
+  });
+
+  it("writes and removes only the explicit slot PID record", () => {
+    vi.mocked(fs.existsSync).mockReturnValue(true);
+    vi.mocked(fs.readFileSync).mockReturnValue(String(process.pid));
+    writePid(process.pid, "/runtime/blue");
+    expect(fs.writeFileSync).toHaveBeenCalledWith(
+      "/runtime/blue/server.pid",
+      String(process.pid),
+      "utf8",
+    );
+    removePid("/runtime/blue");
+    expect(fs.unlinkSync).toHaveBeenCalledWith("/runtime/blue/server.pid");
   });
 
   it("prioritizes launchctl over PID file", () => {

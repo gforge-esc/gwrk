@@ -20,6 +20,7 @@ import { notifySlack } from "../slack-notify.js";
 import type { DispatchRecord, NotifyPayload } from "../types.js";
 
 export interface NotifyRoutesOptions {
+  trackWork?: (work: Promise<unknown>) => void;
   registry?: ProjectRegistryPort;
   transport?: "trusted_local" | "hosted";
   localDefaultProjectId?: string;
@@ -310,6 +311,7 @@ export async function notifyRoutes(
           },
         );
         deliveries.add(delivery);
+        options?.trackWork?.(delivery);
         try {
           await delivery;
         } finally {

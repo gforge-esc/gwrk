@@ -5,6 +5,7 @@
 import { execFileSync } from "node:child_process";
 import * as crypto from "node:crypto";
 import { existsSync, realpathSync } from "node:fs";
+import { createRequire } from "node:module";
 import { basename, dirname, join, resolve } from "node:path";
 import type { Writable } from "node:stream";
 import type Database from "better-sqlite3";
@@ -23,8 +24,10 @@ import { createGitHubHarvestAdapter } from "../adapters/github/index.js";
 import { createHarvestExecutionAdapter } from "../adapters/harvest/index.js";
 import { createSlackNotificationAdapter } from "../adapters/notifications/index.js";
 import {
+  acquireEffectsLock,
   acquireInstanceLock,
   acquireLedgerLock,
+  acquireSharedLedgerLock,
 } from "../adapters/server/instance-lock.js";
 import {
   createSqliteOperationsStoreAdapter,
@@ -42,7 +45,12 @@ import {
   type ProjectRoutingService,
   createProjectRoutingService,
 } from "../application/project-routing/index.js";
-import { closeDb, getDbPath, openDatabase } from "../db/index.js";
+import {
+  closeDb,
+  getDbPath,
+  openDatabase,
+  verifyMigrationInventory,
+} from "../db/index.js";
 import {
   DEFAULT_HOSTED_SECURITY_POLICY,
   classifyHostedRoute,
@@ -72,6 +80,13 @@ import {
 } from "./auth-guard.js";
 import { createSanitizedLoggerOptions, sanitizeText } from "./auth-logging.js";
 import { BackendSelector } from "./backend-selector.js";
+import {
+  DeployRuntime,
+  RuntimeActivity,
+  assertPrivateRuntimeDir,
+  listenDeployControl,
+  permitsStandby,
+} from "./deploy-runtime.js";
 import { type DispatchLedgerScope, DispatchQueue } from "./dispatch.js";
 import { GitManager } from "./git-manager.js";
 import { githubWebhookPlugin } from "./github.js";
@@ -156,6 +171,7 @@ export interface ServerStartOptions {
   runnerKind?: AllowedRunnerKind;
   useProjectRegistry?: boolean;
   loggerStream?: Writable;
+  deployment?: { slot: "blue" | "green"; runtimeDir: string; port: number };
 }
 
 export function isLoopbackListenHost(host: string): boolean {
@@ -322,22 +338,52 @@ export class ScopedSandboxManager extends SandboxManager {
 
 let slackInUse = false;
 
+export function resolveDeploymentSlot(env: NodeJS.ProcessEnv = process.env) {
+  if (!env.GWRK_DEPLOY_SLOT) return undefined;
+  if (!["blue", "green"].includes(env.GWRK_DEPLOY_SLOT))
+    throw new Error("Invalid deployment slot");
+  const slot = env.GWRK_DEPLOY_SLOT as "blue" | "green";
+  const runtimeDir = env.GWRK_RUNTIME_DIR;
+  const port = Number(env.GWRK_LISTEN_PORT);
+  if (
+    !runtimeDir ||
+    !runtimeDir.startsWith("/") ||
+    basename(runtimeDir) !== slot ||
+    !Number.isInteger(port) ||
+    port < 1 ||
+    port > 65535
+  )
+    throw new Error(
+      "Slot requires its own runtime directory and explicit listen port",
+    );
+  return { slot, runtimeDir, port };
+}
+
 export async function startServer(
-  config: GwrkConfig,
+  inputConfig: GwrkConfig,
   options: ServerStartOptions = { handleSignals: true },
 ) {
+  const slot = options.deployment ?? resolveDeploymentSlot();
+  if (slot) assertPrivateRuntimeDir(slot.runtimeDir);
+  const config = slot
+    ? { ...inputConfig, server: { ...inputConfig.server, port: slot.port } }
+    : inputConfig;
   const hosted = usesHostedRuntime();
   if (hosted && !isPrivateRunnerBind(config.server.host)) {
     throw new Error("The hosted runner requires a private listen address.");
   }
-  const instanceLock = hosted
-    ? acquireInstanceLock(gwrkRuntimeDir(), process.pid)
-    : undefined;
+  const instanceLock =
+    hosted || slot
+      ? acquireInstanceLock(slot?.runtimeDir ?? gwrkRuntimeDir(), process.pid)
+      : undefined;
   let ledgerLock: InstanceLockHandle | undefined;
   try {
     if (instanceLock) {
       const ledgerPath = options.ledger?.db.name ?? getDbPath();
-      ledgerLock = acquireLedgerLock(ledgerPath, process.pid);
+      ledgerLock = slot
+        ? acquireSharedLedgerLock(ledgerPath, process.pid)
+        : acquireLedgerLock(ledgerPath, process.pid);
+      if (slot && options.ledger) verifyMigrationInventory(options.ledger.db);
       if (existsSync(join(dirname(ledgerPath), PENDING_LEDGER_RESTORE))) {
         throw new Error(
           "An unfinished ledger restore blocks startup. Retry 'gwrk db restore' with the original backup.",
@@ -351,6 +397,7 @@ export async function startServer(
       ledgerLock,
       hosted,
       hosted ? process.env.GWRK_APPROVED_AGENT : undefined,
+      slot,
     );
   } catch (error) {
     ledgerLock?.release();
@@ -366,6 +413,7 @@ async function startLockedServer(
   ledgerLock: InstanceLockHandle | undefined,
   hosted: boolean,
   approvedBackend: AgentBackendId | undefined,
+  slot?: { slot: "blue" | "green"; runtimeDir: string; port: number },
 ) {
   const projectRoot = resolve(options.projectRoot ?? process.cwd());
   const canonicalRoot = existsSync(projectRoot)
@@ -376,7 +424,14 @@ async function startLockedServer(
     (options.projectRoot !== undefined || options.ledger
       ? () => repositoryGitEnv(projectRoot)
       : undefined);
-  const pid = options.pid ?? { writePid, removePid };
+  const pid =
+    options.pid ??
+    (slot
+      ? {
+          writePid: (value: number) => writePid(value, slot.runtimeDir),
+          removePid: () => removePid(slot.runtimeDir),
+        }
+      : { writePid, removePid });
   const server = fastify({
     logger: createSanitizedLoggerOptions({
       stream: options.loggerStream,
@@ -386,6 +441,46 @@ async function startLockedServer(
       maxHeaderSize: DEFAULT_HOSTED_SECURITY_POLICY.httpHeaderMaxBytes,
     },
   });
+
+  let deployment: DeployRuntime | undefined;
+  const releaseVersion = (
+    createRequire(import.meta.url)("../../package.json") as { version: string }
+  ).version;
+  const activity = new RuntimeActivity();
+  const admitted = new WeakMap<FastifyRequest, () => void>();
+  if (slot) {
+    server.addHook("onRequest", async (request, reply) => {
+      reply
+        .header("X-Gwrk-Deploy-Slot", slot.slot)
+        .header("X-Gwrk-Release", releaseVersion);
+      if (permitsStandby(request.method, request.url)) return;
+      if (!deployment?.admitsEffects())
+        return reply
+          .header("Retry-After", "5")
+          .code(503)
+          .send({ ok: false, code: "SLOT_NOT_ACTIVE" });
+      const pending = new Promise<void>((resolve) =>
+        admitted.set(request, resolve),
+      );
+      activity.track(pending);
+    });
+    server.addHook("onRoute", (route) => {
+      const handler = route.handler;
+      route.handler = function (request, reply) {
+        const work = Promise.resolve(handler.call(this, request, reply));
+        if (!permitsStandby(request.method, request.url)) activity.track(work);
+        return work;
+      };
+    });
+    server.addHook("onResponse", async (request) => {
+      admitted.get(request)?.();
+      admitted.delete(request);
+    });
+    server.addHook("onRequestAbort", async (request) => {
+      admitted.get(request)?.();
+      admitted.delete(request);
+    });
+  }
 
   // Derive transport mode from hosted runtime or listener bind address unless explicitly overridden.
   const effectiveTransport: "trusted_local" | "hosted" =
@@ -410,7 +505,7 @@ async function startLockedServer(
         effectiveTransport === "hosted" ||
         Boolean(options.initHostedAuth)
       ) {
-        ownedDb = openDatabase();
+        ownedDb = openDatabase(slot ? { migrationMode: "verify-only" } : {});
         sharedDb = ownedDb;
         registry = createSqliteProjectRegistryAdapter({ db: ownedDb });
       }
@@ -442,7 +537,7 @@ async function startLockedServer(
     let hostedAuth = options.hostedAuth;
     if (!hostedAuth && options.initHostedAuth) {
       if (!sharedDb) {
-        ownedDb = openDatabase();
+        ownedDb = openDatabase(slot ? { migrationMode: "verify-only" } : {});
         sharedDb = ownedDb;
       }
       hostedAuth = await options.initHostedAuth({ db: sharedDb, clock });
@@ -581,7 +676,7 @@ async function startLockedServer(
         : undefined,
     );
     // Hold new worker launches until startup recovery completes.
-    if (operationsStore && durableRegistry) {
+    if (slot || (operationsStore && durableRegistry)) {
       queue.pause();
     }
 
@@ -590,7 +685,7 @@ async function startLockedServer(
 
     let closing = false;
     const reconnect = async () => {
-      if (closing) return;
+      if (closing || (deployment && !deployment.admitsEffects())) return;
       server.log.info("Executing Graceful Reconnect Protocol...");
       lifecycle.setStatus("degraded");
 
@@ -600,7 +695,7 @@ async function startLockedServer(
       // 2. Verify Git availability
       const gitOk = await sandbox.checkGit();
 
-      if (closing) return;
+      if (closing || (deployment && !deployment.admitsEffects())) return;
 
       // 3. Verify network connectivity
       const networkOk = network.isOnline();
@@ -650,6 +745,18 @@ async function startLockedServer(
     const shutdown = async () => {
       server.log.info("Shutting down server...");
       try {
+        if (deployment) {
+          const drained = await deployment.command({
+            action: "drain",
+            deadlineMs: 600000,
+          });
+          if (!drained.ok) {
+            server.log.warn(
+              "Slot still owns work. Shutdown refused until drain succeeds.",
+            );
+            return;
+          }
+        }
         await server.close();
         server.log.info("Server shut down.");
         if (options.handleSignals) process.exit(0);
@@ -696,6 +803,15 @@ async function startLockedServer(
         throw new AggregateError(errors, "Server cleanup failed");
     });
 
+    if (slot)
+      server.addHook("preClose", async () => {
+        const result = await deployment?.command({
+          action: "drain",
+          deadlineMs: 600000,
+        });
+        if (result && !result.ok)
+          throw new Error("Cannot close active slot before drain completes");
+      });
     const useHostedAuthGuard = effectiveTransport === "hosted";
 
     if (useHostedAuthGuard) {
@@ -903,11 +1019,21 @@ async function startLockedServer(
       ...(outbox ? { outbox } : {}),
       clock,
       ownerId: `${ownerId}:webhook`,
+      trackWork: slot ? (work) => activity.track(work) : undefined,
       ...(options.autoResumeWebhook !== undefined
         ? { autoResume: options.autoResumeWebhook }
         : {}),
     });
-    await notifyRoutes(server, projectRoot, routeAuthOptions);
+    await notifyRoutes(
+      server,
+      projectRoot,
+      slot
+        ? {
+            ...routeAuthOptions,
+            trackWork: (work) => activity.track(work),
+          }
+        : routeAuthOptions,
+    );
 
     const address = await server.listen({
       port: config.server.port,
@@ -924,111 +1050,168 @@ async function startLockedServer(
     pid.writePid(process.pid);
     ownsPidRecord = true;
 
-    // FR-002: Prune worktrees on startup
-    await sandbox.pruneSandboxes();
+    let intakeStopping: Promise<void> = Promise.resolve();
+    let effectsStarted = false;
+    let planHeartbeat: PlanHeartbeat | undefined;
+    let harvestWatcher: HarvestWatcher | undefined;
+    let stopTelegram: Awaited<ReturnType<typeof startTelegramBot>>;
+    const startEffects = async (recover: boolean) => {
+      await intakeStopping;
+      if (effectsStarted) return;
+      // FR-002: Prune worktrees on startup
+      if (recover) await sandbox.pruneSandboxes();
 
-    // T035: Run startup recovery before draining dispatches or starting pollers.
-    if (operationsStore && durableRegistry) {
-      await queue.recoverOnStartup();
-      if (harvestService) {
-        try {
-          await harvestService.resumeIncomplete(`${ownerId}:startup`);
-        } catch (err) {
-          server.log.warn(
-            `Startup harvest resume failed: ${err instanceof Error ? err.message : String(err)}`,
-          );
-        }
-      }
-      if (outbox) {
-        for (const project of durableRegistry.listProjects()) {
-          if (closing) break;
+      // T035: Run startup recovery before draining dispatches or starting pollers.
+      if (recover && operationsStore && durableRegistry) {
+        await queue.recoverOnStartup();
+        if (harvestService) {
           try {
-            await outbox.flushPendingForProject(project.projectId);
+            await harvestService.resumeIncomplete(`${ownerId}:startup`);
           } catch (err) {
             server.log.warn(
-              `Startup outbox flush failed for ${project.slug}: ${err instanceof Error ? err.message : String(err)}`,
+              `Startup harvest resume failed: ${err instanceof Error ? err.message : String(err)}`,
             );
           }
         }
+        if (outbox) {
+          for (const project of durableRegistry.listProjects()) {
+            if (closing) break;
+            try {
+              await outbox.flushPendingForProject(project.projectId);
+            } catch (err) {
+              server.log.warn(
+                `Startup outbox flush failed for ${project.slug}: ${err instanceof Error ? err.message : String(err)}`,
+              );
+            }
+          }
+        }
+        queue.resume();
       }
-      queue.resume();
-    }
 
-    monitor.startPolling();
-    lifecycle.start();
-    network.start();
+      monitor.startPolling();
+      lifecycle.start();
+      network.start();
 
-    const slackApp = slackInUse ? null : getSlackApp();
-    const planHeartbeat = new PlanHeartbeat(
-      config,
-      slackApp,
-      projectRoot,
-      sharedLedger,
-      activeRegistry || options.notifier
-        ? { registry: activeRegistry, notifier: options.notifier }
-        : undefined,
-    );
-    stopPollers.push(() => planHeartbeat.stop());
-    planHeartbeat.start();
+      const slackApp = slackInUse ? null : getSlackApp();
+      planHeartbeat ??= new PlanHeartbeat(
+        config,
+        slackApp,
+        projectRoot,
+        sharedLedger,
+        activeRegistry || options.notifier
+          ? { registry: activeRegistry, notifier: options.notifier }
+          : undefined,
+      );
 
-    const harvestWatcher = new HarvestWatcher(
-      config,
-      slackApp,
-      projectRoot,
-      sharedLedger,
-      gitEnv,
-      durableRegistry || harvestService || operationsStore
-        ? {
-            registry: durableRegistry,
-            ...(harvestService ? { harvestService } : {}),
-            ...(operationsStore ? { store: operationsStore } : {}),
-            github: githubPort,
-            vcs,
-            executor: harvestExecutor,
-            ...(outbox ? { outbox } : {}),
-            ...(notifier ? { notifier } : {}),
-            clock,
-            ownerId: `${ownerId}:watcher`,
-          }
-        : undefined,
-    );
-    stopPollers.push(() => harvestWatcher.stop());
-    harvestWatcher.start();
+      planHeartbeat.start();
 
-    if (!slackInUse) {
-      if (slackApp) {
-        slackInUse = true;
-        cleanup.push(async () => {
-          try {
-            await stopSlackApp();
-          } finally {
-            slackInUse = false;
-          }
+      harvestWatcher ??= new HarvestWatcher(
+        config,
+        slackApp,
+        projectRoot,
+        sharedLedger,
+        gitEnv,
+        durableRegistry || harvestService || operationsStore
+          ? {
+              registry: durableRegistry,
+              ...(harvestService ? { harvestService } : {}),
+              ...(operationsStore ? { store: operationsStore } : {}),
+              github: githubPort,
+              vcs,
+              executor: harvestExecutor,
+              ...(outbox ? { outbox } : {}),
+              ...(notifier ? { notifier } : {}),
+              clock,
+              ownerId: `${ownerId}:watcher`,
+            }
+          : undefined,
+      );
+
+      harvestWatcher.start();
+
+      if (!slackInUse) {
+        if (slackApp) {
+          slackInUse = true;
+          cleanup.push(async () => {
+            try {
+              await stopSlackApp();
+            } finally {
+              slackInUse = false;
+            }
+          });
+        }
+        await startSlackApp({
+          queue,
+          monitor,
+          sandbox,
+          lifecycle,
+          network,
+          git,
+          projectRoot,
+          config,
+          ...(registry ? { registry } : {}),
+          ...(routingService ? { routingService } : {}),
+          ...(options.vcs || activeRegistry ? { vcs } : {}),
         });
       }
-      await startSlackApp({
+
+      stopTelegram = await startTelegramBot({
         queue,
         monitor,
-        sandbox,
-        lifecycle,
-        network,
         git,
         projectRoot,
         config,
-        ...(registry ? { registry } : {}),
-        ...(routingService ? { routingService } : {}),
-        ...(options.vcs || activeRegistry ? { vcs } : {}),
       });
-    }
-
-    const stopTelegram = await startTelegramBot({
-      queue,
-      monitor,
-      git,
-      projectRoot,
-      config,
-    });
-    if (typeof stopTelegram === "function") stopPollers.push(stopTelegram);
+      queue.resume();
+      effectsStarted = true;
+    };
+    const pauseEffects = async () => {
+      effectsStarted = false;
+      queue.pause();
+      monitor.stopPolling();
+      lifecycle.stop();
+      network.stop();
+      const pollers = [
+        Promise.resolve(planHeartbeat?.pause()),
+        Promise.resolve(harvestWatcher?.pause()),
+      ];
+      const intake: Promise<unknown>[] = [];
+      if (slackInUse)
+        intake.push(
+          stopSlackApp().then(() => {
+            slackInUse = false;
+          }),
+        );
+      if (typeof stopTelegram === "function")
+        intake.push(Promise.resolve(stopTelegram()));
+      intakeStopping = Promise.all(intake).then(() => undefined);
+      await intakeStopping;
+      await Promise.all(pollers);
+      await queue.waitForIdle();
+      await activity.idle();
+    };
+    stopPollers.push(
+      () => planHeartbeat?.stop(),
+      () => harvestWatcher?.stop(),
+      () => (typeof stopTelegram === "function" ? stopTelegram() : undefined),
+    );
+    if (slot) {
+      const version = releaseVersion;
+      deployment = new DeployRuntime({
+        acquire: () =>
+          acquireEffectsLock(dirname(slot.runtimeDir), process.pid),
+        start: startEffects,
+        pause: pauseEffects,
+        version,
+        slot: slot.slot,
+      });
+      const stopControl = await listenDeployControl(
+        slot.runtimeDir,
+        deployment,
+        Boolean(instanceLock),
+      );
+      cleanup.push(stopControl);
+    } else await startEffects(true);
 
     if (options.handleSignals) {
       process.on("SIGTERM", shutdown);
