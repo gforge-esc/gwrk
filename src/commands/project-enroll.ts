@@ -43,6 +43,8 @@ export interface ProjectEnrollOptions {
   slug?: string;
   name?: string;
   trunk?: string;
+  branchPrefix?: string;
+  notificationPolicy?: string;
   runners?: string;
   runnerIds?: string;
   workspace?: string;
@@ -450,6 +452,39 @@ export function enrollLocalRepository(
       existing?.trunkBranch ||
       detectTrunkBranch(primaryCheckout);
 
+    let trackedPrefix: string | undefined;
+    try {
+      const config = JSON.parse(
+        fs.readFileSync(path.join(primaryCheckout, ".gwrkrc.json"), "utf-8"),
+      );
+      trackedPrefix = config.project?.conventions?.branchPrefix;
+    } catch {
+      /* Project conventions are optional. */
+    }
+    const branchPrefix =
+      options.branchPrefix ?? existing?.branchPrefix ?? trackedPrefix;
+    if (
+      branchPrefix !== undefined &&
+      !/^[a-z0-9][a-z0-9_-]*\/$/i.test(branchPrefix)
+    ) {
+      throw new CommandError(
+        "Invalid --branch-prefix. Use one branch namespace ending in /.",
+        2,
+      );
+    }
+    const notificationPolicy =
+      options.notificationPolicy ?? existing?.notificationPolicy;
+    if (
+      notificationPolicy !== undefined &&
+      notificationPolicy !== "full" &&
+      notificationPolicy !== "metadata-only"
+    ) {
+      throw new CommandError(
+        "Invalid --notification-policy. Use full or metadata-only.",
+        2,
+      );
+    }
+
     const runnerPolicy = parseRunnerPolicy(
       options.runners,
       options.runnerIds,
@@ -499,6 +534,8 @@ export function enrollLocalRepository(
       name: defaultName,
       repoSlug,
       trunkBranch,
+      ...(branchPrefix ? { branchPrefix } : {}),
+      ...(notificationPolicy ? { notificationPolicy } : {}),
       localRoot: localRoot ?? existing?.localRoot ?? null,
       mirrorPath: mirrorPath ?? existing?.mirrorPath ?? null,
       runnerPolicy,
@@ -532,6 +569,14 @@ export const createProjectEnrollCommand = () =>
     .option("--slug <slug>", "Stable project slug")
     .option("--name <name>", "Project display name")
     .option("--trunk <branch>", "Trunk branch name")
+    .option(
+      "--branch-prefix <prefix>",
+      "Feature branch namespace, such as codex/",
+    )
+    .option(
+      "--notification-policy <policy>",
+      "Notification content: full or metadata-only",
+    )
     .option(
       "--runners <kinds>",
       "Comma-separated allowed runner kinds (local,hosted)",
@@ -586,6 +631,8 @@ Exit codes:
             `  Name:      ${p.name}`,
             `  Repo:      ${p.repoSlug ?? "local-only"}`,
             `  Trunk:     ${p.trunkBranch}`,
+            `  Prefix:    ${p.branchPrefix ?? "feat/ and phase/"}`,
+            `  Notices:   ${p.notificationPolicy ?? "full"}`,
             `  LocalRoot: ${p.localRoot ?? "none"}`,
             `  Mirror:    ${p.mirrorPath ?? "none"}`,
             `  Runners:   ${p.runnerPolicy.allowedKinds.join(", ")}`,
@@ -729,6 +776,8 @@ Exit codes:
               `Name:      ${project.name}`,
               `Repo:      ${project.repoSlug ?? "local-only"}`,
               `Trunk:     ${project.trunkBranch}`,
+              `Prefix:    ${project.branchPrefix ?? "feat/ and phase/"}`,
+              `Notices:   ${project.notificationPolicy ?? "full"}`,
               `LocalRoot: ${project.localRoot ?? "none"}`,
               `Mirror:    ${project.mirrorPath ?? "none"}`,
               `Runners:   ${project.runnerPolicy.allowedKinds.join(", ")}`,

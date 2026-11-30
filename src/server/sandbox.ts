@@ -321,7 +321,11 @@ export class SandboxManager {
           ["add", "-b", branchName, workDir, baseBranch],
           projectRoot,
         );
-      } catch {
+      } catch (error) {
+        if (opts.baseBranch)
+          throw new Error(
+            `Failed to create git worktree from explicit source: ${error}`,
+          );
         // Fallback to current branch if baseBranch doesn't exist (though it should in gwrk flow)
         try {
           this.runWorktree(["add", "-b", branchName, workDir], projectRoot);

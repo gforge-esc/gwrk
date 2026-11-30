@@ -30,6 +30,10 @@ import {
 } from "../utils/setup-state.js";
 import { shipCommand } from "./ship.js";
 
+vi.mock("../adapters/git/ship-policy.js", () => ({
+  resolveCheckoutShipPolicy: ({ feature }: { feature: string }) => ({ trunkBranch: "develop", branchName: `feat/${feature}`, baseRef: "fixture-commit" }),
+}));
+
 vi.mock("../db/index.js", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../db/index.js")>();
   return { ...actual, getDb: vi.fn() };

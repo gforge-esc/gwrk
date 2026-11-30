@@ -15,7 +15,10 @@ import {
   logCliOutput,
   warnCli,
 } from "../adapters/cli/output-scope.js";
+import { assertArtifactTargets } from "../adapters/filesystem/scoped-feature.js";
+import { validateTestGenerationIntents } from "../domain/test-generation.js";
 import { isPolyglotTestFile } from "../domain/test-rules.js";
+import { getTestExtension } from "../domain/toolchain.js";
 import { WorkflowRuntime } from "../plugins/workflow-runtime.js";
 import type { AgentTaskRequest } from "../ports/agent-port.js";
 import { dryRun as dryRunFmt } from "../utils/format.js";
@@ -44,6 +47,7 @@ export class DefineOrchestrator extends EventEmitter {
   private config: RoutedDefineConfig;
   private state: DefineState;
   private runtime: WorkflowRuntime;
+  private testArtifactPaths: string[] = [];
 
   constructor(
     config: RoutedDefineConfig,
@@ -249,6 +253,16 @@ export class DefineOrchestrator extends EventEmitter {
                 fs.existsSync(path.join(this.config.cwd, output)),
               );
             commitPaths(this.config.cwd, message, outputs);
+          } else if (this.state.stage === DefineStage.DEFINE_TESTS) {
+            commitPaths(this.config.cwd, message, this.testArtifactPaths);
+          } else if (this.state.stage === DefineStage.SPECIFY) {
+            const feature = path.join("specs", this.config.featureId);
+            const outputs = ["spec.md", "checklists"]
+              .map((file) => path.join(feature, file))
+              .filter((file) =>
+                fs.existsSync(path.join(this.config.cwd, file)),
+              );
+            commitPaths(this.config.cwd, message, outputs);
           } else {
             execSync("git add -A", { cwd: this.config.cwd });
             execSync(
@@ -400,6 +414,7 @@ export class DefineOrchestrator extends EventEmitter {
 
     logCliOutput("Stage: DEFINE_TESTS");
     try {
+      const profile = await detectProfile(this.config.cwd);
       const refs = this.getRefsContext();
       const prompt =
         input || `Generate tests for feature ${this.config.featureId}`;
@@ -412,10 +427,35 @@ export class DefineOrchestrator extends EventEmitter {
           agent: this.config.backend,
           model: this.config.model,
           projectRoot: this.config.cwd,
+          profile,
+          effort: this.config.effort,
+          routeMode: this.config.routeMode,
           quiet: this.config.quiet ?? true,
-          tolerant: this.config.tolerant ?? true,
+          tolerant: false,
+          artifactMode: "intents",
+          validateIntents: (intents) => {
+            const paths = validateTestGenerationIntents(
+              intents,
+              this.config.featureId,
+              getTestExtension(profile),
+            );
+            assertArtifactTargets(this.config.cwd, paths);
+          },
         },
       );
+
+      this.testArtifactPaths = validateTestGenerationIntents(
+        result.intents,
+        this.config.featureId,
+        getTestExtension(profile),
+      );
+      for (const artifact of this.testArtifactPaths) {
+        if (!fs.existsSync(path.join(this.config.cwd, artifact))) {
+          throw new Error(
+            "Test generation did not apply its required artifacts.",
+          );
+        }
+      }
 
       logCliOutput(`  ${result.summary}`);
       return { success: true, exitCode: 0 };

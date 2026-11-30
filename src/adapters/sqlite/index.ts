@@ -17,10 +17,12 @@ export interface SqliteStoreOptions extends SqliteDatabaseOptions {
 
 export interface SqlitePlanStoreOptions extends SqliteStoreOptions {
   projectId: string;
+  projectName?: string;
 }
 
 export function createSqlitePlanStoreAdapter({
   projectId,
+  projectName,
   db,
   ...options
 }: SqlitePlanStoreOptions): PlanStorePort {
@@ -36,7 +38,7 @@ export function createSqlitePlanStoreAdapter({
       };
     },
     async renderToMarkdown(outputPath) {
-      await writeFile(outputPath, await store.render(), "utf8");
+      await writeFile(outputPath, await store.render(projectName), "utf8");
     },
     close() {
       if (owned?.open) owned.close();

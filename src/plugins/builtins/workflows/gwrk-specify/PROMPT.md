@@ -58,13 +58,9 @@ When specifying features for gwrk, ensure the spec honors these principles:
 
 ## Steps
 
-1. Generate a 2-4 word kebab-case slug from the description.
-   Example: "agent-native interface" → `agent-native-interface`
+1. Use the feature ID and `specs/<feature>/spec.md` path supplied by GWRK. The CLI already resolved or created the feature directory. Preserve that identity. Do not choose another number or create another feature.
 
-2. Find highest feature number in `specs/` and increment.
-   ```bash
-   ls specs/ | grep -E '^[0-9]+' | sort -n | tail -n 1 || echo "000"
-   ```
+2. Read the supplied feature directory and any existing specification before writing.
 
 3. **Clarify ambiguities** (if needed):
 
@@ -77,13 +73,7 @@ When specifying features for gwrk, ensure the spec honors these principles:
    - Wait for user response before proceeding
    </clarification_protocol>
 
-4. Create feature scaffold:
-   // turbo
-   ```bash
-   .specify/scripts/bash/create-new-feature.sh --json "{feature_description}" --number {N} --short-name "{slug}"
-   ```
-   - PASS: JSON output contains `SPEC_FILE` path. No branch is created.
-   - FAIL: Stop. Report error.
+4. Write the specification to the supplied `specs/<feature>/spec.md` path. No external scaffold script is required.
 
 5. **Cross-reference existing specs** (MANDATORY but bounded):
 
@@ -119,7 +109,7 @@ When specifying features for gwrk, ensure the spec honors these principles:
    If conflicts are found, adjust the spec or note the dependency explicitly.
    </cross_reference_rules>
 
-6. **Fill specification** using the template at `.specify/templates/spec-template.md`.
+6. **Fill specification** using `specs/spec-template.md` when present. Otherwise use the sections and quality requirements in this workflow.
    Fill every `{{PLACEHOLDER}}` token. Do not invent sections or skip any.
 
    <output_rules>
@@ -170,5 +160,5 @@ If any check fails, fix the spec before reporting. Do NOT defer to `/checklist`.
 [type: gwrk-native]
 - If architecture reference files do not exist on disk, this is a non-gwrk project. Do NOT apply gwrk defaults (Air-Gapped, Agent-Native, TypeScript-only).
 [/type]
-- The scaffold script (`.specify/scripts/...`) may not exist in non-gwrk projects. If it fails, proceed without it — the feature directory already exists.
+- The CLI owns feature numbering and scaffolding. Use the supplied feature path.
 </critical_reminders>

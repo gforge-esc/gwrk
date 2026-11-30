@@ -74,7 +74,7 @@ describe('Tests Generate Command (Phase 12)', () => {
   });
 
   describe('FR-028: Quiet mode parity', () => {
-    it('MUST pass quiet: true and tolerant: true to executeWorkflow for define tests', async () => {
+    it('MUST pass quiet: true and strict intent artifacts to executeWorkflow for define tests', async () => {
       // Mock artifact production so it doesn't fail after workflow
       mockExecuteWorkflow.mockImplementationOnce(async () => {
         const srcDir = path.join(tempDir, "src");
@@ -90,7 +90,8 @@ describe('Tests Generate Command (Phase 12)', () => {
         expect.anything(),
         expect.objectContaining({
           quiet: true,
-          tolerant: true
+          tolerant: false,
+          artifactMode: "intents"
         })
       );
     });

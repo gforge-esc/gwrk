@@ -1,6 +1,6 @@
 # CLI Command Grammar and Reference
 
-Every command below matches `gwrk <command> --help` in `1.6.0-beta.5`. Run `gwrk <command> --help` for all options. Blocked: none.
+The command table follows `1.6.0-beta.6`. Earlier releases lack the consumer policy and independent review options. Run `gwrk <command> --help` for all options. Blocked: none.
 
 ```text
 gwrk <verb> [subverb] <feature> [phase] [--options]
@@ -28,6 +28,7 @@ Feature arguments accept a numeric prefix. For example, `001` resolves to `specs
 |---|---|---|
 | `gwrk ship <feature> --dry-run` | Target project | Check pre-flight setup without agent execution |
 | `gwrk ship <feature> <phase> --worktree --max-iterations 2` | Target project | Run one bounded phase in an isolated git worktree |
+| `gwrk ship <feature> <phase> --worktree --base-ref <ref> --agent agy --review-agent codex --max-iterations 2` | Target project | Preserve approved source and select implementation and review backends separately |
 | `gwrk test <feature> [phase]` | Target project | Run the test suite scoped to feature test files |
 | `gwrk gate <feature> [-p <phase>] [-t <taskId>]` | Target project | Run phase or task gate scripts |
 | `gwrk tasks list <feature>` | Target project | List task statuses |
@@ -70,3 +71,15 @@ Operators run these commands on the hosted server host against its local SQLite 
 | `gwrk db rollback-check --current <dir> --target <dir>` | Operator-only | Check migration compatibility before a release rollback |
 
 Role bindings use `<principalType>:<principalId>=<role>`. A Google principal looks like `google_sub:https://accounts.google.com:<google-sub>=operator`.
+
+## Consumer policy enrollment
+
+Use the consumer's actual trunk and feature namespace. The registry persists both branch policy and notification policy. Omitted policies preserve an existing enrollment. New enrollments use the project's branch convention when available.
+
+```bash
+gwrk project enroll --path <checkout> --repo <owner/repository> \
+  --trunk main --runners local --branch-prefix codex/ \
+  --notification-policy metadata-only
+```
+
+See [Consumer project policies](agent-guide.md#consumer-project-policies) for privacy boundaries and acceptance requirements.

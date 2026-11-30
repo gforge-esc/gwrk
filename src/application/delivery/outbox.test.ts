@@ -245,3 +245,95 @@ it("flushes only one project's pending notices", async () => {
   expect(notify).toHaveBeenCalledTimes(1);
   expect(store.getOutboxItem("foreign")?.status).toBe("pending");
 });
+
+it("stores and delivers only structural metadata under private notification policy", async () => {
+  const { service, getProject, notify } = setup();
+  const privateProject = {
+    ...project,
+    notificationPolicy: "metadata-only" as const,
+  };
+  getProject.mockReturnValue(privateProject);
+  const id = service.enqueueProjectNotification({
+    project: privateProject,
+    dedupeKey: "private",
+    ownerKind: "dispatch",
+    ownerOperationId: "dispatch-1",
+    eventType: "harvest_completed",
+    featureId: "001-fixture",
+    phaseId: "phase-01",
+    recipient: {
+      projectId: "alpha",
+      surface: "slack",
+      workspaceId: "W1",
+      channelId: "C1",
+      threadTs: "1700000000.000000",
+    },
+    message: {
+      text: "PRIVATE_HOUSEHOLD_SENTINEL 123.45 /private/evidence",
+      blocks: [{ text: "PRIVATE_BLOCK_SENTINEL" }],
+    },
+  });
+  expect(JSON.stringify(store.getOutboxItem(id)?.payload)).not.toContain(
+    "PRIVATE",
+  );
+  await service.flushOutboxItem(id);
+  expect(notify).toHaveBeenCalledTimes(1);
+  expect(JSON.stringify(notify.mock.calls)).not.toContain("PRIVATE");
+  expect(notify.mock.calls[0][0].blocks).toBeUndefined();
+  await service.flushOutboxItem(id);
+  expect(notify).toHaveBeenCalledTimes(1);
+});
+it("sanitizes previously queued full messages after a policy change", async () => {
+  const { service, getProject, notify } = setup();
+  const id = service.enqueueProjectNotification({
+    project,
+    dedupeKey: "old-private",
+    ownerKind: "dispatch",
+    ownerOperationId: "dispatch-1",
+    eventType: "dispatch_failed",
+    featureId: "001-fixture",
+    recipient: {
+      projectId: "alpha",
+      surface: "slack",
+      workspaceId: "W1",
+      channelId: "C1",
+      threadTs: "1700000000.000000",
+    },
+    message: {
+      text: "PRIVATE_OLD_SENTINEL",
+      blocks: [{ text: "PRIVATE_BLOCK" }],
+    },
+  });
+  getProject.mockReturnValue({
+    ...project,
+    notificationPolicy: "metadata-only",
+  });
+  notify.mockRejectedValueOnce(new Error("PRIVATE_ERROR_SENTINEL"));
+  await service.flushOutboxItem(id);
+  expect(JSON.stringify(notify.mock.calls)).not.toContain("PRIVATE");
+  expect(store.getOutboxItem(id)?.lastError).not.toContain("PRIVATE");
+});
+
+it("rechecks private policy after uncertain reconciliation and sends one scoped receipt", async () => {
+  const { service, getProject, enqueue, notify, reconcileDelivery } = setup();
+  const id = enqueue("policy-reconciliation");
+  notify.mockRejectedValueOnce(new Error("uncertain"));
+  await service.flushOutboxItem(id);
+  reconcileDelivery.mockImplementationOnce(async () => {
+    getProject.mockReturnValue({
+      ...project,
+      notificationPolicy: "metadata-only",
+    });
+    return { status: "confirmed_absent" };
+  });
+  expect((await service.flushOutboxItem(id)).status).toBe("delivered");
+  const sent = notify.mock.calls[1][0];
+  expect(sent.text).toBe("Dispatch completed.");
+  expect(sent.blocks).toBeUndefined();
+  expect(sent.clientMetadataKey).toBe(
+    notify.mock.calls[0][0].clientMetadataKey,
+  );
+  await service.flushOutboxItem(id);
+  expect(notify).toHaveBeenCalledTimes(2);
+  expect(reconcileDelivery).toHaveBeenCalledTimes(1);
+});

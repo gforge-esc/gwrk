@@ -223,6 +223,27 @@ describe("TR-021: gwrk project enroll, list, show and init enrollment", () => {
 		fs.rmSync(tempRoot, { recursive: true, force: true });
 	});
 
+
+  it("persists consumer policies on reenrollment without changing identity or aliases", async () => {
+    const before = await runProjectSubcommand(["enroll", "--trunk", "main", "--role", "google_sub:reader=operator", "--json"]);
+    expect(before.exitCode).toBe(0);
+    const previous = JSON.parse(before.stdout);
+    const update = await runProjectSubcommand(["enroll", "--branch-prefix", "codex/", "--notification-policy", "metadata-only", "--json"]);
+    expect(update.exitCode).toBe(0);
+    const current = JSON.parse(update.stdout);
+    expect(current).toMatchObject({ projectId: previous.projectId, legacyProjectIds: previous.legacyProjectIds, trunkBranch: "main", branchPrefix: "codex/", notificationPolicy: "metadata-only", roleBindings: previous.roleBindings });
+    const repeated = await runProjectSubcommand(["enroll", "--json"]);
+    expect(JSON.parse(repeated.stdout)).toMatchObject({ branchPrefix: "codex/", notificationPolicy: "metadata-only" });
+  });
+  it("infers the project branch convention and rejects invalid policies before registration", async () => {
+    fs.writeFileSync(path.join(repoDir, ".gwrkrc.json"), JSON.stringify({ project: { conventions: { branchPrefix: "codex/" } } }));
+    const invalid = await runProjectSubcommand(["enroll", "--notification-policy", "unknown", "--json"]);
+    expect(invalid.exitCode).toBe(2);
+    const result = await runProjectSubcommand(["enroll", "--json"]);
+    expect(result.exitCode).toBe(0);
+    expect(JSON.parse(result.stdout).branchPrefix).toBe("codex/");
+  });
+
 	it("registers enroll, list and show subcommands on projectCommand", () => {
 		const subcommandNames = projectCommand.commands.map(
 			(c: { name: () => string }) => c.name(),

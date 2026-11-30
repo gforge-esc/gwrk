@@ -44,6 +44,11 @@ export const EnrolledProjectSchema = z
     name: nonBlank,
     repoSlug: nonBlank.nullable(),
     trunkBranch: nonBlank,
+    branchPrefix: z
+      .string()
+      .regex(/^[a-z0-9][a-z0-9_-]*\/$/i)
+      .optional(),
+    notificationPolicy: z.enum(["full", "metadata-only"]).optional(),
     localRoot: nonBlank.nullable(),
     mirrorPath: nonBlank.nullable(),
     runnerPolicy: ProjectRunnerPolicySchema,
@@ -126,4 +131,26 @@ export function validateProjectEnrollment(
   const issue = result.error.issues[0];
   const field = issue.path.join(".") || "Enrollment";
   return { ok: false, error: `${field}: ${issue.message}` };
+}
+
+/** Private notifications use fixed event labels rather than generated content. */
+export function applyNotificationPolicy(
+  policy: EnrolledProject["notificationPolicy"],
+  eventType: string,
+  message: { text: string; blocks?: unknown[]; opsOnly?: boolean },
+): { text: string; blocks?: unknown[]; opsOnly?: boolean } {
+  if (policy !== "metadata-only") return message;
+  const labels: Record<string, string> = {
+    harvest_completed: "Harvest completed.",
+    harvest_gate_failed: "Harvest gate verification failed.",
+    dispatch_completed: "Dispatch completed.",
+    dispatch_failed: "Dispatch failed.",
+    dispatch_started: "Dispatch started.",
+  };
+  return {
+    text: Object.hasOwn(labels, eventType)
+      ? labels[eventType]
+      : "Project operation status updated.",
+    ...(message.opsOnly ? { opsOnly: true } : {}),
+  };
 }

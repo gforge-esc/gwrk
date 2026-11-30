@@ -237,8 +237,8 @@ describe('src/engine/plan-store.ts (FR-013/017)', () => {
     vi.mocked(db.listPhases).mockReturnValue(features[0].phases);
     vi.mocked(db.listAllEdges).mockReturnValue(edges);
     
-    const md = await store.render();
-    expect(md).toContain('# 000 Build Plan — gwrk');
+    const md = await store.render('Consumer Project');
+    expect(md).toContain('# 000 Build Plan — Consumer Project');
     expect(md).toContain('graph TD');
     expect(md).toContain('F0 --> F1["F1: Feat 1 ✅"]');
     expect(md).toContain('### Feature F1 — Feat 1 ✅');

@@ -31,11 +31,20 @@ describe('PlanRenderer', () => {
     ]),
   } as unknown as PlanSolver;
 
+  it('renders consumer identity without GWRK product links', () => {
+    const md = new PlanRenderer(mockFeatures, mockPhases, mockEdges, mockSolver, "Consumer Project").render();
+    expect(md).toContain('# 000 Build Plan — Consumer Project');
+    expect(md).not.toContain('GWRK-PRD-PRFAQ');
+    expect(md).not.toContain('docs/grounding/architecture.md');
+    expect(md).toContain('](../.gwrk/decisions/index.md)');
+    expect(md).toContain('](../.gwrk/architecture.md)');
+  });
+
   it('should render all sections of the build plan', () => {
     const renderer = new PlanRenderer(mockFeatures, mockPhases, mockEdges, mockSolver);
     const md = renderer.render();
 
-    expect(md).toContain('# 000 Build Plan — gwrk');
+    expect(md).toContain('# 000 Build Plan — Project');
     expect(md).toContain('## Terminology');
     expect(md).toContain('## Dependency Graph');
     expect(md).toContain('## Critical Path');
@@ -103,7 +112,8 @@ describe('029 FR-016: the build plan header links the decision index (US-007)', 
   it('FR-016: links the decision index instead of enumerating ADRs', () => {
     const md = render();
 
-    expect(md).toContain('.gwrk/decisions/index.md');
+    expect(md).toContain('](../.gwrk/decisions/index.md)');
+    expect(md).toContain('](../.gwrk/architecture.md)');
     // No per-ADR enumeration: the list that stopped at ADR-006 is gone.
     expect(md).not.toMatch(/\[ADR-00\d\]\(docs\/decisions\//);
     expect((md.match(/ADR-00\d/g) ?? []).length).toBe(0);
@@ -116,7 +126,7 @@ describe('029 FR-016: the build plan header links the decision index (US-007)', 
   it('FR-016: moves no other header field (023 plan-format contract)', () => {
     const md = render();
 
-    expect(md).toContain('# 000 Build Plan — gwrk');
+    expect(md).toContain('# 000 Build Plan — Project');
     expect(md).toMatch(/^> \*\*Status:\*\* Authoritative · \*\*Date:\*\* \d{4}-\d{2}-\d{2}$/m);
     expect(md).toMatch(/^> \*\*Anchored to:\*\*/m);
     expect(md).toMatch(/^> \*\*Decisions:\*\*/m);

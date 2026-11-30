@@ -396,7 +396,7 @@ export class PlanStore {
   /**
    * Render the build plan as Markdown (000-build-plan.md).
    */
-  async render(): Promise<string> {
+  async render(projectName?: string): Promise<string> {
     const status = this.getPlanStatus();
     const solver = await this.getSolver();
     const { PlanRenderer } = await import("./plan-renderer.js");
@@ -406,6 +406,7 @@ export class PlanStore {
       status.features.flatMap((f) => f.phases),
       status.edges,
       solver,
+      projectName,
     );
 
     return renderer.render();

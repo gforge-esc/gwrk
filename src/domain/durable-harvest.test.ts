@@ -20,6 +20,10 @@ import {
   scopeVerifiedMergeToPhases,
   verifyHarvestTarget,
 } from "./durable-harvest.js";
+import {
+  applyNotificationPolicy,
+  validateProjectEnrollment,
+} from "./project-registry.js";
 
 const featureId = "049-durable-dispatch-harvest";
 const phaseId = "phase-01";
@@ -831,4 +835,82 @@ describe("FR-006 durable status schemas", () => {
     for (const value of ["unknown", "", null, undefined, 42])
       expect(OutboxStatusSchema.safeParse(value).success).toBe(false);
   });
+});
+
+describe("consumer branch policy", () => {
+  it.each(["manual_cli", "github_webhook", "github_poll"] as const)(
+    "verifies a configured codex branch from %s",
+    (source) => {
+      expect(
+        verifyHarvestTarget(
+          { ...project, trunkBranch: "main", branchPrefix: "codex/" },
+          candidate({
+            source,
+            baseBranch: "main",
+            headBranch: `codex/${featureId}-${phaseId}`,
+            explicitFeatureId: featureId,
+          }),
+        ),
+      ).toMatchObject({ ok: true, featureId, phaseId });
+    },
+  );
+  it("rejects foreign scope and an unconfigured codex prefix", () => {
+    const configured = { ...project, branchPrefix: "codex/" };
+    for (const overrides of [
+      { repoSlug: "other/repo" },
+      { explicitFeatureId: "other" },
+      { explicitPhaseId: "phase-99" },
+      { headBranch: "codex/private/path" },
+      { headBranch: "feat/other" },
+    ]) {
+      expect(
+        verifyHarvestTarget(
+          configured,
+          candidate({
+            headBranch: `codex/${featureId}-${phaseId}`,
+            ...overrides,
+          }),
+        ).ok,
+      ).toBe(false);
+    }
+    expect(
+      verifyHarvestTarget(
+        project,
+        candidate({ headBranch: `codex/${featureId}` }),
+      ).ok,
+    ).toBe(false);
+  });
+});
+
+it("validates optional enrollment policies and uses fixed private labels", () => {
+  expect(validateProjectEnrollment(project).ok).toBe(true);
+  expect(
+    validateProjectEnrollment({
+      ...project,
+      branchPrefix: "codex/",
+      notificationPolicy: "metadata-only",
+    }).ok,
+  ).toBe(true);
+  for (const branchPrefix of [
+    "codex",
+    "../",
+    "/",
+    "codex/private/",
+    "codex//",
+  ]) {
+    expect(validateProjectEnrollment({ ...project, branchPrefix }).ok).toBe(
+      false,
+    );
+  }
+  expect(
+    validateProjectEnrollment({ ...project, notificationPolicy: "unknown" }).ok,
+  ).toBe(false);
+  for (const event of ["unknown_PRIVATE_EVENT", "constructor", "__proto__"]) {
+    expect(
+      applyNotificationPolicy("metadata-only", event, {
+        text: "PRIVATE_SUMMARY",
+        blocks: [{ text: "PRIVATE_BLOCK" }],
+      }),
+    ).toEqual({ text: "Project operation status updated." });
+  }
 });

@@ -1788,3 +1788,93 @@ describe("DurableHarvestService", () => {
     });
   });
 });
+
+it.each([false, true])(
+  "keeps private codex harvest receipts scoped and deduplicated with gateFailure=%s",
+  async (gateFailure) => {
+    const harness = createHarness();
+    alphaProject = harness.registry.enrollProject({
+      ...alphaProject,
+      trunkBranch: "main",
+      branchPrefix: "codex/",
+      notificationPolicy: "metadata-only",
+    });
+    vi.mocked(harness.executor.recordLearningAtCheckout).mockResolvedValue({
+      linkedRunId: null,
+      forecastMissing: false,
+      summaryText: "PRIVATE_SUMMARY_SENTINEL 123.45 /private/evidence",
+      blocks: [{ text: "PRIVATE_BLOCK_SENTINEL" }],
+    });
+    if (gateFailure)
+      vi.mocked(harness.executor.verifyGatesAtCheckout).mockResolvedValue({
+        passed: 0,
+        failed: 1,
+        total: 1,
+        failedTaskIds: ["PRIVATE_TASK_SENTINEL"],
+      });
+    const payload = prWebhookPayload({
+      baseBranch: "main",
+      headBranch: "codex/049-durable-phase-01",
+    });
+    const signed = signWebhook(payload);
+    const intake = await harness.service.ingestWebhook({
+      deliveryId: "private-codex",
+      eventType: "pull_request",
+      ...signed,
+      webhookSecret: SECRET,
+    });
+    expect(intake.accepted).toBe(true);
+    await harness.service.resumeIncomplete("runner-private");
+    expect(harness.notify).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(harness.notify.mock.calls)).not.toContain("PRIVATE");
+    const stored = db
+      .prepare(
+        "SELECT payload_json FROM notification_outbox WHERE project_id = ?",
+      )
+      .all(alphaProject.projectId);
+    expect(stored).toHaveLength(1);
+    expect(JSON.stringify(stored)).not.toContain("PRIVATE");
+    await harness.service.ingestWebhook({
+      deliveryId: "private-codex",
+      eventType: "pull_request",
+      ...signed,
+      webhookSecret: SECRET,
+    });
+    await harness.service.resumeIncomplete("runner-private-replay");
+    if (!gateFailure) {
+      const fact = prFact({
+        baseBranch: "main",
+        headBranch: "codex/049-durable-phase-01",
+      });
+      vi.mocked(harness.github.listTerminalPullRequests).mockResolvedValueOnce([
+        fact,
+      ]);
+      const polled = await harness.service.pollProject(
+        alphaProject,
+        "poll-private",
+      );
+      expect(polled).toHaveLength(1);
+      expect(polled[0].status).toBe("completed");
+      vi.mocked(harness.github.getPullRequest).mockResolvedValueOnce(fact);
+      const manual = await harness.service.runManualHarvest({
+        project: alphaProject,
+        featureId: "049-durable",
+        phaseId: "phase-01",
+        prNumber: 42,
+        updateLocalTaskState: false,
+        ownerId: "cli-private",
+      });
+      expect(manual).toHaveLength(1);
+      expect(manual[0].status).toBe("completed");
+    }
+
+    expect(harness.notify).toHaveBeenCalledTimes(1);
+    expect(harness.notify.mock.calls[0][0]).toMatchObject({
+      projectId: alphaProject.projectId,
+      recipient: expect.objectContaining({
+        channelId: "C1",
+        workspaceId: "W1",
+      }),
+    });
+  },
+);
