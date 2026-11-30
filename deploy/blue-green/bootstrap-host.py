@@ -4,7 +4,7 @@
 # file, You can obtain one at https://mozilla.org/MPL/2.0/.
 """One-time legacy conversion, owned by systemd rather than its invoking client."""
 import argparse
-from contextlib import closing
+from contextlib import closing, contextmanager
 import copy
 import fcntl
 import hashlib
@@ -59,6 +59,79 @@ def persist(path, value):
     finally:
         if os.path.exists(temporary):
             os.unlink(temporary)
+
+
+
+SNAPSHOT_FILES = frozenset(('legacy.service', 'compose.yaml', 'dynamic.yaml'))
+
+
+def file_digest(path):
+    info = Path(path).lstat()
+    if not stat.S_ISREG(info.st_mode):
+        raise RuntimeError('UNSAFE_BOOTSTRAP_SNAPSHOT')
+    with Path(path).open('rb') as stream:
+        return hashlib.file_digest(stream, 'sha256').hexdigest()
+
+
+def sync_directory(path):
+    fd = os.open(path, os.O_RDONLY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def atomic_snapshot_copy(source, target):
+    digest = file_digest(source)
+    if target.exists() or target.is_symlink():
+        if file_digest(target) != digest:
+            raise RuntimeError('BOOTSTRAP_SNAPSHOT_SOURCE_CHANGED')
+        return digest
+    fd, temporary = tempfile.mkstemp(prefix='.snapshot-', dir=target.parent)
+    try:
+        with os.fdopen(fd, 'wb') as saved, Path(source).open('rb') as original:
+            shutil.copyfileobj(original, saved)
+            saved.flush()
+            os.fsync(saved.fileno())
+        os.chmod(temporary, 0o600)
+        if file_digest(temporary) != digest or file_digest(source) != digest:
+            raise RuntimeError('BOOTSTRAP_SNAPSHOT_SOURCE_CHANGED')
+        os.replace(temporary, target)
+        sync_directory(target.parent)
+        return digest
+    finally:
+        if os.path.exists(temporary):
+            os.unlink(temporary)
+
+
+def verify_snapshot_files(directory, snapshot):
+    hashes = snapshot.get('hashes')
+    if not isinstance(hashes, dict) or set(hashes) != SNAPSHOT_FILES:
+        raise RuntimeError('BOOTSTRAP_SNAPSHOT_METADATA_INVALID')
+    for name, digest in hashes.items():
+        if not isinstance(digest, str) or not re.fullmatch(r'[0-9a-f]{64}', digest) or file_digest(directory / name) != digest:
+            raise RuntimeError('BOOTSTRAP_SNAPSHOT_DIGEST_MISMATCH')
+    return snapshot
+
+
+@contextmanager
+def deployment_lock(path=Path('/run/lock/gwrk-deploy.lock')):
+    fd = os.open(path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o077:
+            raise RuntimeError('UNTRUSTED_DEPLOYMENT_LOCK')
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as error:
+            raise Pending() from error
+        yield
+    finally:
+        os.close(fd)
+
+
+def legacy_stop_guard():
+    return '[Service]\nTimeoutStopSec=infinity\nSendSIGKILL=no\nKillMode=mixed\nKillSignal=SIGTERM\nSendSIGHUP=no\n'
 
 
 def same_schema(candidate, incumbent, applied):
@@ -167,6 +240,7 @@ def atomic_text(path, text, mode=0o644):
             os.fsync(stream.fileno())
         os.chmod(temporary, mode)
         os.replace(temporary, path)
+        sync_directory(path.parent)
     finally:
         if os.path.exists(temporary):
             os.unlink(temporary)
@@ -189,15 +263,14 @@ class SystemHost:
             raise RuntimeError('ALREADY_CONVERTED_WITHOUT_BOOTSTRAP_JOURNAL')
         self.saved.mkdir(mode=0o700, exist_ok=True)
         if (self.saved / 'metadata.json').exists():
-            return json.loads((self.saved / 'metadata.json').read_text())
+            return verify_snapshot_files(self.saved, json.loads((self.saved / 'metadata.json').read_text()))
         for slot in ('blue', 'green'):
             if self.unit_state('gwrk-' + slot + '.service') != 'inactive':
                 raise RuntimeError('UNEXPECTED_EXISTING_SLOT_OWNER')
+        hashes = {}
         for source, name in [(COMPOSE, 'compose.yaml'), (YAML, 'dynamic.yaml'), (Path('/etc/systemd/system/' + LEGACY), 'legacy.service')]:
             original = self.module.trusted(source)
-            if not (self.saved / name).exists():
-                shutil.copyfile(original, self.saved / name)
-                (self.saved / name).chmod(0o600)
+            hashes[name] = atomic_snapshot_copy(original, self.saved / name)
         pointers = {}
         for name in ('current', 'previous'):
             path = self.release / name
@@ -215,7 +288,7 @@ class SystemHost:
         enabled = self.run(['systemctl', 'list-unit-files', '--no-legend', '--full', LEGACY]).decode().split()
         if len(enabled) < 2 or enabled[0] != LEGACY or enabled[1] not in ('enabled', 'disabled', 'static'):
             raise RuntimeError('UNKNOWN_LEGACY_BOOT_POLICY')
-        snapshot = dict(pointers=pointers, legacyVersion=pointers['current'].split('/')[1], legacyEnabled=enabled[1])
+        snapshot = dict(pointers=pointers, legacyVersion=pointers['current'].split('/')[1], legacyEnabled=enabled[1], hashes=hashes)
         persist(self.saved / 'metadata.json', snapshot)
         return snapshot
 
@@ -318,17 +391,23 @@ class SystemHost:
     def legacy_inactive(self):
         return self.unit_state(LEGACY) == 'inactive'
 
-    def stop_legacy(self, request, snapshot):
+    def install_stop_guard(self):
         directory = Path('/etc/systemd/system/' + LEGACY + '.d')
         directory.mkdir(mode=0o755, exist_ok=True)
         guard = directory / '90-gwrk-bootstrap.conf'
-        text = '[Service]\nTimeoutStopSec=infinity\nSendSIGKILL=no\nKillMode=control-group\n'
+        text = legacy_stop_guard()
         if guard.exists() and guard.read_text() != text:
             raise RuntimeError('EXISTING_LEGACY_STOP_GUARD_CONFLICT')
         atomic_text(guard, text)
         self.run(['systemctl', 'daemon-reload'])
-        if not self.legacy_inactive():
+
+    def stop_legacy(self, request, snapshot):
+        self.install_stop_guard()
+        state = self.unit_state(LEGACY)
+        if state in ('active', 'activating'):
             self.run(['systemctl', 'stop', '--no-block', LEGACY])
+        elif state not in ('inactive', 'deactivating'):
+            raise RuntimeError('UNEXPECTED_LEGACY_STOP_STATE')
         deadline = time.monotonic() + 30
         while time.monotonic() < deadline:
             if self.legacy_inactive():
@@ -345,6 +424,8 @@ class SystemHost:
         return self.runtime
 
     def start_slots(self, request, snapshot):
+        if not self.legacy_inactive():
+            self.stop_legacy(request, snapshot)
         for slot in ('blue', 'green'):
             self.owner().start(slot, request)
 
@@ -353,6 +434,8 @@ class SystemHost:
             self.owner().ready(slot, request)
 
     def promote_blue(self, request, snapshot):
+        if not self.legacy_inactive():
+            raise RuntimeError('LEGACY_RESTARTED_DURING_BOOTSTRAP')
         self.owner().promote('blue')
 
     def switch(self, request, snapshot):
@@ -376,6 +459,9 @@ class SystemHost:
         self.run(['systemctl', 'enable', '--now', 'gwrk-reconcile.timer'])
 
     def recover(self, snapshot):
+        verify_snapshot_files(self.saved, snapshot)
+        if json.loads((self.saved / 'metadata.json').read_text()) != snapshot:
+            raise RuntimeError('BOOTSTRAP_SNAPSHOT_METADATA_MISMATCH')
         # Ownership proof comes before restoring traffic or restarting the legacy writer.
         for slot in ('blue', 'green'):
             unit = 'gwrk-' + slot + '.service'
@@ -444,12 +530,18 @@ def write_common_environment(original, target, group_id):
         os.chown(temporary, 0, group_id)
         os.chmod(temporary, 0o640)
         os.replace(temporary, target)
+        sync_directory(target.parent)
     finally:
         if os.path.exists(temporary):
             os.unlink(temporary)
 
 
-def launch(job, source):
+def launch(job, source, *, lock_path=Path('/run/lock/gwrk-deploy.lock')):
+    with deployment_lock(lock_path):
+        return _launch_locked(job, source)
+
+
+def _launch_locked(job, source):
     root = Path(CONFIG['journalRoot'])
     root.mkdir(mode=0o700, exist_ok=True)
     trusted_path(root, directory=True)
@@ -460,7 +552,8 @@ def launch(job, source):
     if request_file.exists():
         if json.loads(request_file.read_text()) != job:
             raise RuntimeError('BOOTSTRAP_IDENTITY_CONFLICT')
-        os.execvp('systemctl', ['systemctl', 'start', '--no-block', 'gwrk-bootstrap.service'])
+        load_host_module().run(['systemctl', 'start', '--no-block', 'gwrk-bootstrap.service'])
+        return
     if (root / 'active.json').exists():
         raise RuntimeError('ALREADY_CONVERTED_WITHOUT_BOOTSTRAP_REQUEST')
     directory = Path(CONFIG['binRoot'])
@@ -521,18 +614,12 @@ def main():
         return 0
     root = Path(CONFIG['journalRoot'])
     job = json.loads((root / 'bootstrap-request.json').read_text())
-    fd = os.open('/run/lock/gwrk-deploy.lock', os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
-    try:
-        lock_info = os.fstat(fd)
-        if not stat.S_ISREG(lock_info.st_mode) or lock_info.st_uid != 0 or lock_info.st_mode & 0o077:
-            raise RuntimeError('UNTRUSTED_DEPLOYMENT_LOCK')
-        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    with deployment_lock():
         receipt = bootstrap(job['request'], SystemHost(job), root / 'bootstrap-journal.json')
         persist(root / 'bootstrap-receipt.json', receipt)
         # Terminal failure requires review. Only a pending graceful stop auto-retries.
         return 0
-    finally:
-        os.close(fd)
+
 
 
 if __name__ == '__main__':
@@ -544,6 +631,6 @@ if __name__ == '__main__':
         raise SystemExit(main())
     except Pending:
         raise SystemExit(75)
-    except (RuntimeError, OSError, ValueError, KeyError):
+    except Exception:
         print('BOOTSTRAP_PRECONDITION_FAILED', file=sys.stderr)
         raise SystemExit(1)

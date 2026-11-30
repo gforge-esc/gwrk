@@ -82,7 +82,11 @@ Blue listens on port 18790. Green listens on port 18791. Both slots open the sam
 
 ## Shutdown and recovery
 
-The legacy stop guard sets `TimeoutStopSec=infinity` and `SendSIGKILL=no`. An unfinished stop returns a pending result. Systemd retries the bootstrap without a forced termination or database backup. Active work may extend the conversion window.
+The legacy stop guard uses `KillMode=mixed` to send the initial SIGTERM only to the main process. It sets `TimeoutStopSec=infinity` and `SendSIGKILL=no`. It also disables SIGHUP delivery to children. These settings follow the documented [systemd kill behavior](https://www.freedesktop.org/software/systemd/man/262/systemd.kill.html). An unfinished stop returns a pending result. Systemd retries the bootstrap without a forced termination or database backup. Active work may extend the conversion window.
+
+The launcher holds the shared deployment lock across identity checks and root-owned installation. It releases that lock after scheduling the systemd job. The worker retries if that short launch lock remains held.
+
+Original snapshot files publish through atomic replacement after file and parent-directory synchronization. Recorded hashes guard the snapshot fast path and rollback. A truncated snapshot blocks recovery before service or gateway restoration.
 
 The bootstrap records intent before effects. A repeated completed request returns its saved receipt. A crash after slot startup triggers recovery rather than another promotion attempt.
 
@@ -107,7 +111,7 @@ A terminal rollback needs owner review before a new conversion attempt. A `recov
 
 ## Validation limits
 
-The behavioral suite covers phase order and idempotency. It tests pending shutdown without rollback and verifies interrupted-start recovery. It also tests actual SQLite WAL backup behavior and the gateway conversion adapter with synthetic authentication settings. A recovery adapter test proves both drains precede legacy restoration.
+The behavioral suite covers phase order and idempotency. It tests pending shutdown without rollback and verifies interrupted-start recovery. It also tests SQLite WAL backup behavior and synthetic gateway conversion. A main-process shutdown fixture proves that its child completes without receiving SIGTERM. Competing-launch tests verify lock exclusion. Snapshot tests interrupt a copy and reject a truncated saved file. A recovery adapter test proves both drains precede legacy restoration.
 
 The first normal workflow rerun exercises a full slot cycle with the bootstrap artifact. It qualifies green before draining blue. The normal deployment journal then deduplicates the same GitHub run ID. The bootstrap never seeds that journal.
 

@@ -4,6 +4,13 @@ import json
 from pathlib import Path
 import tempfile
 import sqlite3
+import hashlib
+import os
+import signal
+import subprocess
+import sys
+import threading
+import time
 from unittest.mock import patch
 import unittest
 
@@ -87,6 +94,145 @@ class BootstrapTests(unittest.TestCase):
         for changed in [[], [{**migrations[0], 'sha256': 'd'*64}], migrations * 2]:
             with self.assertRaises(RuntimeError):
                 bootstrap.same_schema(migrations, changed, migrations)
+    def test_atomic_snapshot_copy_cannot_publish_partial_original(self):
+        with tempfile.TemporaryDirectory() as root:
+            source, target = Path(root) / 'original', Path(root) / 'saved'
+            source.write_bytes(b'complete original auth configuration')
+            def interrupted(source_stream, target_stream):
+                target_stream.write(source_stream.read(3))
+                raise InterruptedError('owned fixture interruption')
+            with patch.object(bootstrap.shutil, 'copyfileobj', side_effect=interrupted):
+                with self.assertRaises(InterruptedError):
+                    bootstrap.atomic_snapshot_copy(source, target)
+            self.assertFalse(target.exists())
+            digest = bootstrap.atomic_snapshot_copy(source, target)
+            self.assertEqual(target.read_bytes(), source.read_bytes())
+            self.assertEqual(digest, hashlib.sha256(source.read_bytes()).hexdigest())
+
+    def test_metadata_fastpath_rejects_truncated_saved_original_before_any_effect(self):
+        with tempfile.TemporaryDirectory() as root:
+            root = Path(root)
+            saved = root / 'saved'
+            saved.mkdir()
+            hashes = {}
+            for name in ('legacy.service', 'compose.yaml', 'dynamic.yaml'):
+                (saved / name).write_bytes(b'original')
+                hashes[name] = hashlib.sha256(b'original').hexdigest()
+            bootstrap.persist(saved / 'metadata.json', {'hashes': hashes})
+            (saved / 'dynamic.yaml').write_bytes(b'partial')
+            host = bootstrap.SystemHost.__new__(bootstrap.SystemHost)
+            host.root, host.saved = root, saved
+            host.unit_state = lambda unit: self.fail('effects before snapshot validation')
+            with self.assertRaisesRegex(RuntimeError, 'SNAPSHOT'):
+                host.snapshot()
+            with self.assertRaisesRegex(RuntimeError, 'SNAPSHOT'):
+                host.recover({'hashes': hashes})
+
+    def test_competing_launchers_cannot_interleave_absent_identity_mutations(self):
+        with tempfile.TemporaryDirectory() as root:
+            root = Path(root)
+            lock = root / 'deployment.lock'
+            request = root / 'request.json'
+            entered, release = threading.Event(), threading.Event()
+            writes, errors = [], []
+            def mutate(job, source):
+                if request.exists() and json.loads(request.read_text()) != job:
+                    raise RuntimeError('BOOTSTRAP_IDENTITY_CONFLICT')
+                writes.append(job)
+                bootstrap.persist(request, job)
+                entered.set()
+                release.wait(3)
+            def first():
+                try:
+                    bootstrap.launch(REQUEST, root, lock_path=lock)
+                except BaseException as error:
+                    errors.append(error)
+            with patch.object(bootstrap, '_launch_locked', side_effect=mutate, create=True):
+                thread = threading.Thread(target=first)
+                thread.start()
+                try:
+                    self.assertTrue(entered.wait(1))
+                    with self.assertRaises(bootstrap.Pending):
+                        bootstrap.launch({**REQUEST, 'runId': '124'}, root, lock_path=lock)
+                finally:
+                    release.set()
+                    thread.join(3)
+                self.assertEqual(errors, [])
+                self.assertEqual(writes, [REQUEST])
+                with self.assertRaisesRegex(RuntimeError, 'IDENTITY_CONFLICT'):
+                    bootstrap.launch({**REQUEST, 'runId': '124'}, root, lock_path=lock)
+                self.assertEqual(writes, [REQUEST])
+
+    def test_slot_start_rechecks_legacy_quiescence_after_a_reboot_or_retry(self):
+        host = bootstrap.SystemHost.__new__(bootstrap.SystemHost)
+        events = []
+        host.legacy_inactive = lambda: False
+        host.stop_legacy = lambda request, snapshot: events.append('quiesce_legacy_again')
+        class Owner:
+            def start(self, slot, request):
+                events.append('start_' + slot)
+        host.owner = lambda: Owner()
+        host.start_slots(REQUEST, {})
+        self.assertEqual(events, ['quiesce_legacy_again', 'start_blue', 'start_green'])
+        host.stop_legacy = lambda request, snapshot: (_ for _ in ()).throw(bootstrap.Pending())
+        events.clear()
+        with self.assertRaises(bootstrap.Pending):
+            host.start_slots(REQUEST, {})
+        self.assertEqual(events, [])
+
+    def test_pending_systemd_stop_is_reused_without_reissuing_signals(self):
+        host = bootstrap.SystemHost.__new__(bootstrap.SystemHost)
+        events = []
+        host.install_stop_guard = lambda: events.append('safe_guard')
+        host.unit_state = lambda unit: 'deactivating'
+        host.run = lambda args: self.fail('pending stop must not be reissued')
+        with patch.object(bootstrap.time, 'monotonic', side_effect=[0, 31]):
+            with self.assertRaises(bootstrap.Pending):
+                host.stop_legacy(REQUEST, {})
+        self.assertEqual(events, ['safe_guard'])
+
+    def test_legacy_stop_guard_survives_main_term_without_signalling_worker_child(self):
+        guard = bootstrap.legacy_stop_guard()
+        self.assertIn('KillMode=mixed', guard)
+        self.assertIn('SendSIGKILL=no', guard)
+        self.assertIn('TimeoutStopSec=infinity', guard)
+        with tempfile.TemporaryDirectory() as root:
+            root = Path(root)
+            child_code = "import os,signal,sys,time;from pathlib import Path;p=Path(sys.argv[1]);signal.signal(signal.SIGTERM,lambda *_:(p.joinpath('child-term').write_text('bad'),sys.exit(9)));p.joinpath('child-ready').write_text(str(os.getpid()));\nwhile not p.joinpath('release').exists():time.sleep(.01)\np.joinpath('child-done').write_text('complete')"
+            parent_code = "import signal,subprocess,sys;signal.signal(signal.SIGTERM,lambda *_:None);child=subprocess.Popen([sys.executable,'-c',sys.argv[2],sys.argv[1]]);sys.exit(child.wait())"
+            parent = subprocess.Popen([sys.executable, '-c', parent_code, str(root), child_code], start_new_session=True)
+            try:
+                deadline = time.monotonic() + 3
+                while not (root / 'child-ready').exists() and time.monotonic() < deadline:
+                    time.sleep(.01)
+                self.assertTrue((root / 'child-ready').exists())
+                child_pid = int((root / 'child-ready').read_text())
+                # systemd mixed sends initial SIGTERM only to MainPID.
+                os.kill(parent.pid, signal.SIGTERM)
+                time.sleep(.05)
+                os.kill(child_pid, 0)
+                self.assertFalse((root / 'child-term').exists())
+                (root / 'release').write_text('finish owned work')
+                self.assertEqual(parent.wait(timeout=3), 0)
+                self.assertTrue((root / 'child-done').exists())
+            finally:
+                if parent.poll() is None:
+                    os.killpg(parent.pid, signal.SIGKILL)
+                    parent.wait(timeout=3)
+
+    def test_phase_prerequisites_sync_parent_directory_after_atomic_replacement(self):
+        with tempfile.TemporaryDirectory() as root:
+            root = Path(root)
+            events = []
+            original_replace = bootstrap.os.replace
+            def replace(source, target):
+                events.append(('replace', Path(target)))
+                return original_replace(source, target)
+            with patch.object(bootstrap.os, 'replace', side_effect=replace), patch.object(bootstrap, 'sync_directory', side_effect=lambda path: events.append(('sync', Path(path)))), patch.object(bootstrap.os, 'chown'):
+                bootstrap.atomic_text(root / 'unit.service', 'safe unit')
+                bootstrap.write_common_environment(b'ENV=unchanged\n', root / 'hosted.env', 1234)
+            self.assertEqual(events, [('replace', root / 'unit.service'), ('sync', root), ('replace', root / 'hosted.env'), ('sync', root)])
+
     def test_common_environment_preserves_bytes_and_root_group_metadata(self):
         with tempfile.TemporaryDirectory() as root:
             target = Path(root) / 'hosted.env'
@@ -192,8 +338,10 @@ class BootstrapTests(unittest.TestCase):
                     events.append('restore_legacy_unit')
                 else:
                     real_copy(source, target)
+            snapshot = {'pointers': {'current': 'releases/1.6.0-beta.6', 'previous': None}, 'legacyEnabled': 'enabled', 'hashes': {name: bootstrap.file_digest(saved / name) for name in bootstrap.SNAPSHOT_FILES}}
+            bootstrap.persist(saved / 'metadata.json', snapshot)
             with patch.object(bootstrap, 'YAML', yaml), patch.object(bootstrap, 'COMPOSE', compose), patch.dict(bootstrap.CONFIG, gatewayFile=str(gateway)), patch.object(bootstrap.shutil, 'copyfile', side_effect=safe_copy):
-                host.recover({'pointers': {'current': 'releases/1.6.0-beta.6', 'previous': None}, 'legacyEnabled': 'enabled'})
+                host.recover(snapshot)
             self.assertLess(events.index('drain_blue'), events.index('restore_legacy_unit'))
             self.assertLess(events.index('drain_green'), events.index('restore_legacy_unit'))
             self.assertLess(events.index('drain_green'), events.index('systemctl start ' + bootstrap.LEGACY))
