@@ -1,7 +1,7 @@
 [Unit]
 Description=gwrk @SLOT@ release slot
-After=network-online.target
-Wants=network-online.target
+After=network-online.target gwrk-provider-keyring.service
+Wants=network-online.target gwrk-provider-keyring.service
 
 [Service]
 Type=simple
@@ -28,7 +28,7 @@ NoNewPrivileges=true
 ProtectSystem=strict
 ProtectHome=true
 PrivateTmp=true
-ReadWritePaths=/var/lib/gwrk /run/gwrk
+ReadWritePaths=/var/lib/gwrk /run/gwrk /run/gwrk-provider
 ReadOnlyPaths=/opt/gwrk /etc/gwrk/secrets
 
 [Install]

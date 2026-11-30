@@ -15,6 +15,21 @@ from host import Host, run
 
 
 class HostTests(unittest.TestCase):
+    def test_slot_preserves_existing_provider_keyring_startup_and_paths(self):
+        unit = (ROOT / 'deploy/blue-green/slot.service').read_text()
+        sections = {}
+        section = None
+        for line in unit.splitlines():
+            if line.startswith('['):
+                section = line
+                sections[section] = {}
+            elif '=' in line:
+                name, value = line.split('=', 1)
+                sections[section][name] = value.split()
+        self.assertIn('gwrk-provider-keyring.service', sections['[Unit]']['After'])
+        self.assertIn('gwrk-provider-keyring.service', sections['[Unit]']['Wants'])
+        self.assertIn('/run/gwrk-provider', sections['[Service]']['ReadWritePaths'])
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.root = Path(self.temp.name)
