@@ -220,6 +220,7 @@ export class AgyAdapter implements AgentBackend {
 
   parseResult(stdout: string, stderr: string, rawExitCode: number): TaskResult {
     let terminalError: string | undefined;
+    let printTimedOut = false;
     const normalized = stdout
       .split("\n")
       .map((line) => {
@@ -236,7 +237,13 @@ export class AgyAdapter implements AgentBackend {
             });
           }
           if (event?.event !== "result" || !event.result) return line;
-          const failed = event.result.status !== "SUCCESS";
+          const timedOut = event.result.finished_reason === "print_timeout";
+          printTimedOut ||= timedOut;
+          const failed = timedOut || event.result.status !== "SUCCESS";
+          if (timedOut) {
+            terminalError ??=
+              "Antigravity print_timeout: turn did not complete.";
+          }
           if (failed && typeof event.result.error === "string") {
             terminalError ??= event.result.error;
           }
@@ -296,6 +303,7 @@ export class AgyAdapter implements AgentBackend {
     return {
       exitCode,
       rawExitCode,
+      ...(printTimedOut ? { timedOut: true } : {}),
       status: exitCode === 0 ? "success" : "failure",
       ...(unwrapped.terminalStatus
         ? { terminalStatus: unwrapped.terminalStatus }
