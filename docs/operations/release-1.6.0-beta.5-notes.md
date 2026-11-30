@@ -1,6 +1,6 @@
 # Release 1.6.0-beta.5
 
-Beta.5 rejects incomplete native Antigravity turns that report print_timeout. Blocked: release approval and final verification. The release owner preserves the beta.4 deployment until cutover approval.
+Beta.5 is published and verified on the AWS pilot. It rejects incomplete native Antigravity turns that report print_timeout. Blocked: none for the verified GWRK project.
 
 ## Failure contract
 
@@ -14,15 +14,17 @@ Workflow recovery cannot treat a timed-out run as successful because partial art
 
 Four regression cases failed before the correction while 38 existing cases passed. After the correction, 50 focused tests pass across the adapter and workflow runtime. These include ontology dispatch checks. Build and lint pass. Required Node 20 and Node 22 CI passed on the original fix head.
 
-Independent source review and final release-candidate checks remain separate gates. No model promotion follows from these tests. They verify the completion contract with synthetic events.
+Independent native Flash review returned GO with no blocking findings. The fix, combined candidate and release PR passed required Node 20 and Node 22 CI. No model promotion follows from these tests.
 
 ## Publication and deployment
 
-The target tag is cli-v1.6.0-beta.5. Release-please owns the published manifest and changelog. Existing beta.4 tags and assets remain unchanged.
+The published tag is [cli-v1.6.0-beta.5](https://github.com/gforge-esc/gwrk/releases/tag/cli-v1.6.0-beta.5). Its source is e67fda795641d6ecdc1c9efac8fd0dff2dcce0c4. Existing beta.4 tags and assets remain unchanged.
 
-Before deployment, verify the published archive and manifest against the approved release commit. Run mandatory retention and disk preflight. Protect the active beta.4 release and its rollback. Wait for active jobs to finish before stopping the service or changing its canonical release pointer.
+All nine archive and provenance checks passed. Mandatory retention and disk preflight passed before installation. The runner was idle at cutover. Its project identities were preserved. The previous beta.4 release remains available for rollback.
 
-After activation, verify the installed version and scoped API authorization. Check browser login and logout. Run live guide navigation checks. Prove that a synthetic print-timeout event fails through the installed adapter and workflow boundary. A provider success string alone does not establish task acceptance.
+Installed native Linux checks reject empty and partial timeout results. The normal-completion control passes. All 17 API and service checks passed. Google login and logout passed in Chrome. The ended session could not access the browser API. All 12 live guide cases passed. Both temporary API test credentials were revoked and removed.
+
+The local CLI and hosted runner report 1.6.0-beta.5. Main and develop contain the released source. The final [published-main CI](https://github.com/gforge-esc/gwrk/actions/runs/46328154703) passed on Node 20 and Node 22. A provider success string alone does not establish task acceptance.
 
 ## Consumer entry points
 
