@@ -47,7 +47,7 @@ const env = process.env;
 try {
   if (Number(process.versions.node.split(".")[0]) < 22) throw new Error("Node.js 22 or newer is required.");
   const releaseRoot = realpathSync(env.GWRK_RELEASE_ROOT);
-  const active = realpathSync(join(releaseRoot, "current"));
+  const active = realpathSync(env.GWRK_RELEASE_PATH || join(releaseRoot, "current"));
   const stateRoot = realpathSync(env.GWRK_HOME);
   const runtimeRoot = realpathSync(env.GWRK_RUNTIME_DIR);
   const secretsRoot = realpathSync(env.GWRK_SECRETS_DIR);
@@ -87,6 +87,13 @@ try {
     config = loadConfig(repo);
   } catch {
     throw new Error("Configuration error: invalid project configuration.");
+  }
+  if (env.GWRK_DEPLOY_SLOT === "blue" || env.GWRK_DEPLOY_SLOT === "green") {
+    const port = Number(env.GWRK_LISTEN_PORT);
+    if (port !== (env.GWRK_DEPLOY_SLOT === "blue" ? 18790 : 18791)) {
+      throw new Error("Deployment slot and loopback port do not match.");
+    }
+    config.server.port = port;
   }
   const hostedAuth = resolveHostedAuthConfig({
     environment: env,

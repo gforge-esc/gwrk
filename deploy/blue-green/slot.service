@@ -1,0 +1,35 @@
+[Unit]
+Description=gwrk @SLOT@ release slot
+After=network-online.target gwrk-provider-keyring.service
+Wants=network-online.target gwrk-provider-keyring.service
+
+[Service]
+Type=simple
+User=gwrk
+Group=gwrk
+WorkingDirectory=/var/lib/gwrk
+EnvironmentFile=@ENVIRONMENT@
+EnvironmentFile=/etc/gwrk/slots/@SLOT@.env
+Environment=HOME=/var/lib/gwrk
+ExecStartPre=@RELEASE@/deploy/linux-runner/preflight.sh
+ExecStart=@RELEASE@/deploy/linux-runner/run.sh
+Restart=on-failure
+RestartSec=5s
+TimeoutStartSec=120s
+TimeoutStopSec=infinity
+KillMode=control-group
+RuntimeDirectory=gwrk/@SLOT@
+RuntimeDirectoryMode=0750
+RuntimeDirectoryPreserve=yes
+StateDirectory=gwrk
+StateDirectoryMode=0750
+UMask=0027
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/var/lib/gwrk /run/gwrk /run/gwrk-provider
+ReadOnlyPaths=/opt/gwrk /etc/gwrk/secrets
+
+[Install]
+WantedBy=multi-user.target

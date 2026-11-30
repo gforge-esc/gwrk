@@ -1,0 +1,10 @@
+[Unit]
+Description=Restore the recorded gwrk effects owner
+After=network-online.target gwrk-blue.service gwrk-green.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/libexec/gwrk-deploy reconcile
+TimeoutStartSec=1200
+UMask=0077

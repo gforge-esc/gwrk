@@ -4,10 +4,12 @@
 
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
+import { connect } from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { repositoryGitEnv } from "../adapters/git/process-env.js";
+import * as locks from "../adapters/server/instance-lock.js";
 import {
   createSqliteOperationsStoreAdapter,
   createSqliteProjectRegistryAdapter,
@@ -17,11 +19,14 @@ import { computeProjectId } from "../domain/project-id.js";
 import type { EnrolledProject } from "../domain/project-registry.js";
 import type { WorkerExecutionPort } from "../ports/operations-port.js";
 import type { GwrkConfig } from "../utils/config.js";
+import { DispatchQueue } from "./dispatch.js";
 import * as dockerUtils from "./docker.js";
 import { HarvestWatcher } from "./harvest-watcher.js";
 import { startServer } from "./index.js";
 import { SystemMonitor } from "./monitor.js";
+import { NetworkMonitor } from "./network.js";
 import * as pidUtils from "./pid.js";
+import { startSlackApp } from "./slack.js";
 
 vi.mock("./docker.js", () => ({
   ensureDocker: vi.fn().mockResolvedValue({ installed: true, running: true }),
@@ -78,6 +83,127 @@ describe("server bootstrap", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockSandbox.checkDocker.mockResolvedValue(true);
+  });
+
+  it("serves standby HTTP without effects and promotes only through its private socket", async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "slot-server-"));
+    const runtimeDir = path.join(root, "blue");
+    fs.mkdirSync(runtimeDir, { mode: 0o700 });
+    const db = openDatabase({ dbPath: path.join(root, "ledger.db") });
+    const releaseEffects = vi.fn();
+    vi.spyOn(locks, "acquireInstanceLock").mockReturnValue({
+      pid: process.pid,
+      lockPath: "instance",
+      release: vi.fn(),
+    });
+    vi.spyOn(locks, "acquireSharedLedgerLock").mockReturnValue({
+      pid: process.pid,
+      lockPath: "ledger",
+      release: vi.fn(),
+    });
+    vi.spyOn(locks, "acquireEffectsLock").mockReturnValue({
+      pid: process.pid,
+      lockPath: "effects",
+      release: releaseEffects,
+    });
+    const polling = vi
+      .spyOn(SystemMonitor.prototype, "startPolling")
+      .mockImplementation(() => {});
+    const watcherStart = vi
+      .spyOn(HarvestWatcher.prototype, "start")
+      .mockImplementation(() => {});
+    let network: NetworkMonitor | undefined;
+    const networkStart = vi
+      .spyOn(NetworkMonitor.prototype, "start")
+      .mockImplementation(function (this: NetworkMonitor) {
+        network = this;
+      });
+    const queueResume = vi.spyOn(DispatchQueue.prototype, "resume");
+    const socketCommand = (action: string) =>
+      new Promise<Record<string, unknown>>((resolve, reject) => {
+        const socket = connect(path.join(runtimeDir, "deploy.sock"));
+        let data = "";
+        socket.on("error", reject);
+        socket.on("connect", () =>
+          socket.write(`${JSON.stringify({ action, deadlineMs: 1000 })}\n`),
+        );
+        socket.on("data", (chunk) => {
+          data += chunk;
+        });
+        socket.on("end", () => resolve(JSON.parse(data)));
+      });
+    const server = await startServer(mockConfig, {
+      handleSignals: false,
+      deployment: { slot: "blue", runtimeDir, port: 0 },
+      ledger: { db, projectId: "fixture" },
+    });
+    try {
+      expect(polling).not.toHaveBeenCalled();
+      expect(startSlackApp).not.toHaveBeenCalled();
+      expect(mockSandbox.pruneSandboxes).not.toHaveBeenCalled();
+      const rootResponse = await server.inject({ method: "GET", url: "/" });
+      expect(await socketCommand("status")).toMatchObject({
+        state: "standby",
+        slot: "blue",
+      });
+      expect(rootResponse.headers["x-gwrk-deploy-slot"]).toBe("blue");
+      const rejected = await server.inject({
+        method: "POST",
+        url: "/api/dispatch",
+        payload: {},
+      });
+      expect(rejected.statusCode).toBe(503);
+      expect(rejected.headers["retry-after"]).toBe("5");
+      expect(
+        fs.statSync(path.join(runtimeDir, "deploy.sock")).mode & 0o777,
+      ).toBe(0o600);
+      expect(await socketCommand("promote")).toMatchObject({
+        ok: true,
+        state: "active",
+        slot: "blue",
+      });
+      expect(polling).toHaveBeenCalledOnce();
+      let completeGitCheck!: (ok: boolean) => void;
+      const gitCheck = new Promise<boolean>((resolve) => {
+        completeGitCheck = resolve;
+      });
+      mockSandbox.checkGit.mockReturnValueOnce(gitCheck);
+      network?.emit("network:up");
+      const resumesBeforeDrain = queueResume.mock.calls.length;
+      expect(await socketCommand("drain")).toMatchObject({
+        ok: true,
+        state: "drained",
+      });
+      expect(releaseEffects).toHaveBeenCalledOnce();
+      completeGitCheck(true);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(queueResume).toHaveBeenCalledTimes(resumesBeforeDrain);
+
+      expect(
+        (
+          await server.inject({
+            method: "POST",
+            url: "/api/notify",
+            payload: {},
+          })
+        ).statusCode,
+      ).toBe(503);
+      expect(await socketCommand("resume")).toMatchObject({
+        ok: true,
+        state: "active",
+      });
+    } finally {
+      await server.close();
+      db.close();
+      networkStart.mockRestore();
+      queueResume.mockRestore();
+      polling.mockRestore();
+      watcherStart.mockRestore();
+      vi.mocked(locks.acquireInstanceLock).mockRestore();
+      vi.mocked(locks.acquireSharedLedgerLock).mockRestore();
+      vi.mocked(locks.acquireEffectsLock).mockRestore();
+      fs.rmSync(root, { recursive: true, force: true });
+    }
   });
 
   it("should start the server and write PID", async () => {

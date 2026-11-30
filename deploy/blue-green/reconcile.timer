@@ -1,0 +1,10 @@
+[Unit]
+Description=Reconcile gwrk ownership after reboot or process recovery
+
+[Timer]
+OnBootSec=30s
+OnUnitInactiveSec=30s
+Unit=gwrk-reconcile.service
+
+[Install]
+WantedBy=timers.target

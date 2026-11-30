@@ -16,6 +16,7 @@ release_root=$(realpath -m -- "${3:-/opt/gwrk}")
 [[ "$release_root" != / ]] || fail "Choose a dedicated release root."
 [[ "$(uname -s)" == Linux ]] || fail "The release installer requires Linux."
 [[ "$(pnpm --version)" == 9.15.9 ]] || fail "Install pnpm 9.15.9 before deploying this release."
+[[ "${GWRK_STAGE_ONLY:-0}" == 0 || "${GWRK_STAGE_ONLY:-0}" == 1 ]] || fail "GWRK_STAGE_ONLY must be 0 or 1."
 
 # Copy the assets once so concurrent downloads cannot change what gets installed.
 mkdir -p -- "$release_root/releases"
@@ -64,7 +65,7 @@ while IFS= read -r path; do
     *\\*|*//*|*/./*|*/../*|*/.|*/..|*/.gwrk/*|*/.ssh/*|*/.gemini/*|*/.claude/*|*/.codex/*|*/.env|*/.env.*|*/.gwrkrc.local.json)
       fail "Release archive contains a forbidden path."
       ;;
-    package/|package/package.json|package/LICENSE|package/README.md|package/pnpm-lock.yaml|package/dist/*|package/deploy/|package/deploy/linux-runner/|package/deploy/linux-runner/install-release.sh|package/deploy/linux-runner/rollback-release.sh|package/deploy/linux-runner/README.md|package/deploy/linux-runner/credentials.sh|package/deploy/linux-runner/gwrk-runner.service|package/deploy/linux-runner/live-pilot-record.example.md|package/deploy/linux-runner/preflight.sh|package/deploy/linux-runner/run.sh)
+    package/|package/package.json|package/LICENSE|package/README.md|package/pnpm-lock.yaml|package/dist/*|package/deploy/|package/deploy/blue-green/|package/deploy/blue-green/controller.py|package/deploy/blue-green/host.py|package/deploy/blue-green/slot.service|package/deploy/blue-green/reconcile.service|package/deploy/blue-green/reconcile.timer|package/deploy/blue-green/bootstrap-host.py|package/deploy/linux-runner/|package/deploy/linux-runner/install-release.sh|package/deploy/linux-runner/rollback-release.sh|package/deploy/linux-runner/README.md|package/deploy/linux-runner/credentials.sh|package/deploy/linux-runner/gwrk-runner.service|package/deploy/linux-runner/live-pilot-record.example.md|package/deploy/linux-runner/preflight.sh|package/deploy/linux-runner/run.sh)
       ;;
     *) fail "Release archive contains an unexpected path." ;;
   esac
@@ -159,6 +160,10 @@ fi
 new_target="releases/$version"
 if [[ "$staged_release" != "$release" ]]; then
   mv -T -- "$staged_release" "$release"
+fi
+if [[ "${GWRK_STAGE_ONLY:-0}" == 1 ]]; then
+  printf 'Staged gwrk %s at %s without changing release pointers\n' "$version" "$release"
+  exit 0
 fi
 if [[ "$old_target" != "$new_target" ]]; then
   if [[ -n "$old_target" ]]; then

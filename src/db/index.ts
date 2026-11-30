@@ -42,26 +42,55 @@ export function getDb(): Database.Database {
 export interface SqliteDatabaseOptions {
   dbPath?: string;
   migrationsDir?: string;
+  migrationMode?: "apply" | "verify-only";
 }
 
 export function openDatabase({
   dbPath = getDbPath(),
   migrationsDir = MIGRATIONS_DIR,
+  migrationMode = process.env.GWRK_DEPLOY_SLOT ? "verify-only" : "apply",
 }: SqliteDatabaseOptions = {}): Database.Database {
-  if (dbPath !== ":memory:") {
+  if (migrationMode !== "verify-only" && dbPath !== ":memory:") {
     fs.mkdirSync(path.dirname(dbPath), { recursive: true });
   }
 
-  const connection = new Database(dbPath);
+  const connection = new Database(dbPath, {
+    fileMustExist: migrationMode === "verify-only",
+  });
   try {
+    if (migrationMode === "verify-only")
+      verifyMigrationInventory(connection, migrationsDir);
     connection.pragma("journal_mode = WAL");
     connection.pragma("foreign_keys = ON");
-    runMigrations(connection, migrationsDir);
+    if (migrationMode === "apply") runMigrations(connection, migrationsDir);
     return connection;
   } catch (error) {
     connection.close();
     throw error;
   }
+}
+
+export function verifyMigrationInventory(
+  db: Database.Database,
+  migrationsDir = MIGRATIONS_DIR,
+): void {
+  const expected = fs
+    .readdirSync(migrationsDir)
+    .filter((name) => name.endsWith(".sql"))
+    .sort()
+    .map((name) => ({
+      name,
+      sha256: createHash("sha256")
+        .update(fs.readFileSync(path.join(migrationsDir, name)))
+        .digest("hex"),
+    }));
+  const applied = db
+    .prepare("SELECT name, sha256 FROM _migrations ORDER BY name")
+    .all();
+  if (JSON.stringify(expected) !== JSON.stringify(applied))
+    throw new Error(
+      "Slot startup requires identical applied migration inventory",
+    );
 }
 
 export function getTestDb(): Database.Database {
