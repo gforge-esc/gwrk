@@ -805,20 +805,46 @@ export class ShipOrchestrator extends EventEmitter {
     }
 
     try {
-      execFileSync(
-        "git",
-        [
-          "checkout",
-          "-b",
-          branchName,
-          "--no-track",
-          this.config.baseRef ?? "HEAD",
-        ],
-        {
+      try {
+        execFileSync(
+          "git",
+          [
+            "checkout",
+            "-b",
+            branchName,
+            "--no-track",
+            this.config.baseRef ?? "HEAD",
+          ],
+          {
+            ...this.childOptions(),
+            stdio: ["ignore", "pipe", "pipe"],
+          },
+        );
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        if (
+          !message.includes("already exists") ||
+          currentBranch !== (this.config.trunkBranch ?? "develop")
+        )
+          throw error;
+        execFileSync(
+          "git",
+          [
+            "merge-base",
+            "--is-ancestor",
+            this.config.baseRef ?? "HEAD",
+            branchName,
+          ],
+          {
+            ...this.childOptions(),
+            stdio: ["ignore", "pipe", "pipe"],
+          },
+        );
+        execFileSync("git", ["checkout", branchName], {
           ...this.childOptions(),
           stdio: ["ignore", "pipe", "pipe"],
-        },
-      );
+        });
+      }
       // Check stale remote history before dispatch.
       const pushable = this.ensurePushable(branchName);
       if (pushable) return pushable;
@@ -2795,12 +2821,20 @@ ${marker}`;
             : this.config.explicitBackend,
         model:
           taskType === "review"
-            ? this.config.reviewModel
-            : this.config.selectedModel,
+            ? this.config.explicitReviewBackend
+              ? this.config.reviewModel
+              : undefined
+            : this.config.explicitBackend
+              ? this.config.selectedModel
+              : undefined,
         effort:
           taskType === "review"
-            ? this.config.reviewEffort
-            : this.config.selectedEffort,
+            ? this.config.explicitReviewBackend
+              ? this.config.reviewEffort
+              : undefined
+            : this.config.explicitBackend
+              ? this.config.selectedEffort
+              : undefined,
         routeDefaults: {
           backend:
             taskType === "review"
@@ -2827,8 +2861,12 @@ ${marker}`;
               : this.config.explicitBackend;
           const model =
             taskType === "review"
-              ? this.config.reviewModel
-              : this.config.selectedModel;
+              ? this.config.explicitReviewBackend
+                ? this.config.reviewModel
+                : undefined
+              : this.config.explicitBackend
+                ? this.config.selectedModel
+                : undefined;
           if (
             explicit &&
             (task.agent !== explicit || (model && task.model !== model))
