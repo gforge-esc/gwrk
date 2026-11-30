@@ -106,6 +106,89 @@ describe("Project registry upgrade", () => {
     return openDatabase({ dbPath, migrationsDir });
   }
 
+  it("preserves pre-021 enrollment and rejects policies until migration installs their storage", () => {
+    const checkout = join(root, "consumer-checkout");
+    execFileSync("git", ["init", "--quiet", checkout]);
+    for (const file of readdirSync(source)) {
+      if (file.endsWith(".sql") && file < "021-") {
+        copyFileSync(new URL(file, source), join(migrationsDir, file));
+      }
+    }
+    const projectId = computeProjectId(discoverGitIdentityFacts(checkout));
+    const enrollment = {
+      projectId,
+      slug: "consumer",
+      name: "Consumer",
+      repoSlug: null,
+      trunkBranch: "main",
+      localRoot: checkout,
+      mirrorPath: null,
+      runnerPolicy: { allowedKinds: ["local" as const] },
+      slack: null,
+      legacyProjectIds: [],
+      createdAt: "2026-11-01T00:00:00Z",
+      updatedAt: "2026-11-01T00:00:00Z",
+    };
+    const historical = openDatabase({ dbPath, migrationsDir });
+    try {
+      const registry = createProjectRegistry(historical, () => {});
+      expect(registry.enrollProject(enrollment)).toMatchObject({
+        projectId,
+        trunkBranch: "main",
+      });
+      registry.setRoleBinding({
+        projectId,
+        principalType: "google_sub",
+        principalId: "fixture-owner",
+        role: "maintainer",
+      });
+      for (const policy of [
+        { branchPrefix: "codex/" },
+        { notificationPolicy: "metadata-only" as const },
+      ]) {
+        expect(() =>
+          registry.enrollProject({
+            ...enrollment,
+            slug: "must-not-change",
+            ...policy,
+          }),
+        ).toThrow(/migration 021/i);
+        expect(registry.getProject(projectId)?.slug).toBe("consumer");
+      }
+      expect(
+        historical
+          .prepare(
+            "SELECT name FROM pragma_table_info('projects') WHERE name = 'branch_prefix'",
+          )
+          .get(),
+      ).toBeUndefined();
+    } finally {
+      historical.close();
+    }
+    const upgraded = openDatabase({ dbPath });
+    try {
+      const registry = createProjectRegistry(upgraded, () => {});
+      expect(registry.getProject(projectId)).toMatchObject({
+        projectId,
+        slug: "consumer",
+        trunkBranch: "main",
+      });
+      expect(registry.listRoleBindings(projectId)).toHaveLength(1);
+      const enrolled = registry.enrollProject({
+        ...enrollment,
+        branchPrefix: "codex/",
+        notificationPolicy: "metadata-only",
+      });
+      expect(enrolled).toMatchObject({
+        branchPrefix: "codex/",
+        notificationPolicy: "metadata-only",
+      });
+      expect(upgraded.pragma("foreign_key_check")).toEqual([]);
+    } finally {
+      upgraded.close();
+    }
+  });
+
   it.each(["original", "expanded"])(
     "upgrades plan rows from the %s ledger write-order migration",
     (version) => {

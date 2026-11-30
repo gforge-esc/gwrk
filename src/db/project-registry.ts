@@ -179,6 +179,8 @@ interface ProjectRow {
   name: string;
   repo_slug: string | null;
   trunk_branch: string;
+  branch_prefix?: string | null;
+  notification_policy?: "full" | "metadata-only" | null;
   local_root: string | null;
   mirror_path: string | null;
   allowed_runners: string;
@@ -225,6 +227,10 @@ export function createProjectRegistry(
       name: row.name,
       repoSlug: row.repo_slug,
       trunkBranch: row.trunk_branch,
+      ...(row.branch_prefix ? { branchPrefix: row.branch_prefix } : {}),
+      ...(row.notification_policy
+        ? { notificationPolicy: row.notification_policy }
+        : {}),
       localRoot: row.local_root,
       mirrorPath: row.mirror_path,
       runnerPolicy: Array.isArray(runners)
@@ -373,6 +379,22 @@ export function createProjectRegistry(
     if (!validated.ok) throw new Error(validated.error);
     const project = validated.value;
     const { projectId } = project;
+    const policiesRequested =
+      project.branchPrefix !== undefined ||
+      project.notificationPolicy !== undefined;
+    if (policiesRequested) {
+      const policyColumnCount = db
+        .prepare(
+          "SELECT COUNT(*) FROM pragma_table_info('projects') WHERE name IN ('branch_prefix', 'notification_policy')",
+        )
+        .pluck()
+        .get();
+      if (policyColumnCount !== 2) {
+        throw new Error(
+          "Project consumer policies require migration 021 before enrollment",
+        );
+      }
+    }
     if (projectId === LEGACY_LOCAL) {
       throw new Error(
         `Project ID is reserved or already an alias: ${projectId}`,
@@ -623,6 +645,20 @@ export function createProjectRegistry(
         opsChannel: project.slack?.opsChannelId ?? null,
         shared: project.slack?.sharedChannel ? 1 : 0,
       }) as ProjectRow;
+
+    if (policiesRequested) {
+      const policies = db
+        .prepare(`UPDATE projects SET
+        branch_prefix = COALESCE(@branchPrefix, branch_prefix),
+        notification_policy = COALESCE(@notificationPolicy, notification_policy)
+        WHERE id = @projectId RETURNING branch_prefix, notification_policy`)
+        .get({
+          projectId,
+          branchPrefix: project.branchPrefix ?? null,
+          notificationPolicy: project.notificationPolicy ?? null,
+        }) as Pick<ProjectRow, "branch_prefix" | "notification_policy">;
+      Object.assign(row, policies);
+    }
 
     const retargetAliases = db.prepare(
       "UPDATE project_aliases SET project_id = ? WHERE project_id = ?",

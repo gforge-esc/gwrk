@@ -117,6 +117,8 @@ async function runPrCi(opts: {
   existingBody?: string;
   gateResult?: "PASS" | "FAIL";
   reviewVerdict?: "GO" | "NO-GO";
+  trunkBranch?: string;
+  noDiff?: boolean;
 }) {
   const commands: string[] = [];
   vi.mocked(execSync).mockImplementation(((cmd: string) => {
@@ -128,12 +130,13 @@ async function runPrCi(opts: {
       return opts.existingBody ?? "";
     if (c.includes("gh pr view") && c.includes("--json url"))
       return "https://github.com/o/r/pull/21";
+    if (c.includes("gh pr create") && opts.noDiff) throw new Error("No commits between main and branch");
     if (c.includes("gh pr create"))
       return "https://github.com/o/r/pull/99";
     return "";
   }) as unknown as typeof execSync);
 
-  const orchestrator = new ShipOrchestrator({ ...config, phaseId: opts.phaseId });
+  const orchestrator = new ShipOrchestrator({ ...config, phaseId: opts.phaseId, trunkBranch: opts.trunkBranch });
   const s = (orchestrator as unknown as { state: Record<string, unknown> }).state;
   s.branchName = "feat/005-dashboard-api";
   if (opts.gateResult) s.gateResult = opts.gateResult;
@@ -164,6 +167,13 @@ describe("ship PR identity across a multi-phase run", () => {
     vi.clearAllMocks();
     vi.mocked(fs.existsSync).mockReturnValue(true);
     vi.mocked(state.loadTaskState).mockReturnValue(taskState());
+  });
+
+  it("targets enrolled main and performs no merge when no diff remains", async () => {
+    const { commands, result } = await runPrCi({ phaseId: "phase-02", existingPr: "", trunkBranch: "main", noDiff: true });
+    expect(result.success).toBe(true);
+    expect(commands.find(command => command.includes("gh pr create"))).toContain('--base "main"');
+    expect(commands.some(command => /git (checkout|merge)/.test(command))).toBe(false);
   });
 
   it("retitles a reused PR to span every phase it carries", async () => {

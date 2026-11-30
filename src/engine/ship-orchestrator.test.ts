@@ -11,7 +11,7 @@ import * as agent from "../utils/agent";
 import * as gateRunner from "../utils/gate-runner";
 import * as state from "../utils/state";
 import * as reviewPlugin from "../plugins/review-plugin";
-import { execSync } from "node:child_process";
+import { execFileSync, execSync } from "node:child_process";
 import * as testActivator from "./test-activator";
 
 
@@ -20,6 +20,7 @@ vi.mock("node:child_process", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:child_process")>();
   return {
     ...actual,
+    execFileSync: vi.fn().mockReturnValue(Buffer.from("")),
     execSync: vi.fn().mockImplementation((cmd: string) => {
       if (typeof cmd === "string" && cmd.includes("vitest")) return "Tests: 5 passed";
       if (typeof cmd === "string" && cmd.includes("gh pr list")) return "";
@@ -126,7 +127,7 @@ describe("ShipOrchestrator", () => {
 
     expect(exitCode).toBe(0);
     expect((orchestrator as any).state.stage).toBe(ShipStage.DONE);
-    expect(git.createBranch).toHaveBeenCalledWith(config.cwd, "feat/004-ship-loop", "develop");
+    expect(execFileSync).toHaveBeenCalledWith("git", ["checkout", "-b", "feat/004-ship-loop", "--no-track", "HEAD"], expect.objectContaining({ cwd: config.cwd }));
     expect(agent.dispatchToAgent).toHaveBeenCalledTimes(3); // IMPLEMENT + CODE_REVIEW + UAT_REVIEW
     expect(agent.dispatchToAgent).toHaveBeenCalledWith(expect.objectContaining({
       type: "implement",
@@ -324,11 +325,7 @@ describe("ShipOrchestrator", () => {
     await orchestrator.run();
 
     // Branch created in the worktree, under the custom (per-phase) name.
-    expect(git.createBranch).toHaveBeenCalledWith(
-      "/mock/worktree",
-      "feat/004-ship-loop-phase-01",
-      "develop",
-    );
+    expect(execFileSync).toHaveBeenCalledWith("git", ["checkout", "-b", "feat/004-ship-loop-phase-01", "--no-track", "HEAD"], expect.objectContaining({ cwd: "/mock/worktree" }));
     // The agent runs in the worktree, not process.cwd().
     expect(agent.dispatchToAgent).toHaveBeenCalledWith(
       expect.objectContaining({ workDir: "/mock/worktree" }),

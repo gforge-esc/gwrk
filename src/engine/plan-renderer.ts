@@ -11,6 +11,7 @@ export class PlanRenderer {
     private phases: PlanPhase[],
     private edges: PlanEdge[],
     private solver: PlanSolver,
+    private projectName = "Project",
   ) {}
 
   /**
@@ -31,11 +32,11 @@ export class PlanRenderer {
 
   private renderHeader(): string {
     const date = new Date().toISOString().split("T")[0];
-    return `# 000 Build Plan — gwrk
+    return `# 000 Build Plan — ${this.projectName.replace(/[\r\n]+/g, " ")}
 
 > **Status:** Authoritative · **Date:** ${date}
-> **Anchored to:** [architecture.md](docs/grounding/architecture.md), [GWRK-PRD-PRFAQ.md](docs/product/GWRK-PRD-PRFAQ.md)
-> **Decisions:** [Decision Index](.gwrk/decisions/index.md)
+> **Anchored to:** [Project architecture](../.gwrk/architecture.md)
+> **Decisions:** [Decision Index](../.gwrk/decisions/index.md)
 
 ---
 

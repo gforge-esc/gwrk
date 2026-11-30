@@ -254,7 +254,31 @@ Subcommands:
         }
 
         if (ready.length === 0) {
-          logCliOutput("All build plan items complete.");
+          const { features } = store.getPlanStatus();
+          const terminal = new Set(["DONE", "SHIPPED", "VERIFIED", "CLOSED"]);
+          const missingPlans = features.filter(
+            (feature) => feature.phases.length === 0,
+          );
+          const complete =
+            features.length > 0 &&
+            features.every(
+              (feature) =>
+                feature.phases.length > 0 &&
+                terminal.has(feature.status) &&
+                feature.phases.every((phase) => terminal.has(phase.status)),
+            );
+          if (complete) {
+            logCliOutput("All build plan items complete.");
+          } else {
+            logCliOutput(
+              "No dependency-ready work. Build plan remains incomplete.",
+            );
+            for (const feature of missingPlans) {
+              logCliOutput(
+                `  ${feature.id}: no phases. Run 'gwrk define plan ${feature.id}'.`,
+              );
+            }
+          }
           return;
         }
 
@@ -474,16 +498,28 @@ Subcommands:
         const projectId = resolveProjectId(process.cwd());
         const store = new PlanStore(projectId);
         guardEmpty(store);
+        const projectRoot = process.cwd();
+        let projectName = path.basename(projectRoot);
+        const configPath = path.join(projectRoot, ".gwrkrc.json");
+        if (fs.existsSync(configPath)) {
+          const config = JSON.parse(fs.readFileSync(configPath, "utf8"));
+          if (
+            typeof config.project?.name === "string" &&
+            config.project.name.trim()
+          ) {
+            projectName = config.project.name.trim();
+          }
+        }
         if (options.stdout) {
-          logCliOutput(await store.render());
+          logCliOutput(await store.render(projectName));
           return;
         }
 
-        const projectRoot = process.cwd();
         const planPath = path.join(projectRoot, "specs", "000-build-plan.md");
         const adapter = createSqlitePlanStoreAdapter({
           projectId,
           db: getDb(),
+          projectName,
         });
         await adapter.renderToMarkdown(planPath);
         logCliOutput(`Successfully regenerated ${planPath} from graph state.`);

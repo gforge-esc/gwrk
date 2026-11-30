@@ -118,6 +118,7 @@ export function getLintCommand(
   if (files.length === 0) return null;
 
   const primary = profile.toolchain?.primary;
+  if (!primary && profile.toolchain?.test === "node-test") return null;
   const lang =
     profile.stack?.language?.toLowerCase() ||
     profile.stack?.languages?.[0]?.toLowerCase();

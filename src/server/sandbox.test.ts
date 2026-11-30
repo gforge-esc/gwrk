@@ -167,6 +167,32 @@ describe("SandboxManager (Git Worktree)", () => {
     );
   });
 
+  it("does not fall back to HEAD when an explicit source fails", async () => {
+    (fs.existsSync as Mock).mockReturnValue(false);
+    (execSync as Mock).mockImplementation((command: string) => {
+      if (command.includes("rev-parse")) throw new Error("missing ship branch");
+      if (command.includes("git worktree add"))
+        throw new Error("missing approved source");
+      return "";
+    });
+    await expect(
+      sandboxManager.createSandbox({
+        featureId: "001-fixture",
+        phaseId: "all",
+        taskId: "ship",
+        backend: "codex",
+        projectRoot: "/test/root",
+        baseBranch: "approved-source",
+        branchName: "codex/001-fixture",
+      }),
+    ).rejects.toThrow(/explicit source/);
+    const adds = (execSync as Mock).mock.calls
+      .map((call) => String(call[0]))
+      .filter((command) => command.includes("git worktree add"));
+    expect(adds).toHaveLength(1);
+    expect(adds[0]).toContain("approved-source");
+  });
+
   it("PR-5: uses a custom base branch when provided", async () => {
     (fs.existsSync as Mock).mockReturnValue(false);
 

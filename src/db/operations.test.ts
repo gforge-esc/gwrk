@@ -199,7 +199,16 @@ describe("durable operations migration", () => {
         "018-slack-merge-receipt-target.sql",
         "019-outbox-metadata-uniqueness.sql",
         "020-production-auth.sql",
+        "021-consumer-project-policy.sql",
       ]);
+      expect(
+        upgraded
+          .prepare(
+            "SELECT branch_prefix, notification_policy FROM projects WHERE id = ?",
+          )
+          .get("alpha"),
+      ).toEqual({ branch_prefix: null, notification_policy: null });
+
       const tables = upgraded
         .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")
         .pluck()

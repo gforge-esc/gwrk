@@ -1,9 +1,10 @@
 /* This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
-import type {
-  DeliveryRecipient,
-  EnrolledProject,
+import {
+  type DeliveryRecipient,
+  type EnrolledProject,
+  applyNotificationPolicy,
 } from "../../domain/project-registry.js";
 import type {
   NotificationPort,
@@ -137,7 +138,12 @@ export function createOutboxDeliveryService(
         featureId: input.featureId,
         phaseId: input.phaseId ?? null,
         recipient: input.recipient,
-        payload: input.message,
+        payload: applyNotificationPolicy(
+          (registry.getProject(input.project.projectId) ?? input.project)
+            .notificationPolicy,
+          input.eventType,
+          input.message,
+        ),
         clientMetadataKey: deps.newId(),
         nowIso: clock.nowIso(),
       });
@@ -150,6 +156,11 @@ export function createOutboxDeliveryService(
         ["delivered", "failed", "skipped_no_target"].includes(saved.status)
       )
         return existingOutcome(saved);
+      const currentProject = registry.getProject(saved.projectId);
+      if (currentProject?.projectId !== saved.projectId)
+        return { status: "failed" };
+      const privateNotice =
+        currentProject.notificationPolicy === "metadata-only";
       const acquired = store.claimOutboxItem({
         outboxId,
         nowIso: clock.nowIso(),
@@ -165,7 +176,16 @@ export function createOutboxDeliveryService(
         threadTs: item.threadTs,
       };
       const uncertain = (error: string): DeliveryOutcome => {
-        store.markOutboxUncertain({ claim, nowIso: clock.nowIso(), error });
+        store.markOutboxUncertain({
+          claim,
+          nowIso: clock.nowIso(),
+          error:
+            privateNotice ||
+            registry.getProject(item.projectId)?.notificationPolicy ===
+              "metadata-only"
+              ? "Notification delivery outcome is uncertain"
+              : error,
+        });
         return { status: "uncertain" };
       };
       const complete = (receipt: unknown): DeliveryOutcome => {
@@ -206,9 +226,16 @@ export function createOutboxDeliveryService(
           if (found.status !== "confirmed_absent")
             return uncertain(found.reason);
         }
+        const deliveryProject = registry.getProject(item.projectId);
+        if (deliveryProject?.projectId !== item.projectId)
+          return uncertain("Project enrollment is unavailable");
         return complete(
           await notifier.notify({
-            ...item.payload,
+            ...applyNotificationPolicy(
+              deliveryProject.notificationPolicy,
+              item.eventType,
+              item.payload,
+            ),
             projectId: item.projectId,
             featureId: item.featureId,
             phaseId: item.phaseId ?? undefined,

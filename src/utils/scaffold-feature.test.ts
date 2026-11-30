@@ -149,6 +149,24 @@ describe("scaffoldFeature", () => {
 		fs.rmSync(tempDir, { recursive: true, force: true });
 	});
 
+	it("preserves a full explicit feature ID regardless of the highest number", () => {
+		const specsDir = path.join(tempDir, "specs");
+		fs.mkdirSync(specsDir);
+		fs.mkdirSync(path.join(specsDir, "020-other"));
+		const result = scaffoldFeature(specsDir, "Probe", { shortName: "011-probe" });
+		expect(result.featureId).toBe("011-probe");
+		expect(result.featureNum).toBe("011");
+	});
+
+	it("rejects an explicit number already assigned to another feature", () => {
+		const specsDir = path.join(tempDir, "specs");
+		fs.mkdirSync(specsDir);
+		fs.mkdirSync(path.join(specsDir, "011-existing"));
+		expect(() => scaffoldFeature(specsDir, "Probe", { shortName: "011-probe" }))
+			.toThrow(/011.*already/);
+		expect(fs.readdirSync(specsDir)).toEqual(["011-existing"]);
+	});
+
 	it("creates feature directory with auto-number and slug", () => {
 		const specsDir = path.join(tempDir, "specs");
 		fs.mkdirSync(specsDir);

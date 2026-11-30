@@ -24,6 +24,7 @@ import {
   verifyHarvestTarget,
 } from "../../domain/durable-harvest.js";
 import { normalizeGitRemoteSlug } from "../../domain/project-id.js";
+import { applyNotificationPolicy } from "../../domain/project-registry.js";
 import type {
   DeliveryRecipient,
   EnrolledProject,
@@ -575,7 +576,10 @@ export function createDurableHarvestService(
           thread,
         });
         const hasSlackTarget = plannedSlackRecipient !== null;
-        const hasRemoteBranchTarget = hasVerifiedBranchCleanupTarget(operation);
+        const hasRemoteBranchTarget = hasVerifiedBranchCleanupTarget({
+          ...operation,
+          branchPrefix: enrolledProject.branchPrefix,
+        });
         const plan = planHarvestStages({
           terminalEvent: operation.terminalEvent,
           phaseIds,
@@ -751,9 +755,13 @@ export function createDurableHarvestService(
                     featureId: operation.featureId,
                     phaseId: phaseKey,
                     recipient: plannedSlackRecipient,
-                    payload: {
-                      text: `Gate verification failed for ${operation.featureId} (${phaseKey}): ${failedList || `${gateResult.failed} failed`}`,
-                    },
+                    payload: applyNotificationPolicy(
+                      enrolledProject.notificationPolicy,
+                      "harvest_gate_failed",
+                      {
+                        text: `Gate verification failed for ${operation.featureId} (${phaseKey}): ${failedList || `${gateResult.failed} failed`}`,
+                      },
+                    ),
                     clientMetadataKey: newId(),
                   }
                 : null;
@@ -953,6 +961,7 @@ export function createDurableHarvestService(
               ? await vcs.getRemoteBranchSha(projectRoot, operation.headBranch)
               : null;
             const decision = evaluateBranchCleanupSafety({
+              branchPrefix: enrolledProject.branchPrefix,
               projectRepoSlug: enrolledProject.repoSlug,
               candidateRepoSlug: operation.repoSlug,
               headRepoSlug: operation.headRepoSlug,

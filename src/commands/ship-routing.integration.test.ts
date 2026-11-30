@@ -12,6 +12,7 @@ import { AgyAdapter } from "../plugins/builtins/agents/agy/adapter.js";
 import { CodexAdapter } from "../plugins/builtins/agents/codex/adapter.js";
 import { run } from "../utils/exec.js";
 
+vi.mock("../adapters/git/ship-policy.js", () => ({ resolveCheckoutShipPolicy: () => ({ trunkBranch: "develop", branchName: "feat/043-routing-fixture", baseRef: "fixture-commit" }) }));
 vi.mock("../engine/ship-orchestrator.js", () => ({
   ShipOrchestrator: vi.fn(() => ({
     on: vi.fn(),
@@ -210,6 +211,35 @@ describe("ship with the real AgentPort router", () => {
     const { getDb } = await import("../db/index.js");
     return getDb().prepare("SELECT * FROM routing_decisions").all();
   }
+
+  it("routes explicit AGY implementation and Codex review independently", async () => {
+    configureAgents("agy", ["agy", "codex"]);
+    await ship("--agent", "agy", "--review-agent", "codex", "--review-model", "codex-review");
+    expect(vi.mocked(ShipOrchestrator).mock.calls[0][0]).toMatchObject({
+      backend: "agy",
+      reviewBackend: "codex",
+      reviewModel: "codex-review",
+      explicitReviewBackend: "codex",
+    });
+  });
+
+  it("stops when the explicitly requested review backend is unavailable", async () => {
+    configureAgents("agy", ["agy", "codex"]);
+    vi.mocked(codex.isAvailable).mockResolvedValue(false);
+    const { createShipCommand } = await import("./ship.js");
+    await createShipCommand().parseAsync([feature, "phase-01", "--agent", "agy", "--review-agent", "codex"], { from: "user" });
+    expect(process.exitCode).toBe(1);
+    expect(ShipOrchestrator).not.toHaveBeenCalled();
+    expect(run).not.toHaveBeenCalled();
+  });
+
+  it("previews both explicit roles without creating a routing database", async () => {
+    configureAgents("agy", ["agy", "codex"]);
+    await ship("--dry-run", "--agent", "agy", "--review-agent", "codex");
+    expect(ShipOrchestrator).not.toHaveBeenCalled();
+    expect(fs.existsSync(dbPath)).toBe(false);
+    expect(console.log).toHaveBeenCalledWith(expect.stringContaining("Review requested backend: codex, selected backend: codex"));
+  });
 
   it("ranks Claude first when Codex is depleted and records one route", async () => {
     seedQuota(0);
