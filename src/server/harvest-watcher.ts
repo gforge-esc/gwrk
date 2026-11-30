@@ -204,6 +204,15 @@ export class HarvestWatcher {
     check();
   }
 
+  pause(): void | Promise<void> {
+    if (this.interval) {
+      clearInterval(this.interval);
+      this.interval = null;
+    }
+    this.stopping = true;
+    return this.inFlight;
+  }
+
   stop(): void | Promise<void> {
     this.stopping = true;
     this.notificationShutdown.abort();

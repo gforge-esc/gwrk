@@ -944,6 +944,10 @@ export class DispatchQueue {
     this.processNext();
   }
 
+  async waitForIdle(): Promise<void> {
+    while (this.inFlight.size > 0) await Promise.allSettled([...this.inFlight]);
+  }
+
   async close(): Promise<void> {
     this.closed = true;
     clearImmediate(this.scheduledDrain);

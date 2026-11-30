@@ -76,9 +76,29 @@ export const acquireLedgerLock: InstanceLockPort["acquireLedgerLock"] = (
   return acquireExclusiveLock(ledgerLockPath(database), pid);
 };
 
+export function acquireEffectsLock(
+  runtimeParent: string,
+  pid: number,
+): InstanceLockHandle {
+  return acquireExclusiveLock(join(runtimeParent, "effects.lock"), pid);
+}
+
+export function acquireSharedLedgerLock(
+  dbPath: string,
+  pid: number,
+): InstanceLockHandle {
+  const absolute = resolve(dbPath);
+  const database = join(realpathSync(dirname(absolute)), basename(absolute));
+  const existing = lstatSync(database);
+  if (!existing.isFile() || existing.nlink !== 1)
+    throw new Error("Slot ledger must be a regular file with a single link");
+  return acquireExclusiveLock(ledgerLockPath(database), pid, true);
+}
+
 function acquireExclusiveLock(
   lockPath: string,
   pid: number,
+  shared = false,
 ): InstanceLockHandle {
   const fd = openSync(
     lockPath,
@@ -93,7 +113,7 @@ function acquireExclusiveLock(
     // parent retains the lock after flock exits and releases it when fd closes.
     const result = spawnSync(
       "flock",
-      ["-x", "-n", "-E", String(LOCK_BUSY), "3"],
+      [shared ? "-s" : "-x", "-n", "-E", String(LOCK_BUSY), "3"],
       {
         stdio: ["ignore", "ignore", "pipe", fd],
         timeout: 2000,
@@ -108,8 +128,10 @@ function acquireExclusiveLock(
         `Could not acquire ${lockPath}: ${result.error?.message ?? result.stderr.trim()}`,
       );
     }
-    ftruncateSync(fd, 0);
-    writeFileSync(fd, `${pid}\n`);
+    if (!shared) {
+      ftruncateSync(fd, 0);
+      writeFileSync(fd, `${pid}\n`);
+    }
   } catch (error) {
     closeSync(fd);
     throw error;

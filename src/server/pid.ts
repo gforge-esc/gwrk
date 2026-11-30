@@ -11,12 +11,15 @@ import { gwrkPidPath } from "../adapters/config/paths.js";
 
 const SERVICE_NAME = "com.gwrk.server";
 
-export function writePid(pid: number): void {
-  const dir = path.dirname(gwrkPidPath());
+export function writePid(pid: number, runtimeDir?: string): void {
+  const pidPath = runtimeDir
+    ? path.join(runtimeDir, "server.pid")
+    : gwrkPidPath();
+  const dir = path.dirname(pidPath);
   if (!fs.existsSync(dir)) {
     fs.mkdirSync(dir, { recursive: true });
   }
-  fs.writeFileSync(gwrkPidPath(), pid.toString(), "utf8");
+  fs.writeFileSync(pidPath, pid.toString(), "utf8");
 }
 
 export function readPid(): number | undefined {
@@ -49,12 +52,15 @@ export function readPid(): number | undefined {
     : undefined;
 }
 
-export function removePid(): void {
-  if (fs.existsSync(gwrkPidPath())) {
+export function removePid(runtimeDir?: string): void {
+  const pidPath = runtimeDir
+    ? path.join(runtimeDir, "server.pid")
+    : gwrkPidPath();
+  if (fs.existsSync(pidPath)) {
     try {
-      const content = fs.readFileSync(gwrkPidPath(), "utf8").trim();
+      const content = fs.readFileSync(pidPath, "utf8").trim();
       if (content === process.pid.toString()) {
-        fs.unlinkSync(gwrkPidPath());
+        fs.unlinkSync(pidPath);
       }
     } catch {
       // ignore
