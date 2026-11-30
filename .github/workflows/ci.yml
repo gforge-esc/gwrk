@@ -29,6 +29,15 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Validate GitHub Actions workflows
+        if: matrix.node-version == 22
+        run: |
+          asset=actionlint_1.7.12_linux_amd64.tar.gz
+          curl --fail --silent --show-error --location "https://github.com/rhysd/actionlint/releases/download/v1.7.12/$asset" --output "$RUNNER_TEMP/$asset"
+          echo "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8  $RUNNER_TEMP/$asset" | sha256sum --check
+          tar -xzf "$RUNNER_TEMP/$asset" -C "$RUNNER_TEMP" actionlint
+          "$RUNNER_TEMP/actionlint" -shellcheck= -pyflakes=
+
       - name: Setup Node.js ${{ matrix.node-version }}
         uses: actions/setup-node@v4
         with:
