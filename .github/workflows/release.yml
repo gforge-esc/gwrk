@@ -106,10 +106,11 @@ jobs:
       RELEASE_TAG: ${{ needs.release.outputs.tag }}
       SOURCE_COMMIT: ${{ needs.release.outputs.source_commit }}
       GH_TOKEN: ${{ github.token }}
-      RECEIPT_DIR: ${{ runner.temp }}/gwrk-deployment
     steps:
       - name: Initialize deployment receipt
         run: |
+          RECEIPT_DIR="$RUNNER_TEMP/gwrk-deployment"
+          echo "RECEIPT_DIR=$RECEIPT_DIR" >> "$GITHUB_ENV"
           mkdir -p "$RECEIPT_DIR"
           printf '%s\n' '{"ok":false,"state":"blocked","error":"WORKFLOW_NOT_DISPATCHED"}' > "$RECEIPT_DIR/deployment-receipt.json"
 
@@ -123,7 +124,7 @@ jobs:
         run: python3 scripts/release/deploy-client.py preflight --receipt-dir "$RECEIPT_DIR"
 
       - name: Assume production deployment role
-        uses: aws-actions/configure-aws-credentials@v4
+        uses: aws-actions/configure-aws-credentials@v5
         with:
           role-to-assume: arn:aws:iam::469351852979:role/gwrk-github-production-deploy
           aws-region: us-east-2
