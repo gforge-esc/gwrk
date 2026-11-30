@@ -1,6 +1,6 @@
 # Blue-green deployment independent review
 
-GO for code commit `6a8db35c752a61030410b7a841d5d5096a5a6315`. No blocking source findings remain. Blocked: required remote continuous integration before merge. The release coordinator owns that gate.
+GO for code commit `85489ae070787d2dbf8ebbbffd737d74297e1dac`. No blocking source findings remain. Blocked: required remote continuous integration before merge. The release coordinator owns that gate.
 
 Production activation remains pending AWS administrator access, reviewed publication and live evidence.
 
@@ -19,22 +19,32 @@ The reviewer examined the combined implementation against base commit `1bbccc1f`
 
 The integrated bootstrap files match reviewed component commit `05567dbbb7482147ecc2481d5b4fec60a1c7ab63`. The final host changes add private authentication readiness and background health checks. The package includes the complete bootstrap bundle.
 
+The initial combined review covered code commit `6a8db35c752a61030410b7a841d5d5096a5a6315`. The provider follow-up preserves the legacy keyring wiring in both slot units. It adds the existing service dependency and runtime write path.
+
+Common environment copying preserves the existing keyring variable names and values. The reviewer inspected no credential values.
+
+The final retry correction derives a numeric deployment identity from the workflow run and attempt. Explicit reruns can retry a completed safe rollback. Duplicate delivery within one attempt returns its recorded result. An unfinished recovery still blocks another attempt.
+
+The encoding fits the existing request schema. It accepts attempts from one through 9,999 and rejects invalid or overflowing input. Source verification continues using the original workflow context. The retry change adds no automatic model dispatch.
+
 ## Mechanical baseline
 
 | Check | Target | Result | Evidence |
 |---|---|---|---|
 | Full local suite | Combined core before final additions | PASS | 5,956 passed, 18 skipped, six todo |
-| Final focused suite | Final affected boundaries | PASS | 54 tests across seven files |
-| Controller and host Python tests | Final root adapters | PASS | 21 tests |
+| Combined focused suite | Pre-keyring combined boundaries | PASS | 54 tests across seven files |
+| Controller and host Python tests | Final root adapters | PASS | 23 tests |
 | Bootstrap Python tests | Reviewed committed bootstrap | PASS | 19 tests |
-| Pipeline client Python tests | Release handoff | PASS | Eight tests |
+| Pipeline client Python tests | Final release handoff | PASS | 10 tests |
 | Native Linux runtime proof | Final combined source | PASS | Real processes, locks and ownership transfer |
 | Native Linux installer proof | Final combined package | PASS | Real packing, stage-only installation and native SQLite |
 | Lint | Final tracked source | PASS | Coordinator reported 614 files |
 | Architecture decision check | Final decision index | PASS | Coordinator evidence |
+| Provider follow-up wrappers | Final provider wiring | PASS | Six tests, coordinator evidence |
+| Prior PR head continuous integration | Before keyring and retry fixes | PASS | Coordinator reported both Node jobs |
 | Remote continuous integration | Final PR head | Pending | Required before merge |
 
-The reviewer inspected the full-suite and final-focused logs. The reviewer also inspected both final native Linux receipts. Python component tests ran independently during review. The final focused suite covers additions made after the full local baseline. The report does not claim a later full local rerun.
+The reviewer inspected the full-suite and final-focused logs. The reviewer also inspected both final native Linux receipts. Python component tests ran independently during review. The combined focused suite covers additions made after the full local baseline. Follow-up Python checks cover the provider wiring and explicit retry changes. The report does not claim a later full local rerun.
 
 Local evidence is under `.runs/blue-green-combined-nov30/`. The inspected logs are `full-tests.log`, `final-focused.log` and `final-native-linux.log`. The Python wrappers are part of the focused tests. Their counts are separate evidence rather than an additional combined test total.
 
@@ -56,6 +66,8 @@ None remain.
 | Legacy stop signalled worker children | Main-process termination with no forced escalation | Child survival and stop-guard tests |
 | Bootstrap preparation raced another launcher | Shared lock around launch and execution | Competing launcher test |
 | Completed phase could precede durable prerequisite rename | Synchronize parent directories after replacement | Write-order test |
+| Slot template omitted legacy provider keyring wiring | Preserve service ordering and the existing runtime write path | Provider unit contract test |
+| Explicit Actions rerun reused a terminal failed identity | Derive an identity for each explicit attempt | Retry success and duplicate-delivery tests |
 
 Systemd documents the distinction between mixed and control-group termination. Disabling SendSIGKILL alone does not protect children from the initial signal. The final bootstrap uses mixed mode with explicit signal settings. See the [systemd kill policy](https://www.freedesktop.org/software/systemd/man/262/systemd.kill.html).
 
