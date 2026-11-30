@@ -270,11 +270,26 @@ class Host:
             try:
                 status = self.control(slot, 'status')
                 if status['state'] == 'standby' and status['version'] == request['releaseTag'][5:]:
+                    self.private_readiness(slot, request['releaseTag'][5:])
                     return
             except (OSError, RuntimeError):
                 pass
             time.sleep(1)
         raise RuntimeError('STANDBY_NOT_READY')
+
+    def private_readiness(self, slot, version):
+        base = 'http://127.0.0.1:' + str(PORTS[slot])
+        with urllib.request.urlopen(base + '/', timeout=bounded_timeout(10)) as response:
+            if response.status != 200 or response.headers.get('X-Gwrk-Deploy-Slot') != slot or response.headers.get('X-Gwrk-Release') != version:
+                raise RuntimeError('STANDBY_HTTP_IDENTITY_MISMATCH')
+        try:
+            with urllib.request.urlopen(base + '/api/status?project=' + self.config['probeProject'], timeout=bounded_timeout(10)):
+                raise RuntimeError('STANDBY_AUTH_BYPASS')
+        except urllib.error.HTTPError as error:
+            code = error.code
+            error.close()
+            if code != 401:
+                raise RuntimeError('STANDBY_AUTH_DENIAL_MISMATCH')
 
     def drain(self, slot):
         if self.control(slot, 'drain')['state'] != 'drained':
@@ -364,6 +379,11 @@ class Host:
             status, body = probe('/api/status?project=' + project)
             if status != 200 or b'pilot-probe-a' in body or b'pilot-probe-b' in body:
                 raise RuntimeError('API_SCOPE_REGRESSION')
+            status, body = probe('/api/health?project=' + project)
+            health = json.loads(body) if status == 200 else {}
+            components = health.get('components', {})
+            if status != 200 or any(components.get(name, {}).get('status') != 'ok' for name in ('server', 'git', 'network', 'slack')):
+                raise RuntimeError('BACKGROUND_HEALTH_REGRESSION')
             if probe('/api/status?project=pilot-probe-a')[0] != 403:
                 raise RuntimeError('API_FOREIGN_SCOPE_REGRESSION')
             if probe('/api/auth/session')[0] != 401:

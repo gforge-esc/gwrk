@@ -37,7 +37,7 @@ The reconcile timer uses the same host lock. It recovers an interrupted journal 
 
 The legacy server uses an exclusive ledger lock. It cannot overlap with a slot process. [AWS provisioning](aws/README.md) sets up the deployment role and managed host.
 
-The bootstrap runs once under host supervision. It must preserve existing work before converting the legacy service. [The deployment plan](../../docs/operations/blue-green/plan.md) defines acceptance and rollback. Production activation remains a separate gate from source review.
+The [bootstrap](BOOTSTRAP.md) runs once under host supervision. It must preserve existing work before converting the legacy service. [The deployment plan](../../docs/operations/blue-green/plan.md) defines acceptance and rollback. Production activation remains a separate gate from source review.
 
 ## Verification
 

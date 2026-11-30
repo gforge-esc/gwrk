@@ -113,6 +113,10 @@ class HostTests(unittest.TestCase):
                 raise urllib.error.HTTPError(path, 403, '', {}, None)
             if '/api/auth/session' in path:
                 raise urllib.error.HTTPError(path, 401, '', {}, None)
+            if '/api/health' in path:
+                result = Response()
+                result.read = lambda *args: json.dumps({'components': {name: {'status': 'ok'} for name in ('server', 'git', 'network', 'slack')}}).encode()
+                return result
             return Response()
         user = types.SimpleNamespace(pw_uid=os.getuid(), pw_gid=os.getgid())
         directory = self.root / 'keys'
@@ -162,6 +166,16 @@ class HostTests(unittest.TestCase):
         self.host.control = lambda slot, action: (_ for _ in ()).throw(FileNotFoundError())
         with patch('host.trusted', side_effect=lambda path: Path(path)), patch('host.run', return_value=b'LoadState=loaded\nActiveState=active\nMainPID=123\n'), self.assertRaisesRegex(RuntimeError, 'CONTROL_UNAVAILABLE'):
             self.host.reconcile()
+
+    def test_standby_auth_bypass_blocks_before_promotion(self):
+        self.host.config = {'probeProject': 'gwrk'}
+        class Response:
+            status = 200
+            headers = {'X-Gwrk-Deploy-Slot': 'green', 'X-Gwrk-Release': '1.6.0-beta.7'}
+            def __enter__(self): return self
+            def __exit__(self, *args): pass
+        with patch('urllib.request.urlopen', return_value=Response()), self.assertRaisesRegex(RuntimeError, 'STANDBY_AUTH_BYPASS'):
+            self.host.private_readiness('green', '1.6.0-beta.7')
 
 
 if __name__ == '__main__':

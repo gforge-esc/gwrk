@@ -21,6 +21,7 @@
     "deploy/blue-green/slot.service",
     "deploy/blue-green/reconcile.service",
     "deploy/blue-green/reconcile.timer",
+    "deploy/blue-green/bootstrap-host.py",
     "package.json",
     "README.md",
     "LICENSE"
