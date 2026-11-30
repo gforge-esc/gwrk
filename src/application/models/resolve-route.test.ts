@@ -1195,10 +1195,16 @@ describe("TR-014: resolveQualifiedRoute", () => {
     });
     fs.writeFileSync(path.join(featureDir, "spec.md"), "# Qualified review");
     fs.writeFileSync(path.join(root, "fixture.test.ts"), "");
-    const gitEnv = { ...process.env, GIT_CONFIG_COUNT: undefined,
-      GIT_AUTHOR_NAME: "Fixture", GIT_AUTHOR_EMAIL: "fixture@example.invalid",
-      GIT_COMMITTER_NAME: "Fixture", GIT_COMMITTER_EMAIL: "fixture@example.invalid" };
-    const git = (...args: string[]) => execFileSync("git", args, { cwd: root, env: gitEnv, stdio: "pipe" });
+    const gitEnv = {
+      ...process.env,
+      GIT_CONFIG_COUNT: undefined,
+      GIT_AUTHOR_NAME: "Fixture",
+      GIT_AUTHOR_EMAIL: "fixture@example.invalid",
+      GIT_COMMITTER_NAME: "Fixture",
+      GIT_COMMITTER_EMAIL: "fixture@example.invalid",
+    };
+    const git = (...args: string[]) =>
+      execFileSync("git", args, { cwd: root, env: gitEnv, stdio: "pipe" });
     git("init", "-b", "main");
     git("add", ".");
     git("-c", "commit.gpgsign=false", "commit", "-m", "qualified ship fixture");
