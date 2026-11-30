@@ -1,4 +1,4 @@
-# Consumer-Agent Guide (v1.6.0-beta.5)
+# Consumer-Agent Guide (v1.6.0-beta.6)
 
 Work only inside the assigned target project checkout. Verify context and decision records before you change code. Ship one bounded phase in a worktree, then stop at human merge authority. Blocked: none.
 
@@ -86,7 +86,7 @@ gwrk status \
 
 ## Consumer project policies
 
-These source additions follow beta.5. Published beta.5 does not include these options. Check the installed command help before use. A source candidate needs independent review and passing checks before release.
+These consumer policies require beta.6 or later. Earlier releases lack these options. Check the installed version and command help before use.
 
 Enroll the consumer's existing checkout with its actual trunk and feature namespace. Use a metadata-only notification policy when the repository holds private evidence.
 

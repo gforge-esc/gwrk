@@ -1,6 +1,6 @@
 # CLI Command Grammar and Reference
 
-The command table follows this source tree. Consumer policy and independent review options are additions after published `1.6.0-beta.5`. Run `gwrk <command> --help` for all options. Blocked: none.
+The command table follows `1.6.0-beta.6`. Earlier releases lack the consumer policy and independent review options. Run `gwrk <command> --help` for all options. Blocked: none.
 
 ```text
 gwrk <verb> [subverb] <feature> [phase] [--options]
