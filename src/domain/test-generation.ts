@@ -93,6 +93,15 @@ export function validateTestGenerationIntents(
           "The gap matrix must include the canonical acceptance and test coverage columns.",
         );
       }
+      const gateIndex = headers.indexOf("gate");
+      for (const line of intent.content.split("\n")) {
+        const gate = line.split("|")[gateIndex]?.trim() ?? "";
+        if (/^phase[\s_-]*\d+$/i.test(gate)) {
+          throw new Error(
+            "A phase label is not a task gate. Leave Gate empty until task IDs exist.",
+          );
+        }
+      }
     }
     seen.add(target);
   }

@@ -532,7 +532,7 @@ export function parseGapMatrix(gapMatrixPath: string): GapMatrixRow[] {
       criterion: at(cells, "Acceptance Criterion"),
       testType,
       testFile: orNull(at(cells, "Test File")),
-      testExists: at(cells, "Test Exists") === "✅",
+      testExists: /^(?:✅|yes|true)$/i.test(at(cells, "Test Exists")),
       gate: orNull(at(cells, "Gate")),
     });
   }
@@ -605,7 +605,10 @@ export function generateDeterministicGates(
     if (!row.testFile || !row.testExists) return row;
 
     // Derive source file from test file: foo.test.ts → foo.ts
-    let sourceFile = row.testFile.replace(/\.test\.(ts|js)$/, ".$1");
+    let sourceFile = row.testFile.replace(
+      /\.(?:test|spec)\.([cm]?[jt]sx?)$/,
+      ".$1",
+    );
     sourceFile = sourceFile.replace(/_test\.go$/, ".go");
     if (path.basename(sourceFile).startsWith("test_")) {
       sourceFile = path.join(
@@ -622,13 +625,14 @@ export function generateDeterministicGates(
     // Fallback: try matching test file basename to any task
     const testBasename = path
       .basename(row.testFile)
-      .replace(/\.test\.(ts|js)$/, "")
+      .replace(/\.(?:test|spec)\.([cm]?[jt]sx?)$/, "")
       .replace(/_test\.go$/, "")
       .replace(/^test_/, "")
       .replace(/\.(py|rs)$/, "");
     for (const [file, id] of sourceFileToTaskId) {
       if (
-        path.basename(file).replace(/\.(ts|js|py|go|rs)$/, "") === testBasename
+        path.basename(file).replace(/\.([cm]?[jt]sx?|py|go|rs)$/, "") ===
+        testBasename
       ) {
         return { ...row, gate: id };
       }
@@ -712,7 +716,10 @@ export function generateDeterministicGates(
     // Lint assertions: appropriate linter on source files
     const sourceFiles = [...fileGroups.keys()]
       .map((testFile) => {
-        let sourceFile = testFile.replace(/\.test\.(ts|js)$/, ".$1");
+        let sourceFile = testFile.replace(
+          /\.(?:test|spec)\.([cm]?[jt]sx?)$/,
+          ".$1",
+        );
         sourceFile = sourceFile.replace(/_test\.go$/, ".go");
         if (path.basename(sourceFile).startsWith("test_")) {
           sourceFile = path.join(
@@ -737,13 +744,13 @@ export function generateDeterministicGates(
 set -euo pipefail
 # AUTHORED
 # Gate: ${gateId} — ${title}
-# Generated from gap-matrix.md (deterministic vitest gate)
+# Generated from gap-matrix.md (deterministic test gate)
 
 # ── BEHAVIORAL: Tests must pass ──
 ${testInvocations}
 
 # ── HYGIENE: Source files must lint clean ──
-${lintInvocations || "# (no source files found for lint check)"}
+${lintInvocations || "# (no source files or no configured linter)"}
 
 echo "PASS: ${gateId} — tests pass + lint clean"
 `;
@@ -774,16 +781,24 @@ export function discoverTestFile(sourceFile: string): string | null {
   if (!isPolyglotSourceFile(sourceFile)) return null;
 
   const ext = path.extname(sourceFile);
-  const defaultTestExt =
-    ext === ".js"
-      ? ".test.js"
-      : ext === ".py"
-        ? ".py"
-        : ext === ".go"
-          ? "_test.go"
-          : ext === ".rs"
-            ? ".rs"
-            : ".test.ts";
+  const defaultTestExt = [
+    ".js",
+    ".mjs",
+    ".cjs",
+    ".jsx",
+    ".ts",
+    ".mts",
+    ".cts",
+    ".tsx",
+  ].includes(ext)
+    ? `.test${ext}`
+    : ext === ".py"
+      ? ".py"
+      : ext === ".go"
+        ? "_test.go"
+        : ext === ".rs"
+          ? ".rs"
+          : ".test.ts";
 
   for (const candidate of getColocatedTestCandidates(
     sourceFile,

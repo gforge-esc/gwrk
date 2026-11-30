@@ -28,8 +28,8 @@ The gap matrix maps every assigned requirement to its test file and phase. Use t
 
 | AC | Acceptance Criterion | Test Type | Test File | Test Exists | Gate | Phase |
 |---|---|---|---|---|---|---|
-| TR-001 | Observable required behavior | unit | Selected project test path | yes | Agreed gate ID | phase-01 |
+| TR-001 | Observable required behavior | unit | Selected project test path | yes | | phase-01 |
 
-Use actual requirement IDs and paths from the feature. Document deferred requirements explicitly. Do not fabricate coverage.
+Use yes or no in Test Exists. Leave Gate empty until actual task IDs exist. Never put a phase label in Gate. Use actual requirement IDs and paths from the feature. Document deferred requirements explicitly. Do not fabricate coverage.
 
 The caller runs the declared test command after application and records the failing behavior before implementation. Test generation does not approve a merge or deploy the project.

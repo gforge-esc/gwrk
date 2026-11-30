@@ -428,6 +428,8 @@ export class DefineOrchestrator extends EventEmitter {
           model: this.config.model,
           projectRoot: this.config.cwd,
           profile,
+          effort: this.config.effort,
+          routeMode: this.config.routeMode,
           quiet: this.config.quiet ?? true,
           tolerant: false,
           artifactMode: "intents",
