@@ -87,6 +87,10 @@ jobs:
         if: matrix.node-version == 22
         run: tests/blue-green/runtime-linux-proof.sh
 
+      - name: Inactive systemd unit retention proof on native Linux
+        if: matrix.node-version == 22
+        run: sudo "$(command -v node)" tests/blue-green/native-systemd-retention-proof.mjs
+
       - name: Stage-only installer proof on native Linux
         if: matrix.node-version == 22
         run: tests/blue-green/native-installer-proof.sh

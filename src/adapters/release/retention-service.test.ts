@@ -2,11 +2,21 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import {
+  chmodSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { createFdLockProof, parseFdinfoLock } from "./retention-lock.js";
 import {
   type ServiceProbe,
   createSystemdServicePort,
+  nodeServiceProbe,
 } from "./retention-service.js";
 
 const ROOT = "/opt/gwrk";
@@ -321,5 +331,60 @@ describe("lock proof", () => {
         probe: lockProbe(options),
       }).assertHeld(),
     ).rejects.toThrow(/lock/i);
+  });
+});
+
+describe("native service environment transport", () => {
+  it("loads an installed inactive unit before querying its effective environment without starting it", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "gwrk-unloaded-unit-"));
+    const calls = join(directory, "calls.jsonl");
+    const oldPath = process.env.PATH;
+    try {
+      const busctl = join(directory, "busctl");
+      writeFileSync(
+        busctl,
+        String.raw`#!${process.execPath}
+const fs = require("node:fs");
+const args = process.argv.slice(2);
+fs.appendFileSync(${JSON.stringify(calls)}, JSON.stringify(args) + "\n");
+if (args.includes("GetUnit")) process.exit(1);
+if (args.includes("LoadUnit")) {
+  process.stdout.write(JSON.stringify({data: ["/org/freedesktop/systemd1/unit/fixture"]}));
+} else if (args.includes("get-property")) {
+  if (!args.includes("/org/freedesktop/systemd1/unit/fixture")) process.exit(2);
+  process.stdout.write([[], [], [], []].map(data => JSON.stringify({data})).join("\n"));
+} else process.exit(3);
+`,
+      );
+      const systemdRun = join(directory, "systemd-run");
+      writeFileSync(
+        systemdRun,
+        String.raw`#!${process.execPath}
+const fs = require("node:fs");
+fs.appendFileSync(${JSON.stringify(calls)}, JSON.stringify(process.argv.slice(2)) + "\n");
+process.stdout.write("GWRK_DB_PATH=/fixture/protected.db\0");
+`,
+      );
+      chmodSync(busctl, 0o755);
+      chmodSync(systemdRun, 0o755);
+      process.env.PATH = `${directory}:${oldPath ?? ""}`;
+      const configured = await nodeServiceProbe.effectiveEnvironment!(
+        "gwrk-inactive-fixture.service",
+        "root",
+        "root",
+      );
+      expect(configured).toEqual(["GWRK_DB_PATH=/fixture/protected.db"]);
+      const invocations = readFileSync(calls, "utf8")
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line) as string[]);
+      expect(invocations[0]).toContain("LoadUnit");
+      expect(invocations[1]).toContain("get-property");
+      expect(invocations.flat()).not.toContain("StartUnit");
+    } finally {
+      if (oldPath === undefined) Reflect.deleteProperty(process.env, "PATH");
+      else process.env.PATH = oldPath;
+      rmSync(directory, { recursive: true, force: true });
+    }
   });
 });
