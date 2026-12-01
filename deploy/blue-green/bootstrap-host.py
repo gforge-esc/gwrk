@@ -478,10 +478,10 @@ class SystemHost:
         legacy_state = self.unit_state(LEGACY)
         if legacy_state not in ('active', 'inactive'):
             raise Pending()
-        timers = self.run(['systemctl', 'list-unit-files', '--no-legend', 'gwrk-reconcile.timer']).strip()
-        if timers:
+        installed = {line.split()[0] for line in self.run(['systemctl', 'list-unit-files', '--no-legend', '--full']).decode().splitlines() if line.split()}
+        if 'gwrk-reconcile.timer' in installed:
             self.run(['systemctl', 'disable', '--now', 'gwrk-reconcile.timer'])
-        units = [unit for unit in ('gwrk-blue.service', 'gwrk-green.service') if self.run(['systemctl', 'list-unit-files', '--no-legend', unit]).strip()]
+        units = [unit for unit in ('gwrk-blue.service', 'gwrk-green.service') if unit in installed]
         if units:
             self.run(['systemctl', 'disable', *units])
         shutil.copyfile(self.saved / 'legacy.service', '/etc/systemd/system/' + LEGACY)

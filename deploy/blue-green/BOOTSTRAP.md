@@ -107,6 +107,8 @@ sudo systemctl status gwrk-reconcile.timer
 
 Keep these records on the host. Do not upload these private host records into workflow artifacts.
 
+The [beta.7 recovery procedure](../../docs/operations/blue-green/bootstrap-recovery-2026-11-30.md) preserves failed-attempt evidence before a corrected conversion.
+
 A terminal rollback needs owner review before a new conversion attempt. A `recovery_required` receipt needs inspection of actual service ownership. Do not erase the journal or start the legacy service to bypass that state.
 
 ## Validation limits
