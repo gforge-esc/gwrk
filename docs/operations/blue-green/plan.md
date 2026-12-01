@@ -37,7 +37,7 @@ The root-owned controller accepts the release tag and source commit. It also req
 
 The controller records intent before each effect. A retry reconciles an interrupted run before doing new work. An unresolved recovery blocks another deployment. An operating-system lock serializes host commands.
 
-Traefik watches a directory containing one JSON routing document. The controller changes the origin service and login-admission target together through one atomic replacement. Google configuration, TLS files and auth middleware remain stable.
+Traefik watches a directory containing one `deployment.yaml` routing document. The controller serializes its content as JSON, which the YAML reader accepts. The controller changes the origin service and login-admission target together through one atomic replacement. Google configuration, TLS files and auth middleware remain stable.
 
 Rollback drains the candidate before resuming the incumbent. It switches code against the same ledger. It never restores a database snapshot after traffic has accepted new writes.
 

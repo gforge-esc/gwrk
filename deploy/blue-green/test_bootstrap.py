@@ -40,6 +40,36 @@ class FakeHost:
         self.events.extend(['stop_slots', 'restore_gateway', 'start_legacy'])
 
 class BootstrapTests(unittest.TestCase):
+    def test_invalid_gateway_target_stops_launcher_before_any_mutation(self):
+        for target in ['/opt/gwrk/gateway/traefik/dynamic.json', str(bootstrap.YAML)]:
+            with patch.dict(bootstrap.CONFIG, gatewayFile=target), patch.object(Path, 'mkdir', side_effect=AssertionError('mutation before gateway validation')):
+                with self.assertRaisesRegex(RuntimeError, 'UNSUPPORTED_GATEWAY_FILE_FORMAT'):
+                    bootstrap._launch_locked({}, Path('/unused-source'))
+
+    def test_fresh_launch_preserves_unknown_gateway_files_and_dangling_links(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            target = root / 'deployment.yaml'
+            real_exists = Path.exists
+            def controlled_exists(path):
+                return False if str(path) == '/etc/gwrk/deploy.json' else real_exists(path)
+            for dangling in (False, True):
+                if dangling:
+                    target.unlink()
+                    target.symlink_to('unrelated-missing-route')
+                else:
+                    target.write_text('unowned-route')
+                with patch.dict(bootstrap.CONFIG, journalRoot=str(root / 'journal'), binRoot=str(root / 'bundle'), gatewayFile=str(target)), patch.object(bootstrap, 'trusted_path', side_effect=lambda path, **kwargs: path), patch.object(Path, 'exists', controlled_exists):
+                    with self.assertRaisesRegex(RuntimeError, 'GATEWAY_TARGET_ALREADY_EXISTS'):
+                        bootstrap._launch_locked({}, root / 'unused-source')
+                self.assertFalse((root / 'journal/bootstrap-request.json').exists())
+                self.assertFalse((root / 'bundle').exists())
+                if dangling:
+                    self.assertTrue(target.is_symlink())
+                    self.assertEqual(target.readlink(), Path('unrelated-missing-route'))
+                else:
+                    self.assertEqual(target.read_text(), 'unowned-route')
+
     def test_orders_quiescence_before_backup_and_activation(self):
         with tempfile.TemporaryDirectory() as root:
             journal = Path(root) / 'journal.json'
@@ -283,7 +313,7 @@ class BootstrapTests(unittest.TestCase):
             compose = {'services': {'traefik': {'command': ['--providers.file.watch=false']}, 'oauth2-proxy': {'environment': {'PRIVATE': 'keep'}}}}
             yaml = root / 'dynamic.yaml'
             yaml.write_text('original-byte-snapshot')
-            target = root / 'dynamic.json'
+            target = root / 'deployment.yaml'
             compose_file = root / 'compose.yaml'
             compose_file.write_text('compose-byte-snapshot')
             host = bootstrap.SystemHost.__new__(bootstrap.SystemHost)
@@ -312,7 +342,7 @@ class BootstrapTests(unittest.TestCase):
             yaml = root / 'dynamic.yaml'
             compose = root / 'compose.yaml'
             compose.write_text('new-compose')
-            gateway = root / 'dynamic.json'
+            gateway = root / 'deployment.yaml'
             gateway.write_text('{}')
             host = bootstrap.SystemHost.__new__(bootstrap.SystemHost)
             host.saved, host.release, host.root = saved, releases, root
@@ -384,7 +414,7 @@ class BootstrapTests(unittest.TestCase):
                     real_copy(source, target)
             snapshot = {'pointers': {'current': None, 'previous': None}, 'legacyEnabled': 'enabled', 'hashes': {name: bootstrap.file_digest(saved / name) for name in bootstrap.SNAPSHOT_FILES}}
             bootstrap.persist(saved / 'metadata.json', snapshot)
-            with patch.object(bootstrap, 'YAML', yaml), patch.object(bootstrap, 'COMPOSE', compose), patch.dict(bootstrap.CONFIG, gatewayFile=str(root / 'dynamic.json')), patch.object(bootstrap.shutil, 'copyfile', side_effect=safe_copy):
+            with patch.object(bootstrap, 'YAML', yaml), patch.object(bootstrap, 'COMPOSE', compose), patch.dict(bootstrap.CONFIG, gatewayFile=str(root / 'deployment.yaml')), patch.object(bootstrap.shutil, 'copyfile', side_effect=safe_copy):
                 host.recover(snapshot)
             self.assertFalse(any('start' in args or 'stop' in args or 'disable' in args for args in events))
             self.assertEqual(yaml.read_text(), 'original-auth')

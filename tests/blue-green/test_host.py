@@ -15,6 +15,27 @@ from host import Host, run
 
 
 class HostTests(unittest.TestCase):
+    def test_rejects_gateway_formats_traefik_cannot_load_before_effects(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            config = root / 'config.json'
+            for suffix in ('.json', '.toml', ''):
+                config.write_text(json.dumps(dict(journalRoot=str(root), releaseRoot=str(root), gatewayFile=str(root / ('routing' + suffix)), environmentFile=str(root / 'environment'), binRoot=str(root))))
+                with patch('host.trusted', side_effect=lambda value, **kwargs: Path(value)):
+                    with self.assertRaisesRegex(RuntimeError, 'UNSUPPORTED_GATEWAY_FILE_FORMAT'):
+                        Host(config)
+
+    def test_accepts_json_content_in_yaml_routing_files(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            for suffix in ('.yaml', '.yml'):
+                gateway = root / ('routing' + suffix)
+                gateway.write_text('{"http":{"routers":{}}}')
+                config = root / 'config.json'
+                config.write_text(json.dumps(dict(journalRoot=str(root), releaseRoot=str(root), gatewayFile=str(gateway), environmentFile=str(root / 'environment'), binRoot=str(root))))
+                with patch('host.trusted', side_effect=lambda value, **kwargs: Path(value)):
+                    self.assertEqual(Host(config).gateway, gateway)
+
     def test_slot_preserves_existing_provider_keyring_startup_and_paths(self):
         unit = (ROOT / 'deploy/blue-green/slot.service').read_text()
         sections = {}
@@ -37,7 +58,7 @@ class HostTests(unittest.TestCase):
         self.host.root = self.root
         self.host.release = self.root / 'releases-root'
         self.host.release.mkdir()
-        self.host.gateway = self.root / 'gateway.json'
+        self.host.gateway = self.root / 'gateway.yaml'
         self.gateway = {'tls': {'options': {'default': {'sniStrict': True}}}, 'http': {
             'routers': {'api': {'middlewares': ['strip-public-identity', 'api-auth-mode']}},
             'services': {'origin': {'loadBalancer': {'servers': [{'url': 'http://127.0.0.1:18790'}]}}},

@@ -32,7 +32,7 @@ The installed SSM agent reports version 3.3.4793.0. The instance-profile query r
 | Deployment journal | `/var/lib/gwrk-deploy` |
 | Releases | `/opt/gwrk/releases` |
 | Shared ledger | `/var/lib/gwrk/gwrk.db` |
-| Gateway configuration | `/opt/gwrk/gateway/traefik/dynamic.json` |
+| Gateway configuration | `/opt/gwrk/gateway/traefik/deployment.yaml` |
 
 The common environment copies every byte of the original file and uses `root:gwrk` ownership with mode `0640`. The original environment remains available for legacy recovery. The bootstrap never evaluates environment files in a shell.
 
@@ -76,7 +76,7 @@ The bootstrap rejects a different identity once its request exists. It also reje
 13. Commit release pointers and recorded ownership.
 14. Disable the legacy unit and enable the slot units with the reconciliation timer.
 
-The gateway conversion preserves parsed authentication and TLS settings. Its Compose change replaces only `--providers.file.watch=false` with `--providers.file.watch=true`. The normal path recreates `gwrk-hosted-pilot`'s Traefik service once. It leaves the OAuth service running. It changes no DNS or certificates.
+The generated routing document uses the provider-recognized filename `deployment.yaml`. Its JSON serialization is valid YAML. The original `dynamic.yaml` is saved separately. The gateway conversion preserves parsed authentication and TLS settings. Its Compose change replaces only `--providers.file.watch=false` with `--providers.file.watch=true`. The normal path recreates `gwrk-hosted-pilot`'s Traefik service once. It leaves the OAuth service running. It changes no DNS or certificates.
 
 Blue listens on port 18790. Green listens on port 18791. Both slots open the same ledger and start in standby.
 
@@ -108,6 +108,8 @@ sudo systemctl status gwrk-reconcile.timer
 Keep these records on the host. Do not upload these private host records into workflow artifacts.
 
 The [beta.7 recovery procedure](../../docs/operations/blue-green/bootstrap-recovery-2026-11-30.md) preserves failed-attempt evidence before a corrected conversion.
+
+The [gateway recovery procedure](../../docs/operations/blue-green/gateway-provider-recovery-2026-11-30.md) covers the beta.8 rollback and the guarded routing-file configuration update.
 
 A terminal rollback needs owner review before a new conversion attempt. A `recovery_required` receipt needs inspection of actual service ownership. Do not erase the journal or start the legacy service to bypass that state.
 
