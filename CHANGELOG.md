@@ -1,5 +1,27 @@
 # Changelog
 
+## [1.6.0-beta.7](https://github.com/gforge-esc/gwrk/compare/cli-v1.6.0-beta.6...cli-v1.6.0-beta.7) (2026-11-30)
+
+
+### Features
+
+* automate verified blue-green production deployment ([b6e7b0e](https://github.com/gforge-esc/gwrk/commit/b6e7b0e2c47fdb765d26288e3e5e4242fdcbe791))
+* bootstrap legacy hosting into durable release slots ([eee1916](https://github.com/gforge-esc/gwrk/commit/eee19164cb76a07f0eb4189f63e4f4cc4f84b111))
+* **deploy:** stage and verify journaled blue-green releases ([6a4b19d](https://github.com/gforge-esc/gwrk/commit/6a4b19def356cebe39ac07be7383eb3990af4e6d))
+* hand approved releases to scoped production deployment ([bf8b0fb](https://github.com/gforge-esc/gwrk/commit/bf8b0fb9aaac2f6e0f4b6894460d0fa169f3e7af))
+* **server:** add reversible blue green runtime handoff ([6e929b2](https://github.com/gforge-esc/gwrk/commit/6e929b23274d6d06a1ffb28b95d21f575226ab3b))
+
+
+### Bug Fixes
+
+* **deploy:** distinguish explicit workflow retry attempts ([85489ae](https://github.com/gforge-esc/gwrk/commit/85489ae070787d2dbf8ebbbffd737d74297e1dac))
+* **deploy:** gate promotion on private auth and background health ([6a8db35](https://github.com/gforge-esc/gwrk/commit/6a8db35c752a61030410b7a841d5d5096a5a6315))
+* **deploy:** preserve provider keyring dependencies in both slots ([00e6e23](https://github.com/gforge-esc/gwrk/commit/00e6e238ed397b698efbc92fc820c4d384922cc0))
+* **deploy:** protect legacy and both slots during bootstrap ([9e59ae2](https://github.com/gforge-esc/gwrk/commit/9e59ae249c73dd4e5602e3f37da72f967ad4306c))
+* preserve bootstrap workers and serialize durable preparation ([67e1cfb](https://github.com/gforge-esc/gwrk/commit/67e1cfba5417cce10ba547e137e7541e8b938798))
+* validate release workflow contexts before promotion ([fd14012](https://github.com/gforge-esc/gwrk/commit/fd14012366904870b0dd5d5be15bd8792e836ba7))
+* validate release workflow contexts before promotion ([f4104cc](https://github.com/gforge-esc/gwrk/commit/f4104cc61782a26da6c11b56cbaed81bd3a2b587))
+
 ## [1.6.0-beta.6](https://github.com/gforge-esc/gwrk/compare/cli-v1.6.0-beta.5...cli-v1.6.0-beta.6) (2026-11-30)
 
 
