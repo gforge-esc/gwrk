@@ -84,17 +84,17 @@ export async function acquireFlockLease(
     ["-c", "flock -n -E 75 3 || exit $?; printf 'held\\n'; cat >/dev/null"],
     { stdio: ["pipe", "pipe", "ignore", handle.fd] },
   );
-  await handle.close();
   const input = child.stdin;
   const output = child.stdout;
   if (!input || !output) {
     child.kill();
+    await handle.close();
     throw new Error("Run lease pipes unavailable.");
   }
   const exited = new Promise<number | null>((resolve) =>
     child.once("exit", resolve),
   );
-  const held = await new Promise<boolean>((resolve, reject) => {
+  const acquisition = new Promise<boolean>((resolve, reject) => {
     const timer = setTimeout(() => {
       input.destroy();
       child.kill();
@@ -118,6 +118,8 @@ export async function acquireFlockLease(
       }
     });
   });
+  // Subscribe before yielding: a contending child may exit during fd close.
+  const [, held] = await Promise.all([handle.close(), acquisition]);
   if (!held) return null;
   return async () => {
     input.end();

@@ -5,6 +5,8 @@
 
 ### Bug Fixes
 
+* Avoid a false cleanup-lock timeout when another process already holds the lock.
+
 * **deploy:** load YAML routing files and verify real gateway switches ([0742609](https://github.com/gforge-esc/gwrk/commit/0742609fb479b270bd997a291ba0cee7e97c144a))
 * **deploy:** publish watched routing through a YAML filename ([f8b2c3b](https://github.com/gforge-esc/gwrk/commit/f8b2c3b88e61d7089696e17846dccb16fd27ab40))
 
