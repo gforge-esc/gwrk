@@ -86,7 +86,10 @@ class Host:
         self.config = json.loads(trusted(config).read_text())
         self.root = trusted(self.config['journalRoot'], directory=True)
         self.release = trusted(self.config['releaseRoot'], directory=True)
-        self.gateway = trusted(self.config['gatewayFile'])
+        gateway = Path(self.config['gatewayFile'])
+        if gateway.suffix not in ('.yaml', '.yml'):
+            raise RuntimeError('UNSUPPORTED_GATEWAY_FILE_FORMAT')
+        self.gateway = trusted(gateway)
         self.environment = trusted(self.config['environmentFile'])
         self.bin = trusted(self.config['binRoot'], directory=True)
         self.request = None

@@ -25,7 +25,7 @@ import urllib.request
 
 CONFIG = dict(journalRoot='/var/lib/gwrk-deploy', releaseRoot='/opt/gwrk',
               binRoot='/usr/local/lib/gwrk-deploy', environmentFile='/etc/gwrk/hosted.env',
-              gatewayFile='/opt/gwrk/gateway/traefik/dynamic.json', probeProject='gwrk',
+              gatewayFile='/opt/gwrk/gateway/traefik/deployment.yaml', probeProject='gwrk',
               probeProjectRoot='/var/lib/gwrk/repos/gwrk-slack-live-fb2c23c9')
 LEGACY = 'gwrk-runner.service'
 COMPOSE = Path('/opt/gwrk/gateway/compose.yaml')
@@ -542,6 +542,9 @@ def launch(job, source, *, lock_path=Path('/run/lock/gwrk-deploy.lock')):
 
 
 def _launch_locked(job, source):
+    gateway = Path(CONFIG['gatewayFile'])
+    if gateway.suffix not in ('.yaml', '.yml') or gateway == YAML:
+        raise RuntimeError('UNSUPPORTED_GATEWAY_FILE_FORMAT')
     root = Path(CONFIG['journalRoot'])
     root.mkdir(mode=0o700, exist_ok=True)
     trusted_path(root, directory=True)
@@ -556,6 +559,8 @@ def _launch_locked(job, source):
         return
     if (root / 'active.json').exists():
         raise RuntimeError('ALREADY_CONVERTED_WITHOUT_BOOTSTRAP_REQUEST')
+    if gateway.exists() or gateway.is_symlink():
+        raise RuntimeError('GATEWAY_TARGET_ALREADY_EXISTS')
     directory = Path(CONFIG['binRoot'])
     directory.mkdir(mode=0o755, parents=True, exist_ok=True)
     trusted_path(directory, directory=True)

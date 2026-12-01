@@ -17,7 +17,7 @@ Release Please advances beta versions through its [prerelease strategy](https://
 
 The host checks source provenance before downloading assets. It requires identical migration inventories. The installer stages the package without changing release pointers. Retention protects both slots and the rollback release.
 
-The candidate starts in standby. The controller checks its identity before draining the incumbent. It promotes the candidate after work drains. It then replaces the gateway routing document atomically.
+The candidate starts in standby. The controller checks its identity before draining the incumbent. It promotes the candidate after work drains. It then replaces the gateway routing document atomically. The document uses a `.yaml` filename and JSON serialization. Traefik ignores `.json` files in its watched directory. The [file-provider contract](https://doc.traefik.io/traefik/providers/file/) requires YAML or TOML.
 
 Public checks verify the selected slot and version. API checks create a viewer credential with a five-minute expiry. They verify project scope and dispatch denial. They revoke the credential before completion. Secrets remain in a private host file and memory.
 
