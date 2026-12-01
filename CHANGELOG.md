@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.6.0-beta.10](https://github.com/gforge-esc/gwrk/compare/cli-v1.6.0-beta.9...cli-v1.6.0-beta.10) (2026-12-01)
+
+### Bug Fixes
+
+* **deploy:** inspect installed inactive service definitions during retention preflight. Add native Linux coverage for unloaded services without starting them.
+
 ## [1.6.0-beta.9](https://github.com/gforge-esc/gwrk/compare/cli-v1.6.0-beta.8...cli-v1.6.0-beta.9) (2026-12-01)
 
 
