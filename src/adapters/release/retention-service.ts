@@ -76,7 +76,7 @@ export const nodeServiceProbe: ServiceProbe = {
         manager,
         "/org/freedesktop/systemd1",
         `${manager}.Manager`,
-        "GetUnit",
+        "LoadUnit",
         "s",
         unit,
       ),

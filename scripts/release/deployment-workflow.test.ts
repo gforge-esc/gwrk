@@ -13,6 +13,18 @@ const bootstrap = JSON.parse(
 );
 
 describe("pipeline-owned production deployment", () => {
+  it("runs the inactive-unit proof on native systemd with the exact Node 22 binary", () => {
+    const ci = parse(readFileSync(".github/workflows/ci.yml", "utf8"));
+    const proof = ci.jobs.ci.steps.find(
+      (step: { name: string }) =>
+        step.name === "Inactive systemd unit retention proof on native Linux",
+    );
+    expect(proof.if).toBe("matrix.node-version == 22");
+    expect(proof.run).toBe(
+      'sudo "$(command -v node)" tests/blue-green/native-systemd-retention-proof.mjs',
+    );
+  });
+
   it("lets release-please advance beta versions without an operator pin", () => {
     const config = JSON.parse(
       readFileSync(".release-please-config.json", "utf8"),
