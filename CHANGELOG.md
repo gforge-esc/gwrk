@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.6.0-beta.8](https://github.com/gforge-esc/gwrk/compare/cli-v1.6.0-beta.7...cli-v1.6.0-beta.8) (2026-12-01)
+
+
+### Bug Fixes
+
+* **release:** accept packaged README and recover absent slots ([a297f21](https://github.com/gforge-esc/gwrk/commit/a297f21eaa88791abfd74fcf2f66a42a9a26824b))
+* **release:** accept packaged README and recover absent slots ([e702cfe](https://github.com/gforge-esc/gwrk/commit/e702cfe4e5b02ae5d946ebc41555dfe1e7e87b05))
+
 ## [1.6.0-beta.7](https://github.com/gforge-esc/gwrk/compare/cli-v1.6.0-beta.6...cli-v1.6.0-beta.7) (2026-11-30)
 
 
