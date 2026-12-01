@@ -329,7 +329,9 @@ class BootstrapTests(unittest.TestCase):
             host.owner = lambda: Owner()
             def run(args, **kwargs):
                 events.append(' '.join(args))
-                return b'fixture-unit enabled'
+                if args[:2] == ['systemctl', 'list-unit-files']:
+                    return b'gwrk-blue.service enabled enabled\ngwrk-green.service enabled enabled\ngwrk-reconcile.timer enabled enabled\n'
+                return b''
             host.run = run
             host.recreate_gateway = lambda: events.append('restore_gateway')
             real_copy = bootstrap.shutil.copyfile
@@ -346,6 +348,45 @@ class BootstrapTests(unittest.TestCase):
             self.assertLess(events.index('drain_green'), events.index('restore_legacy_unit'))
             self.assertLess(events.index('drain_green'), events.index('systemctl start ' + bootstrap.LEGACY))
             self.assertFalse(any('kill' in event.lower() for event in events))
+            self.assertIn('systemctl disable --now gwrk-reconcile.timer', events)
+            self.assertIn('systemctl disable gwrk-blue.service gwrk-green.service', events)
+            self.assertEqual(yaml.read_text(), 'original-auth')
+
+    def test_stage_failure_recovery_preserves_active_legacy_when_slot_units_are_absent(self):
+        with tempfile.TemporaryDirectory() as root:
+            root = Path(root)
+            saved = root / 'saved'
+            saved.mkdir()
+            for name, text in [('legacy.service', 'original-unit'), ('compose.yaml', 'original-compose'), ('dynamic.yaml', 'original-auth')]:
+                (saved / name).write_text(text)
+            releases = root / 'releases'
+            releases.mkdir()
+            yaml, compose = root / 'dynamic.yaml', root / 'compose.yaml'
+            yaml.write_text('original-auth')
+            compose.write_text('original-compose')
+            host = bootstrap.SystemHost.__new__(bootstrap.SystemHost)
+            host.saved, host.release, host.root = saved, releases, root
+            host.unit_state = lambda unit: 'active' if unit == bootstrap.LEGACY else 'inactive'
+            events = []
+            def run(args, **kwargs):
+                events.append(args)
+                if args[:2] == ['systemctl', 'list-unit-files']:
+                    if args[-1].startswith('gwrk-'):
+                        raise RuntimeError('HOST_COMMAND_FAILED')
+                    return b'gwrk-runner.service enabled enabled\n'
+                return b''
+            host.run = run
+            host.owner = lambda: self.fail('Absent slots must not receive ownership commands')
+            host.recreate_gateway = lambda: self.fail('Unchanged gateway must remain running')
+            real_copy = bootstrap.shutil.copyfile
+            def safe_copy(source, target):
+                if not str(target).startswith('/etc/'):
+                    real_copy(source, target)
+            snapshot = {'pointers': {'current': None, 'previous': None}, 'legacyEnabled': 'enabled', 'hashes': {name: bootstrap.file_digest(saved / name) for name in bootstrap.SNAPSHOT_FILES}}
+            bootstrap.persist(saved / 'metadata.json', snapshot)
+            with patch.object(bootstrap, 'YAML', yaml), patch.object(bootstrap, 'COMPOSE', compose), patch.dict(bootstrap.CONFIG, gatewayFile=str(root / 'dynamic.json')), patch.object(bootstrap.shutil, 'copyfile', side_effect=safe_copy):
+                host.recover(snapshot)
+            self.assertFalse(any('start' in args or 'stop' in args or 'disable' in args for args in events))
             self.assertEqual(yaml.read_text(), 'original-auth')
 
     def test_gateway_conversion_preserves_auth_and_changes_only_watch(self):

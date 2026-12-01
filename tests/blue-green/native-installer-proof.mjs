@@ -26,6 +26,12 @@ const pkg = JSON.parse(
 );
 const archive = path.join(archives, `gwrk-${pkg.version}.tgz`);
 await packRelease(candidate, archive, proofRoot);
+assert.ok(
+  execFileSync("tar", ["-tzf", archive], { encoding: "utf8" })
+    .split("\n")
+    .includes("package/deploy/blue-green/README.md"),
+  "the installer proof must include npm's deployment README",
+);
 const manifest = validateReleaseManifest({
   version: pkg.version,
   commitSha: "0".repeat(40),
@@ -91,6 +97,37 @@ await fs.writeFile(
   `${archive}.sha256`,
   `${manifest.value.tarballSha256}  ${path.basename(archive)}\n`,
 );
+const unapproved = path.join(proofRoot, "unapproved");
+await fs.mkdir(unapproved);
+execFileSync("tar", ["-xf", archive, "-C", unapproved]);
+await fs.writeFile(
+  path.join(unapproved, "package/deploy/blue-green/not-approved.md"),
+  "unapproved",
+);
+const unapprovedArchive = path.join(archives, "gwrk-unapproved.tgz");
+execFileSync("tar", ["-czf", unapprovedArchive, "-C", unapproved, "package"]);
+const unapprovedDigest = await sha256(unapprovedArchive);
+const unapprovedManifest = path.join(archives, "unapproved-manifest.json");
+await fs.writeFile(
+  unapprovedManifest,
+  JSON.stringify({ ...manifest.value, tarballSha256: unapprovedDigest }),
+);
+await fs.writeFile(
+  `${unapprovedArchive}.sha256`,
+  `${unapprovedDigest}  ${path.basename(unapprovedArchive)}\n`,
+);
+const rejectedPath = spawnSync(
+  "bash",
+  [installer, unapprovedArchive, unapprovedManifest, releaseRoot],
+  { env, encoding: "utf8", timeout: 10000 },
+);
+assert.notEqual(rejectedPath.status, 0);
+assert.match(
+  rejectedPath.stderr,
+  /Release archive contains an unexpected path/,
+);
+assert.deepEqual(await pointers(), before);
+await assert.rejects(fs.stat(path.join(releaseRoot, "releases", pkg.version)));
 const installOutput = execFileSync("bash", args, {
   env,
   encoding: "utf8",
