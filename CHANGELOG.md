@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.6.0-beta.11](https://github.com/gforge-esc/gwrk/compare/cli-v1.6.0-beta.10...cli-v1.6.0-beta.11) (2026-12-20)
+
+
+### Bug Fixes
+
+* **cli:** support file-backed inputs and reliable streaming ([5246527](https://github.com/gforge-esc/gwrk/commit/5246527cb0d31d1ba3c3c9ee7b825fbdb20def79))
+
 ## [1.6.0-beta.10](https://github.com/gforge-esc/gwrk/compare/cli-v1.6.0-beta.9...cli-v1.6.0-beta.10) (2026-12-01)
 
 ### Bug Fixes
