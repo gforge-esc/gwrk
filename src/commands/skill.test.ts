@@ -5,8 +5,11 @@
 import fs from "node:fs";
 import { Command } from "commander";
 import { describe, expect, it, vi, beforeEach } from "vitest";
-import { skillCommand } from "./skill.js";
+import { createSkillCommand } from "./skill.js";
 import * as skillRuntime from "../plugins/skill-runtime.js";
+import { readStdin } from "../utils/output.js";
+
+vi.mock("../utils/output.js", () => ({ readStdin: vi.fn() }));
 
 vi.mock("../plugins/skill-runtime.js", () => ({
   executeSkill: vi.fn().mockResolvedValue({
@@ -22,7 +25,7 @@ describe("FR-006 / FR-007 / FR-010: Skill CLI Command", () => {
 
   beforeEach(() => {
     program = new Command();
-    program.addCommand(skillCommand);
+    program.addCommand(createSkillCommand());
     vi.clearAllMocks();
     
     // Mock stdin/TTY to avoid hanging
@@ -45,6 +48,22 @@ describe("FR-006 / FR-007 / FR-010: Skill CLI Command", () => {
       await program.parseAsync(['node', 'gwrk', 'skill', 'narrative']);
       expect(skillRuntime.executeSkill).toHaveBeenCalledWith('narrative', expect.any(Object));
       expect(process.stdout.write).toHaveBeenCalledWith("Mocked output");
+    });
+
+    it("reads piped input through the asynchronous stdin reader", async () => {
+      const input = "Source material.\n".repeat(4096) + "End of input.";
+      Object.defineProperty(process.stdin, "isTTY", { value: false, configurable: true });
+      vi.mocked(readStdin).mockResolvedValueOnce(input);
+      await program.parseAsync(["node", "gwrk", "skill", "narrative"]);
+      expect(skillRuntime.executeSkill).toHaveBeenCalledWith("narrative", expect.objectContaining({ input }));
+    });
+
+    it("reads a large input file directly", async () => {
+      const input = "Source material.\n".repeat(4096) + "End of input.";
+      vi.mocked(fs.readFileSync).mockReturnValueOnce(input);
+      await program.parseAsync(["node", "gwrk", "skill", "narrative", "--input-file", "brief.md"]);
+      expect(fs.readFileSync).toHaveBeenCalledWith("brief.md", "utf-8");
+      expect(skillRuntime.executeSkill).toHaveBeenCalledWith("narrative", expect.objectContaining({ input }));
     });
 
     it("errors if skill does not exist (FR-006 / US-005)", async () => {

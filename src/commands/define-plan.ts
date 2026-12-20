@@ -42,7 +42,11 @@ Examples:
   gwrk define plan 001                                       # New plan
   gwrk define plan 014 "Add research workflow phases"        # Amend existing
   gwrk define plan 001-cli-core --refs docs/grounding/
-  cat discovery.json | gwrk define plan 001
+  gwrk define plan 001 --input-file discovery.json
+  gwrk define plan 001 < discovery.json
+
+  If piping fails, use --input-file for context or amendment instructions.
+  --refs reads a file or recursively reads Markdown files in a directory.
 `,
     )
     .argument("<feature>", "The feature directory under specs/")
@@ -50,13 +54,20 @@ Examples:
       "[prompt]",
       "Amendment instructions (when plan.md already exists)",
     )
-    .option("--refs <path>", "Path to additional reference docs")
+    .option(
+      "--input-file <path>",
+      "Read context or amendment instructions from a UTF-8 file instead of stdin or the prompt argument",
+    )
+    .option(
+      "--refs <path>",
+      "Read reference material from a file or directory of Markdown files",
+    )
     .option("--dry-run", "Print the command without executing")
     .action(
       async (
         featureArg,
         prompt: string | undefined,
-        opts: { refs?: string; dryRun?: boolean },
+        opts: { refs?: string; inputFile?: string; dryRun?: boolean },
         command: Command,
       ) => {
         // --refs/--dry-run are also declared on `define`; without this merge commander
@@ -89,7 +100,20 @@ Examples:
 
           // TC-007: Read stdin if piped (discovery JSON)
           let contextContent: string | undefined;
-          if (!process.stdin.isTTY) {
+          if (opts.inputFile) {
+            if (prompt !== undefined) {
+              throw new CommandError(
+                "Use either --input-file or the prompt argument.",
+                2,
+              );
+            }
+            contextContent = fs.readFileSync(opts.inputFile, "utf-8").trim();
+            if (!contextContent)
+              throw new CommandError(
+                `Input file is empty: ${opts.inputFile}`,
+                2,
+              );
+          } else if (!process.stdin.isTTY) {
             const stdinContent = await readStdin();
             if (stdinContent.trim()) {
               contextContent = stdinContent.trim();

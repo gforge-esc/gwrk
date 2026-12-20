@@ -53,7 +53,7 @@ vi.mock("../utils/output.js", () => ({
   createOutput: vi.fn(),
 }));
 
-import { specifyCommand } from "./specify.js";
+import { createSpecifyCommand } from "./specify.js";
 
 describe("specifyCommand (Phase 6 E2E)", () => {
   let tempDir: string;
@@ -91,7 +91,7 @@ outputSchema:
     vi.spyOn(console, "error").mockImplementation(() => {});
 
     program = new Command();
-    program.addCommand(specifyCommand);
+    program.addCommand(createSpecifyCommand());
 
     mockLoadConfig.mockClear().mockReturnValue({
       agents: {
@@ -143,6 +143,16 @@ outputSchema:
         quiet: true,
       }),
     );
+  });
+
+  it("reads a large description directly from an input file", async () => {
+    const input = "Detailed requirements.\n".repeat(4096) + "End of requirements.";
+    const inputFile = path.join(tempDir, "brief.md");
+    fs.writeFileSync(inputFile, input);
+
+    await program.parseAsync(["node", "test", "spec", "a-calculator", "--input-file", inputFile]);
+
+    expect(vi.mocked(agent.dispatchToAgent).mock.calls[0][0].stdin).toContain(input);
   });
 
   describe("--refs handling", () => {

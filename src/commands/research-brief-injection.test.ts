@@ -3,7 +3,8 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { researchCommandHandler } from "./research.js";
+import { Command } from "commander";
+import { createResearchCommand, researchCommandHandler } from "./research.js";
 import { ResearchScaffolder } from "../engine/research-scaffold.js";
 import { WorkflowRuntime } from "../plugins/workflow-runtime.js";
 import * as fsPromises from "node:fs/promises";
@@ -130,6 +131,22 @@ Design the plugin architecture.
 
     expect(scaffolderInstance.resolveByPrefix).toHaveBeenCalledWith("R011");
     expect(result).toContain("R011-obsidian-vault");
+  });
+
+  it("passes references from the define command through to research", async () => {
+    const refsContent = "Reference notes.\n".repeat(4096) + "End of references.";
+    vi.mocked(fsPromises.readFile).mockResolvedValue("# Research Brief");
+    vi.mocked(fsSync.existsSync).mockReturnValue(true);
+    vi.mocked(fsSync.readFileSync).mockReturnValue(refsContent);
+    const program = new Command();
+    const define = new Command("define").argument("[feature]").option("--refs <path>").action(() => {});
+    define.addCommand(createResearchCommand());
+    program.addCommand(define);
+
+    await program.parseAsync(["node", "gwrk", "define", "research", "R011", "--run", "--refs", "notes.md"]);
+
+    const runtime = vi.mocked(WorkflowRuntime).mock.results[0].value;
+    expect(runtime.executeWorkflow).toHaveBeenCalledWith(expect.any(String), expect.stringContaining(refsContent), expect.any(Object));
   });
 
   it("--refs injects reference document content into workflow input", async () => {

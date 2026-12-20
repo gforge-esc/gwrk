@@ -14,6 +14,7 @@ import {
 import type { RouteMode } from "../application/models/resolve-route.js";
 import { ResearchScaffolder } from "../engine/research-scaffold.js";
 import { WorkflowRuntime } from "../plugins/workflow-runtime.js";
+import { withParentFlags } from "../utils/command-flags.js";
 import { info, startTimer, stopTimer, success } from "../utils/format.js";
 import { readRefsContent } from "../utils/read-refs.js";
 import { resolveAgent } from "../utils/resolve-agent.js";
@@ -174,6 +175,9 @@ Examples:
   Run with additional reference material:
     gwrk define research R011 --run --refs docs/research/R011/references/notes.md
 
+  --refs reads a file or recursively reads Markdown files in a directory.
+  Put research instructions in brief.md and run with --run.
+
   Available methodologies: technical (default), jtbd, ontology
 `,
     )
@@ -192,7 +196,10 @@ Examples:
       ]),
     )
     .option("--run", "Execute the methodology plugin (reads brief.md as input)")
-    .option("--refs <path>", "Path to additional reference docs")
+    .option(
+      "--refs <path>",
+      "Read reference material from a file or directory of Markdown files with --run",
+    )
     .action(
       async (
         initiative: string,
@@ -202,13 +209,15 @@ Examples:
           refs?: string;
           route?: RouteMode;
         },
+        command: Command,
       ) => {
+        const flags = withParentFlags(opts, command);
         try {
           const output = await researchCommandHandler({
             initiative,
             methodology: opts.methodology,
             run: opts.run,
-            refs: opts.refs,
+            refs: flags.refs,
             routeMode: opts.route,
           });
           logCliOutput(output);

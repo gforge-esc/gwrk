@@ -286,6 +286,11 @@ class BootstrapTests(unittest.TestCase):
                     bootstrap.backup_database(source, target, False)
                 self.assertFalse(target.exists())
                 bootstrap.backup_database(source, target, True)
+                self.assertFalse(Path(str(target) + '-wal').exists())
+                self.assertFalse(Path(str(target) + '-shm').exists())
+                with closing(sqlite3.connect(target.as_uri() + '?mode=ro', uri=True)) as saved:
+                    self.assertEqual(saved.execute('PRAGMA journal_mode').fetchone()[0], 'delete')
+                    self.assertEqual(saved.execute('SELECT count(*) FROM evidence').fetchone()[0], 1)
                 db.execute('INSERT INTO evidence VALUES (2)')
                 db.commit()
                 bootstrap.backup_database(source, target, True)

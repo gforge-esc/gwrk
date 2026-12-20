@@ -170,6 +170,10 @@ def backup_database(source, target, quiescent):
     temporary.unlink(missing_ok=True)
     with closing(sqlite3.connect('file:' + str(source) + '?mode=ro', uri=True)) as live, closing(sqlite3.connect(temporary)) as saved:
         live.backup(saved)
+        # The copied database can inherit WAL mode. Publish a standalone file
+        # that can be opened read-only without journal sidecars after rename.
+        if saved.execute('PRAGMA journal_mode=DELETE').fetchone()[0] != 'delete':
+            raise RuntimeError('INVALID_QUIESCENT_BACKUP')
         if saved.execute('PRAGMA integrity_check').fetchone()[0] != 'ok':
             raise RuntimeError('INVALID_QUIESCENT_BACKUP')
     temporary.chmod(0o600)

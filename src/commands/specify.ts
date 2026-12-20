@@ -43,7 +43,7 @@ export const createSpecifyCommand = () =>
 Examples:
 
   New feature (name auto-generated from description):
-    gwrk define spec "Add OAuth2 integration"
+    gwrk define spec --input-file brief.md
 
   New feature (explicit name + description):
     gwrk define spec "oauth2-integration" "Add OAuth2 support with PKCE flow"
@@ -53,18 +53,28 @@ Examples:
     gwrk define spec 014-plugin-system "Add enforcement skill scaffolding"
 
   With reference docs:
-    gwrk define spec "Polyglot monorepo" --refs docs/research/R010/draft.md
+    gwrk define spec polyglot-monorepo "Define monorepo support" --refs docs/research/R010/draft.md
     gwrk define spec 020 --refs docs/research/R010/draft.md
 
-  Via stdin:
-    echo "Refine the authentication section" | gwrk define spec 001
+  Long descriptions or rework instructions (read directly from a file):
+    gwrk define spec oauth2-integration --input-file brief.md
+    gwrk define spec 001 --input-file amendments.md
+
+  Via stdin (POSIX shells):
+    gwrk define spec 001 < amendments.md
+    gwrk define spec 001 <<'EOF'
+Refine the authentication section.
+EOF
+
+  If piping fails, use --input-file for instructions or --refs for source material.
+  --refs accepts a file or recursively reads Markdown files in a directory.
 
 Arguments:
   The first argument is EITHER:
     - A feature name/slug for a NEW feature ("oauth2-integration")
     - A feature ID for an EXISTING feature (014 or 014-plugin-system)
-  When only one argument is given, it is treated as the description
-  and the feature name is auto-generated from it.
+  Omit the feature name and supply the description through --input-file or stdin
+  to generate the feature name. If using stdin, omit the description argument.
 `,
     )
     .argument(
@@ -75,7 +85,14 @@ Arguments:
       "[description]",
       "Feature description (new) or rework instructions (existing)",
     )
-    .option("--refs <path>", "Path to additional reference docs")
+    .option(
+      "--input-file <path>",
+      "Read description or rework instructions from a UTF-8 file instead of stdin or the description argument",
+    )
+    .option(
+      "--refs <path>",
+      "Read reference material from a file or directory of Markdown files",
+    )
     .addOption(
       new Option("--route <mode>", "Model routing mode").choices([
         "pinned",
@@ -87,7 +104,12 @@ Arguments:
       async (
         featureArg: string | undefined,
         prompt: string | undefined,
-        opts: { refs?: string; dryRun?: boolean; route?: RouteMode },
+        opts: {
+          refs?: string;
+          inputFile?: string;
+          dryRun?: boolean;
+          route?: RouteMode;
+        },
         command: Command,
       ) => {
         // --refs and --dry-run are declared on BOTH `define` and here, so commander
@@ -103,7 +125,20 @@ Arguments:
           // Read prompt/stdin BEFORE resolution — we need the prompt to decide
           // whether a missing feature is an error or a creation intent.
           let effectiveInput = prompt;
-          if (!effectiveInput && !process.stdin.isTTY) {
+          if (opts.inputFile) {
+            if (prompt !== undefined) {
+              throw new CommandError(
+                "Use either --input-file or the description argument.",
+                2,
+              );
+            }
+            effectiveInput = fs.readFileSync(opts.inputFile, "utf-8").trim();
+            if (!effectiveInput)
+              throw new CommandError(
+                `Input file is empty: ${opts.inputFile}`,
+                2,
+              );
+          } else if (!effectiveInput && !process.stdin.isTTY) {
             const stdinContent = await readStdin();
             if (stdinContent.trim()) {
               effectiveInput = stdinContent.trim();
@@ -117,7 +152,7 @@ Arguments:
             // No feature arg → creation mode. Prompt is the description.
             if (!effectiveInput) {
               throw new CommandError(
-                `Feature description required.\n\nUsage:\n  gwrk define spec "Description of the feature"          # auto-names from description\n  gwrk define spec "feature-name" "Description"           # explicit name + description\n  echo "description" | gwrk define spec                   # via stdin`,
+                `Feature description required.\n\nUsage:\n  gwrk define spec --input-file brief.md                  # auto-generate name\n  gwrk define spec "feature-name" "Description"           # explicit name + description\n  gwrk define spec < brief.md                            # read stdin`,
                 2,
               );
             }
@@ -152,7 +187,7 @@ Arguments:
                 }
               } else {
                 throw new CommandError(
-                  `Feature "${featureArg}" not found and no description was provided.\n\nDid you mean to create a new feature?\n  gwrk define spec "${featureArg}" "What this feature does"\n                     ↑ name/slug       ↑ description\n\nOr did you mean this as the description? Omit the name to auto-generate:\n  gwrk define spec "${featureArg}"\n                     ↑ treated as description, name auto-generated\n\nTo rework an existing feature, use its ID:\n  gwrk project specs                         # list available features`,
+                  `Feature "${featureArg}" not found and no description was provided.\n\nDid you mean to create a new feature?\n  gwrk define spec "${featureArg}" "What this feature does"\n                     ↑ name/slug       ↑ description\n\nTo generate a feature name from a description file:\n  gwrk define spec --input-file brief.md\n\nTo rework an existing feature, use its ID:\n  gwrk project specs                         # list available features`,
                   1,
                 );
               }
