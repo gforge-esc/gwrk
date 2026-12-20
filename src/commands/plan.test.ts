@@ -53,7 +53,7 @@ vi.mock("../utils/output.js", () => ({
   createOutput: vi.fn(),
 }));
 
-import { definePlanCommand as planCommand } from "./define-plan.js";
+import { createDefinePlanCommand } from "./define-plan.js";
 
 describe("planCommand (Phase 6 E2E)", () => {
   let tempDir: string;
@@ -92,7 +92,7 @@ outputSchema:
     vi.spyOn(console, "error").mockImplementation(() => {});
 
     program = new Command();
-    program.addCommand(planCommand);
+    program.addCommand(createDefinePlanCommand());
     
     mockLoadConfig.mockClear().mockReturnValue({
       agents: {
@@ -189,6 +189,16 @@ outputSchema:
     const call = vi.mocked(agent.dispatchToAgent).mock.calls[0][0];
     expect(call.stdin).toContain("AMEND existing plan");
     expect(call.stdin).toContain("Add phase 11 for research");
+  });
+
+  it("reads large planning context directly from an input file", async () => {
+    const input = "Planning context.\n".repeat(4096) + "End of context.";
+    const inputFile = path.join(tempDir, "context.md");
+    fs.writeFileSync(inputFile, input);
+
+    await program.parseAsync(["node", "test", "plan", "test-feature", "--input-file", inputFile]);
+
+    expect(vi.mocked(agent.dispatchToAgent).mock.calls[0][0].stdin).toContain(input);
   });
 
   it("should use new mode when no plan.md exists", async () => {

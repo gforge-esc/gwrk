@@ -16,6 +16,7 @@ import {
 import { PluginLoader } from "../plugins/loader.js";
 import { executeSkill } from "../plugins/skill-runtime.js";
 import { color } from "../utils/format.js";
+import { readStdin } from "../utils/output.js";
 import { withSignal } from "../utils/signal.js";
 
 const { BOLD, DIM, CYAN, GREEN, YELLOW, RED, MAGENTA, RESET } = color;
@@ -141,8 +142,22 @@ export const createSkillCommand = () =>
   new Command("skill")
     .description("Invoke a reasoning skill")
     .argument("[name]", "Name of the skill to invoke")
+    .option(
+      "--input-file <path>",
+      "Read skill input from a UTF-8 file instead of stdin",
+    )
     .option("--format <type>", "Output format (json)")
     .option("--agent", "Enable Agent-Native Mode (ANSI-stripped)", false)
+    .addHelpText(
+      "after",
+      `
+Input examples:
+  gwrk skill narrative --input-file brief.md
+  gwrk skill signal-cut < input.md --format json
+
+If piping fails, use --input-file to read the text directly from disk.
+`,
+    )
     .addHelpText("after", () => {
       const argv = process.argv;
       const skillIdx = argv.indexOf("skill");
@@ -166,12 +181,7 @@ export const createSkillCommand = () =>
         out += `  ${MAGENTA}${s.name.padEnd(20)}${RESET} ${DIM}${s.description}${RESET}\n`;
       }
 
-      out += `\n${BOLD}Examples:${RESET}
-  echo "brief.md" | gwrk skill narrative
-  gwrk skill signal-cut < input.md --format json
-  gwrk skill truth-extract --product gwrk
-
-${BOLD}Type:${RESET} reasoning (invokes LLM)
+      out += `\n${BOLD}Type:${RESET} reasoning (invokes LLM)
 ${BOLD}Format:${RESET} inherits global --format and --agent flags
 ${BOLD}Exit codes:${RESET}
   0: Success
@@ -187,14 +197,11 @@ ${BOLD}Exit codes:${RESET}
       }
 
       await withSignal("skill", async () => {
-        // Read stdin
         let input = "";
-        if (!process.stdin.isTTY) {
-          try {
-            input = fs.readFileSync(0, "utf-8");
-          } catch (e) {
-            // Stdin might be empty or closed
-          }
+        if (options.inputFile) {
+          input = fs.readFileSync(options.inputFile, "utf-8");
+        } else if (!process.stdin.isTTY) {
+          input = await readStdin();
         }
 
         try {

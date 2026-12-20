@@ -64,14 +64,20 @@ export function createDefineCommand(): Command {
 Examples:
   gwrk define 001
   gwrk define 001-cli-core --refs docs/grounding/
-  gwrk define spec 001
-  gwrk define plan 001
+  gwrk define spec 001 --input-file amendments.md
+  gwrk define plan 001 --input-file discovery.md
   gwrk define tasks 001
   gwrk define adr "Decision Records"
+
+Use --refs for source material from a file or directory of Markdown files.
+For long instructions, use --input-file on define spec or define plan.
 `,
     )
     .argument("[feature]", "Feature ID (e.g. 001-cli-core)")
-    .option("--refs <path>", "Path to additional reference docs")
+    .option(
+      "--refs <path>",
+      "Read reference material from a file or directory of Markdown files",
+    )
     .option("--dry-run", "Print the command without executing")
     .action(
       async (
@@ -246,8 +252,7 @@ Examples:
     .option("--model <model>", "Override model")
     // `--refs` is declared on `define` too, and commander binds it to that
     // intermediate parent because `define` has its own argument and action.
-    // Without this merge the flag reaches the parent and vanishes, which is the
-    // defect `define research --refs` still carries.
+    // Merge parent flags so the reference path always reaches construction.
     .action((opts, command) =>
       defineOntologyCommand(withParentFlags(opts, command)),
     );

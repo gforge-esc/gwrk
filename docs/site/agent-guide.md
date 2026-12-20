@@ -68,6 +68,12 @@ gwrk plugin doctor
 
 5. Confirm that at least one supported agent CLI (`agy`, `claude` or `codex`) is installed and signed in. Do not select the retired `gemini` backend.
 
+## Long text inputs
+
+Use direct file input for long instructions or source material. Check `gwrk define spec --help`, `gwrk define plan --help` or `gwrk skill --help` for the available input options. Use `--refs <path>` to ground definition in a file or directory of Markdown files. Use `--input-file <path>` for instructions on releases that support it. On earlier releases, redirect a file into standard input.
+
+See [Text input and reference files](cli-reference.md#text-input-and-reference-files) for supported commands and examples.
+
 ## Local and hosted boundaries
 
 - Local execution: run every `gwrk` command inside the target checkout.
