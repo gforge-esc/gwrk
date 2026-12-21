@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.6.0-beta.12](https://github.com/gforge-esc/gwrk/compare/cli-v1.6.0-beta.11...cli-v1.6.0-beta.12) (2026-12-21)
+
+
+### Features
+
+* **cli:** add verified workstation updates and release notices ([49e661d](https://github.com/gforge-esc/gwrk/commit/49e661d0c2840b337a1bae9bb6e56a370b33062a))
+
 ## [1.6.0-beta.11](https://github.com/gforge-esc/gwrk/compare/cli-v1.6.0-beta.10...cli-v1.6.0-beta.11) (2026-12-20)
 
 
