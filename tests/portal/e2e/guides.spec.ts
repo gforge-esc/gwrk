@@ -112,22 +112,16 @@ test("every overview TOC link selects its document and section", async ({
   test.setTimeout(120_000);
   const links = await panel(page, "index")
     .locator(".toctree-wrapper a")
-    .evaluateAll((nodes) =>
-      nodes.map((node) => ({
-        text: node.textContent!,
-        href: node.getAttribute("href")!,
-      })),
-    );
+    .evaluateAll((nodes) => nodes.map((node) => node.getAttribute("href")!));
   expect(links.length).toBeGreaterThan(20);
-  for (const link of links) {
+  for (const href of links) {
     await page.goto("/#guide-index");
     await panel(page, "index")
-      .locator(".toctree-wrapper a")
-      .filter({ hasText: link.text })
+      .locator(`.toctree-wrapper a[href="${href}"]`)
       .first()
       .click();
-    const match = link.href.match(/^#guide-([^/]+)(?:\/(.+))?$/);
-    expect(match, link.href).not.toBeNull();
+    const match = href.match(/^#guide-([^/]+)(?:\/(.+))?$/);
+    expect(match, href).not.toBeNull();
     await expectGuide(page, match![1], match![2]);
   }
 });
