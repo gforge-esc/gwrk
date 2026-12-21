@@ -1,8 +1,8 @@
-# Human Consumer Guide (v1.6.0-beta.11)
+# Human Consumer Guide (v1.6.0-beta.12)
 
 Install gwrk from a verified release archive and initialize your own repository. Then ship one bounded phase at a time. The human owner keeps final merge authority. Blocked: none.
 
-> Release note: install `cli-v1.6.0-beta.11` or later. `cli-v1.6.0-beta.1` predates architecture context setup, hosted Google authentication, the embedded portal and the Linux release manifest.
+> Release note: install `cli-v1.6.0-beta.12` or later. `cli-v1.6.0-beta.1` predates architecture context setup, hosted Google authentication, the embedded portal and the Linux release manifest.
 
 ## Runtime support
 
@@ -21,7 +21,7 @@ Each release publishes `gwrk-cli-v<version>.tgz` and a matching `.sha256` file. 
 ```bash
 (
 set -e
-VERSION=1.6.0-beta.11
+VERSION=1.6.0-beta.12
 TAG="cli-v$VERSION"
 BASE="https://github.com/gforge-esc/gwrk/releases/download/$TAG"
 
@@ -45,9 +45,30 @@ gwrk --version
 
 1. If `shasum -a 256 -c` does not print `OK`, delete the download and stop.
 2. Add the `export PATH` line to your shell profile.
-3. Confirm `gwrk --version` prints `1.6.0-beta.11`.
+3. Confirm `gwrk --version` prints `1.6.0-beta.12`.
 
 Do not use the legacy `scripts/install.sh` helper. It skips checksum and manifest verification.
+
+(workstation-updates)=
+### Workstation updates
+
+With beta.12 or later installed, run these commands from any directory.
+
+```bash
+gwrk update --check
+gwrk update
+gwrk --version
+```
+
+The command uses GitHub Latest for beta and general availability (GA) releases. Updates verify the archive checksum and release manifest. They install frozen dependencies and test the new command and SQLite runtime before switching the launcher. The previous release and project data stay on disk. If an existing release directory conflicts, the updater installs a new directory.
+
+The updater supports workstation releases under `~/.gwrk` or `GWRK_HOME`. It checks the active launcher on your PATH. A matching legacy launcher is redirected to the managed launcher. Source checkouts and package manager installations must use their own installation method. Hosted runners use the production deployment workflow.
+
+The updater uses pnpm 9. It can invoke the pinned pnpm version through Corepack or npm when needed. If an update fails before activation, the old launcher continues to work. A hard interruption may leave `.workstation-update.lock` in the GWRK home directory. Confirm no update process is running before removing that directory and retrying.
+
+Interactive commands check for a new promoted release once per day and print an update notice. Offline checks fail quietly. Agent and non-interactive commands skip notices. Set `GWRK_NO_UPDATE_CHECK=1` to disable automatic checks. An explicit `gwrk update --check` still queries GitHub.
+
+If you have an earlier release, use the verified workstation install above once to get the update command.
 
 ### Linux runner install (operator-only)
 
@@ -62,7 +83,7 @@ The hosted runner installer is `install-release.sh` from the same release. Its a
 | Checksum file | `TARBALL.sha256` beside the tarball |
 
 ```bash
-TAG=cli-v1.6.0-beta.11
+TAG=cli-v1.6.0-beta.12
 BASE="https://github.com/gforge-esc/gwrk/releases/download/$TAG"
 curl -fsSLO "$BASE/gwrk-$TAG.tgz"
 curl -fsSLO "$BASE/gwrk-$TAG.tgz.sha256"

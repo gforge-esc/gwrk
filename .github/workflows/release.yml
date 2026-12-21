@@ -76,9 +76,8 @@ jobs:
           # then upload idempotently so re-runs don't fail on an existing asset.
           for attempt in $(seq 1 6); do
             if gh release view "$tag" >/dev/null 2>&1; then
-              if [[ "$tag" == *-* ]]; then
-                gh release edit "$tag" --prerelease
-              fi
+              # Keep both beta and GA releases out of Latest until deployment passes.
+              gh release edit "$tag" --prerelease --latest=false
               gh release upload "$tag" "$file" "${file}.sha256" release-manifest.json install-release.sh --clobber
               echo "Uploaded ${file} to release ${tag}"
               exit 0
@@ -143,3 +142,24 @@ jobs:
           path: ${{ env.RECEIPT_DIR }}/*.json
           if-no-files-found: warn
           retention-days: 30
+
+  publish-latest:
+    needs: [release, deploy]
+    if: needs.release.outputs.release_created == 'true' && needs.deploy.result == 'success'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RELEASE_TAG: ${{ needs.release.outputs.tag }}
+      SOURCE_COMMIT: ${{ needs.release.outputs.source_commit }}
+    steps:
+      - name: Promote deployed release to Latest
+        run: |
+          current=$(gh api "repos/$GH_REPO/git/ref/heads/main" --jq .object.sha)
+          if [[ "$current" != "$SOURCE_COMMIT" ]]; then
+            echo "::error::A newer main commit superseded this deployment."
+            exit 1
+          fi
+          gh release edit "$RELEASE_TAG" --prerelease=false --latest

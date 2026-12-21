@@ -1,12 +1,26 @@
 # CLI Command Grammar and Reference
 
-Run `gwrk <command> --help` for options in the installed version. The consumer policy and independent review options require `1.6.0-beta.6` or later. Direct `--input-file` options require `1.6.0-beta.11` or later. Blocked: none.
+Run `gwrk <command> --help` for options in the installed version. The consumer policy and independent review options require `1.6.0-beta.6` or later. Direct `--input-file` options require `1.6.0-beta.11` or later. Workstation updates require `1.6.0-beta.12` or later. Blocked: none.
 
 ```text
 gwrk <verb> [subverb] <feature> [phase] [--options]
 ```
 
 Feature arguments accept a numeric prefix. For example, `001` resolves to `specs/001-my-feature`. Phase arguments accept `1`, `01` or `phase-01`.
+
+## Workstation updates
+
+| Command | Scope | Description |
+|---|---|---|
+| `gwrk update --check` | Workstation | Show the installed and latest promoted release |
+| `gwrk update` | Workstation | Verify and install the latest promoted release |
+| `gwrk --format json update --check` | Workstation | Return the update check as JSON |
+
+Run from any directory. Updates track GitHub Latest for both beta and general availability (GA) releases. The release workflow promotes Latest after production deployment.
+
+Interactive commands check for updates once per day. They print a notice on standard error when a newer release is available. Set `GWRK_NO_UPDATE_CHECK=1` to disable notices. Explicit update checks still work.
+
+See [Workstation updates](getting-started.md#workstation-updates) for installation and recovery.
 
 ## Discovery and definition
 
