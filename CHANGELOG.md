@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.6.0-beta.13](https://github.com/gforge-esc/gwrk/compare/cli-v1.6.0-beta.12...cli-v1.6.0-beta.13) (2026-12-21)
+
+
+### Bug Fixes
+
+* **portal:** verify guide navigation by destination ([cd8c23a](https://github.com/gforge-esc/gwrk/commit/cd8c23a5d93c9066330562685383cfa5177e03a6))
+
 ## [1.6.0-beta.12](https://github.com/gforge-esc/gwrk/compare/cli-v1.6.0-beta.11...cli-v1.6.0-beta.12) (2026-12-21)
 
 
