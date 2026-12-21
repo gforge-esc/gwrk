@@ -1,6 +1,6 @@
 # CLI Command Grammar and Reference
 
-Run `gwrk <command> --help` for options in the installed version. The consumer policy and independent review options require `1.6.0-beta.6` or later. Direct `--input-file` options require `1.6.0-beta.11` or later. Workstation updates require `1.6.0-beta.13` or later. Blocked: none.
+Run `gwrk <command> --help` for options in the installed version. The consumer policy and independent review options require `1.6.0-beta.6` or later. Direct `--input-file` options require `1.6.0-beta.11` or later. Workstation updates require `1.6.0-beta.13` or later. Native binding repair and the standalone installer require `1.6.0-beta.14` or later. Blocked: none.
 
 ```text
 gwrk <verb> [subverb] <feature> [phase] [--options]
@@ -14,6 +14,7 @@ Feature arguments accept a numeric prefix. For example, `001` resolves to `specs
 |---|---|---|
 | `gwrk update --check` | Workstation | Show the installed and latest promoted release |
 | `gwrk update` | Workstation | Verify and install the latest promoted release |
+| `gwrk update --repair` | Workstation | Reinstall the promoted release and verify its native SQLite binding |
 | `gwrk --format json update --check` | Workstation | Return the update check as JSON |
 
 Run from any directory. Updates track GitHub Latest for both beta and general availability (GA) releases. The release workflow promotes Latest after production deployment.

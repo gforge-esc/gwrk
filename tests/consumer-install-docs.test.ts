@@ -16,27 +16,24 @@ import path from "node:path";
 import { expect, it } from "vitest";
 
 it.each(["README.md", "docs/site/getting-started.md"])(
-  "%s stops the documented install before extraction when checksum verification fails",
+  "%s uses the verified workstation installer and stops if its download fails",
   (file) => {
     const text = readFileSync(path.resolve(file), "utf8");
     const block = [...text.matchAll(/```bash\n([\s\S]*?)```/g)]
       .map((match) => match[1])
-      .find((candidate) => candidate.includes("shasum -a 256 -c"));
+      .find((candidate) => candidate.includes("install-workstation.mjs"));
     expect(block).toBeDefined();
-    const root = mkdtempSync(path.join(tmpdir(), "gwrk-doc-checksum-"));
+    const root = mkdtempSync(path.join(tmpdir(), "gwrk-doc-install-"));
     try {
       const bin = path.join(root, "bin");
       const home = path.join(root, "home");
-      const marker = path.join(root, "tar-called");
+      const marker = path.join(root, "node-called");
       mkdirSync(bin);
       mkdirSync(home);
       for (const [command, body] of Object.entries({
-        curl: "exit 0",
-        shasum: "exit 1",
-        tar: 'printf extracted > "$GWRK_AUDIT_MARKER"',
-        pnpm: "exit 0",
-        chmod: "exit 0",
-        ln: "exit 0",
+        curl: "exit 1",
+        node: 'printf executed > "$GWRK_AUDIT_MARKER"',
+        gwrk: 'printf activated > "$GWRK_AUDIT_MARKER"',
       })) {
         writeFileSync(path.join(bin, command), `#!/bin/sh\n${body}\n`, {
           mode: 0o755,

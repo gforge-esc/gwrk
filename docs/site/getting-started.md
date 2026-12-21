@@ -1,14 +1,14 @@
-# Human Consumer Guide (v1.6.0-beta.13)
+# Human Consumer Guide (v1.6.0-beta.14)
 
 Install gwrk from a verified release archive and initialize your own repository. Then ship one bounded phase at a time. The human owner keeps final merge authority. Blocked: none.
 
-> Release note: install `cli-v1.6.0-beta.13` or later. `cli-v1.6.0-beta.1` predates architecture context setup, hosted Google authentication, the embedded portal and the Linux release manifest.
+> Release note: install `cli-v1.6.0-beta.14` or later. `cli-v1.6.0-beta.1` predates architecture context setup, hosted Google authentication, the embedded portal and the Linux release manifest.
 
 ## Runtime support
 
 | Environment | Node.js | pnpm | Platform |
 |---|---|---|---|
-| Local CLI | 20 or 22 | 9.x | macOS or Linux |
+| Local CLI | 20, 22 or 26 | Installer selects 9.15.9 | macOS or Linux |
 | CI | 20 and 22 | 9.15.9 | Ubuntu |
 | Hosted Linux runner | 22 | 9.15.9 | Linux x64 |
 
@@ -16,43 +16,22 @@ Install gwrk from a verified release archive and initialize your own repository.
 
 ### Local workstation install
 
-Each release publishes `gwrk-cli-v<version>.tgz` and a matching `.sha256` file. Verify the checksum before extraction.
+Download the standalone workstation installer from GitHub Latest. It selects the promoted release and verifies its archive and manifest before installation. It builds and tests the SQLite native binding for the Node runtime on your machine before activating the CLI.
 
 ```bash
 (
-set -e
-VERSION=1.6.0-beta.13
-TAG="cli-v$VERSION"
-BASE="https://github.com/gforge-esc/gwrk/releases/download/$TAG"
-
-mkdir -p "$HOME/.gwrk/downloads" "$HOME/.gwrk/releases/$VERSION" "$HOME/.gwrk/bin"
-cd "$HOME/.gwrk/downloads"
-curl -fsSLO "$BASE/gwrk-$TAG.tgz"
-curl -fsSLO "$BASE/gwrk-$TAG.tgz.sha256"
-shasum -a 256 -c "gwrk-$TAG.tgz.sha256"
-
-tar -xzf "gwrk-$TAG.tgz" -C "$HOME/.gwrk/releases/$VERSION" --strip-components=1
-cd "$HOME/.gwrk/releases/$VERSION"
-pnpm install --prod --frozen-lockfile --ignore-scripts
-pnpm rebuild better-sqlite3
-chmod 755 dist/cli.js
-ln -sfn "$HOME/.gwrk/releases/$VERSION/dist/cli.js" "$HOME/.gwrk/bin/gwrk"
-
-export PATH="$HOME/.gwrk/bin:$PATH"
-gwrk --version
-)
+INSTALLER_DIR=$(mktemp -d) &&
+curl -fsSL https://github.com/gforge-esc/gwrk/releases/latest/download/install-workstation.mjs -o "$INSTALLER_DIR/install-workstation.mjs" &&
+node "$INSTALLER_DIR/install-workstation.mjs"
+) && export PATH="${GWRK_HOME:-$HOME/.gwrk}/bin:$PATH" && gwrk --version
 ```
 
-1. If `shasum -a 256 -c` does not print `OK`, delete the download and stop.
-2. Add the `export PATH` line to your shell profile.
-3. Confirm `gwrk --version` prints `1.6.0-beta.13`.
-
-Do not use the legacy `scripts/install.sh` helper. It skips checksum and manifest verification.
+The installer uses pnpm 9.15.9 for frozen dependencies and runs the pinned SQLite package's native install script. It works with newer pnpm versions installed on the machine. Keep the GWRK bin directory on your PATH by adding the export command to your shell profile. The legacy `scripts/install.sh` helper lacks these checks.
 
 (workstation-updates)=
 ### Workstation updates
 
-With beta.13 or later installed, run these commands from any directory.
+With beta.14 or later installed, run these commands from any directory.
 
 ```bash
 gwrk update --check
@@ -64,7 +43,7 @@ The command uses GitHub Latest for beta and general availability (GA) releases. 
 
 The updater supports workstation releases under `~/.gwrk` or `GWRK_HOME`. It checks the active launcher on your PATH. A matching legacy launcher is redirected to the managed launcher. Source checkouts and package manager installations must use their own installation method. Hosted runners use the production deployment workflow.
 
-The updater uses pnpm 9. It can invoke the pinned pnpm version through Corepack or npm when needed. If an update fails before activation, the old launcher continues to work. A hard interruption may leave `.workstation-update.lock` in the GWRK home directory. Confirm no update process is running before removing that directory and retrying.
+The updater pins pnpm 9.15.9 via Corepack or npm when needed. It runs the native SQLite install script with the launcher Node runtime. Run `gwrk update --repair` to reinstall the current promoted release if its SQLite binding is missing or incompatible. If an update fails before activation, the old launcher continues to work. A hard interruption may leave `.workstation-update.lock` in the GWRK home directory. Confirm no update process is running before removing that directory and retrying.
 
 Interactive commands check for a new promoted release once per day and print an update notice. Offline checks fail quietly. Agent and non-interactive commands skip notices. Set `GWRK_NO_UPDATE_CHECK=1` to disable automatic checks. An explicit `gwrk update --check` still queries GitHub.
 
@@ -83,7 +62,7 @@ The hosted runner installer is `install-release.sh` from the same release. Its a
 | Checksum file | `TARBALL.sha256` beside the tarball |
 
 ```bash
-TAG=cli-v1.6.0-beta.13
+TAG=cli-v1.6.0-beta.14
 BASE="https://github.com/gforge-esc/gwrk/releases/download/$TAG"
 curl -fsSLO "$BASE/gwrk-$TAG.tgz"
 curl -fsSLO "$BASE/gwrk-$TAG.tgz.sha256"

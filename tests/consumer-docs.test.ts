@@ -23,22 +23,23 @@ const ACTIVE_DOCS = [
 
 describe("consumer install documentation", () => {
   it.each(INSTALL_DOCS)(
-    "%s verifies the checksum before extraction and installs an executable on PATH",
+    "%s uses the verified workstation installer and exports the launcher path",
     (file) => {
       const doc = read(file);
-      const checksum = doc.indexOf('shasum -a 256 -c "gwrk-$TAG.tgz.sha256"');
-      const extract = doc.indexOf('tar -xzf "gwrk-$TAG.tgz"');
-      expect(checksum).toBeGreaterThan(-1);
-      expect(extract).toBeGreaterThan(checksum);
-      expect(doc).toMatch(/mkdir -p [^\n]*"\$HOME\/\.gwrk\/bin"/);
-      expect(doc).toContain("chmod 755 dist/cli.js");
-      expect(doc).toContain(
-        'ln -sfn "$HOME/.gwrk/releases/$VERSION/dist/cli.js" "$HOME/.gwrk/bin/gwrk"',
+      const download = doc.indexOf(
+        "https://github.com/gforge-esc/gwrk/releases/latest/download/install-workstation.mjs",
       );
-      expect(doc).toContain('export PATH="$HOME/.gwrk/bin:$PATH"');
-      expect(doc).toContain(
-        'BASE="https://github.com/gforge-esc/gwrk/releases/download/$TAG"',
+      const install = doc.indexOf(
+        'node "$INSTALLER_DIR/install-workstation.mjs"',
       );
+      const activate = doc.indexOf(
+        'export PATH="${GWRK_HOME:-$HOME/.gwrk}/bin:$PATH"',
+      );
+      expect(download).toBeGreaterThan(-1);
+      expect(install).toBeGreaterThan(download);
+      expect(activate).toBeGreaterThan(install);
+      expect(doc).toContain("verifies its archive and manifest");
+      expect(doc).toContain("tests the SQLite native binding");
     },
   );
 
@@ -46,7 +47,7 @@ describe("consumer install documentation", () => {
     const workflow = read(".github/workflows/release.yml");
     expect(workflow).toContain('file="gwrk-${tag}.tgz"');
     expect(workflow).toContain(
-      'gh release upload "$tag" "$file" "${file}.sha256" release-manifest.json install-release.sh',
+      'gh release upload "$tag" "$file" "${file}.sha256" release-manifest.json install-release.sh install-workstation.mjs',
     );
     const guide = read("docs/site/getting-started.md");
     for (const asset of [

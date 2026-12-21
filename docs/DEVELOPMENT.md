@@ -126,7 +126,7 @@ External plugins live in `~/.gwrk/plugins/` (global) or `.gwrk/plugins/` (projec
 2. If the next version needs an explicit number, set `release-as` in `.release-please-config.json` in a reviewed pull request. Bump `package.json` to the same value. Do not edit `.release-please-manifest.json` or add a `CHANGELOG.md` section by hand.
 3. Promote `develop` to `main` with a reviewed squash pull request. Put a `BEGIN_COMMIT_OVERRIDE` block in its body to curate the changelog.
 4. Review and merge the release pull request that release-please opens on `main`.
-5. On merge, `release.yml` creates the tag and marks the release as pending deployment using GitHub prerelease status. It runs `scripts/release/build-linux-release.mjs` from the tag on Linux with Node 22 and pnpm `9.15.9`. It uploads the tarball and its SHA-256 checksum. It also uploads `release-manifest.json` and `install-release.sh`.
+5. On merge, `release.yml` creates the tag and marks the release as pending deployment using GitHub prerelease status. It runs `scripts/release/build-linux-release.mjs` from the tag on Linux with Node 22 and pnpm `9.15.9`. It uploads the tarball and its SHA-256 checksum. It also uploads `release-manifest.json`, `install-release.sh` and the standalone `install-workstation.mjs`.
 6. The production deployment job gates the Latest marker. The promotion job marks the deployed release as Latest for workstation updates.
 7. Merge `main` back into `develop` and remove any `release-as` value in the same pull request.
 
