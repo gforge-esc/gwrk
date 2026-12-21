@@ -1,6 +1,6 @@
 # CLI Command Grammar and Reference
 
-Run `gwrk <command> --help` for options in the installed version. The consumer policy and independent review options require `1.6.0-beta.6` or later. Direct `--input-file` options require `1.6.0-beta.11` or later. Workstation updates require `1.6.0-beta.12` or later. Blocked: none.
+Run `gwrk <command> --help` for options in the installed version. The consumer policy and independent review options require `1.6.0-beta.6` or later. Direct `--input-file` options require `1.6.0-beta.11` or later. Workstation updates require `1.6.0-beta.13` or later. Blocked: none.
 
 ```text
 gwrk <verb> [subverb] <feature> [phase] [--options]

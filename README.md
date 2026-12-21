@@ -2,7 +2,7 @@
 
 gwrk is a beta command-line orchestrator and hosted control plane for spec-first engineering. Start at [gwrk.gforge.ai](https://gwrk.gforge.ai) for the hosted portal and embedded guides. Install the CLI from [GitHub Releases](https://github.com/gforge-esc/gwrk/releases) to run gwrk inside your own project. Blocked: none.
 
-> Release notice: install `cli-v1.6.0-beta.12` or later for workstation updates. Use `gwrk update` to install future promoted beta and GA releases.
+> Release notice: install `cli-v1.6.0-beta.13` or later for workstation updates. Use `gwrk update` to install future promoted beta and GA releases.
 
 ![gwrk flamingo mascot](docs/branding/gwrk-flamingo-flat.png)
 
@@ -39,7 +39,7 @@ Download the release archive and its checksum. Verify the checksum before you ex
 ```bash
 (
 set -e
-VERSION=1.6.0-beta.12
+VERSION=1.6.0-beta.13
 TAG="cli-v$VERSION"
 BASE="https://github.com/gforge-esc/gwrk/releases/download/$TAG"
 
@@ -69,7 +69,7 @@ The legacy `scripts/install.sh` helper resolves the latest release without check
 
 ## Update gwrk
 
-For beta.12 or later, run:
+For beta.13 or later, run:
 
 ```bash
 gwrk update --check
@@ -140,7 +140,7 @@ Read [CONTRIBUTING.md](CONTRIBUTING.md) and [docs/DEVELOPMENT.md](docs/DEVELOPME
 
 ## CLI commands
 
-The table matches `gwrk --help` in `1.6.0-beta.12`. Run `gwrk <command> --help` for flags.
+The table matches `gwrk --help` in `1.6.0-beta.13`. Run `gwrk <command> --help` for flags.
 
 | Command | Group | Purpose |
 |---|---|---|

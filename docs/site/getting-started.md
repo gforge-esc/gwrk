@@ -1,8 +1,8 @@
-# Human Consumer Guide (v1.6.0-beta.12)
+# Human Consumer Guide (v1.6.0-beta.13)
 
 Install gwrk from a verified release archive and initialize your own repository. Then ship one bounded phase at a time. The human owner keeps final merge authority. Blocked: none.
 
-> Release note: install `cli-v1.6.0-beta.12` or later. `cli-v1.6.0-beta.1` predates architecture context setup, hosted Google authentication, the embedded portal and the Linux release manifest.
+> Release note: install `cli-v1.6.0-beta.13` or later. `cli-v1.6.0-beta.1` predates architecture context setup, hosted Google authentication, the embedded portal and the Linux release manifest.
 
 ## Runtime support
 
@@ -21,7 +21,7 @@ Each release publishes `gwrk-cli-v<version>.tgz` and a matching `.sha256` file. 
 ```bash
 (
 set -e
-VERSION=1.6.0-beta.12
+VERSION=1.6.0-beta.13
 TAG="cli-v$VERSION"
 BASE="https://github.com/gforge-esc/gwrk/releases/download/$TAG"
 
@@ -45,14 +45,14 @@ gwrk --version
 
 1. If `shasum -a 256 -c` does not print `OK`, delete the download and stop.
 2. Add the `export PATH` line to your shell profile.
-3. Confirm `gwrk --version` prints `1.6.0-beta.12`.
+3. Confirm `gwrk --version` prints `1.6.0-beta.13`.
 
 Do not use the legacy `scripts/install.sh` helper. It skips checksum and manifest verification.
 
 (workstation-updates)=
 ### Workstation updates
 
-With beta.12 or later installed, run these commands from any directory.
+With beta.13 or later installed, run these commands from any directory.
 
 ```bash
 gwrk update --check
@@ -83,7 +83,7 @@ The hosted runner installer is `install-release.sh` from the same release. Its a
 | Checksum file | `TARBALL.sha256` beside the tarball |
 
 ```bash
-TAG=cli-v1.6.0-beta.12
+TAG=cli-v1.6.0-beta.13
 BASE="https://github.com/gforge-esc/gwrk/releases/download/$TAG"
 curl -fsSLO "$BASE/gwrk-$TAG.tgz"
 curl -fsSLO "$BASE/gwrk-$TAG.tgz.sha256"
