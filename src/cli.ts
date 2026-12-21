@@ -16,6 +16,7 @@ import {
   writeScopedStderr,
   writeScopedStdout,
 } from "./adapters/cli/output-scope.js";
+import { updateNotice } from "./adapters/release/workstation-update.js";
 import { createAssessCommand } from "./commands/assess.js";
 import { createAuthCommand } from "./commands/auth.js";
 import { createDbCommand } from "./commands/db.js";
@@ -36,6 +37,8 @@ import { createSkillCommand } from "./commands/skill.js";
 import { createStatusCommand } from "./commands/status.js";
 import { createTasksCommand } from "./commands/tasks.js";
 import { createTestCommand } from "./commands/test.js";
+import { createUpdateCommand } from "./commands/update.js";
+import { shouldCheckForUpdate } from "./domain/cli-update.js";
 import {
   resolveProjectInfoConfigDirectories,
   resolveWorkingDirectory,
@@ -115,6 +118,7 @@ export function createCliProgram(): Command {
             "project",
             "plugin",
             "models",
+            "update",
           ];
 
           out += `  ${CYAN}Foxtrot Charlie${RESET}\n`;
@@ -180,6 +184,7 @@ export function createCliProgram(): Command {
   program.addCommand(createSkillCommand());
   program.addCommand(createPluginCommand());
   program.addCommand(createModelsCommand());
+  program.addCommand(createUpdateCommand(pkg.version));
 
   /**
    * Recursively apply exitOverride to a command and all its subcommands.
@@ -232,6 +237,7 @@ export function createCliProgram(): Command {
       actionCommand.name() === "assess" ||
       actionCommand.name() === "harvest" ||
       actionCommand.name() === "status" ||
+      actionCommand.name() === "update" ||
       isAuthKeyCommand ||
       commandPath === "define adr" ||
       [
@@ -334,5 +340,17 @@ if (
   (entrypoint === modulePath ||
     (existsSync(entrypoint) && realpathSync(entrypoint) === modulePath))
 ) {
+  if (
+    shouldCheckForUpdate({
+      interactive: Boolean(
+        process.stdin.isTTY && process.stdout.isTTY && process.stderr.isTTY,
+      ),
+      args: process.argv.slice(2),
+      env: process.env,
+    })
+  ) {
+    const notice = await updateNotice(pkg.version);
+    if (notice) process.stderr.write(`${notice}\n`);
+  }
   process.exitCode = await runCli();
 }

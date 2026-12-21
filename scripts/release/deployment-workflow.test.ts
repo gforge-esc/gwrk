@@ -96,6 +96,24 @@ describe("pipeline-owned production deployment", () => {
     expect(steps.at(-1).uses).toBe("actions/upload-artifact@v4");
     for (const step of steps) expect(step.run ?? "").not.toContain("${{");
   });
+  it("promotes only a successfully deployed release to Latest", () => {
+    const upload = release.jobs.release.steps.find(
+      (step: { name: string }) => step.name === "Upload Linux release assets",
+    );
+    expect(upload.run).toContain(
+      'gh release edit "$tag" --prerelease --latest=false',
+    );
+    const publish = release.jobs["publish-latest"];
+    expect(publish.needs).toEqual(["release", "deploy"]);
+    expect(publish.if).toContain("needs.deploy.result == 'success'");
+    expect(publish.permissions).toEqual({ contents: "write" });
+    expect(publish.steps[0].run).toContain(
+      '[[ "$current" != "$SOURCE_COMMIT" ]]',
+    );
+    expect(publish.steps[0].run).toContain(
+      'gh release edit "$RELEASE_TAG" --prerelease=false --latest',
+    );
+  });
   it("limits OIDC and SendCommand to the approved environment, document and instance", () => {
     const role = bootstrap.Resources.GitHubDeployRole.Properties;
     expect(

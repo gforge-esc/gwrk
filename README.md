@@ -2,7 +2,7 @@
 
 gwrk is a beta command-line orchestrator and hosted control plane for spec-first engineering. Start at [gwrk.gforge.ai](https://gwrk.gforge.ai) for the hosted portal and embedded guides. Install the CLI from [GitHub Releases](https://github.com/gforge-esc/gwrk/releases) to run gwrk inside your own project. Blocked: none.
 
-> Release notice: install `cli-v1.6.0-beta.11` or later for direct file input and reliable streaming. See [Text input and reference files](docs/site/cli-reference.md#text-input-and-reference-files).
+> Release notice: install `cli-v1.6.0-beta.12` or later for workstation updates. Use `gwrk update` to install future promoted beta and GA releases.
 
 ![gwrk flamingo mascot](docs/branding/gwrk-flamingo-flat.png)
 
@@ -39,7 +39,7 @@ Download the release archive and its checksum. Verify the checksum before you ex
 ```bash
 (
 set -e
-VERSION=1.6.0-beta.11
+VERSION=1.6.0-beta.12
 TAG="cli-v$VERSION"
 BASE="https://github.com/gforge-esc/gwrk/releases/download/$TAG"
 
@@ -66,6 +66,17 @@ If `shasum -a 256 -c` does not print `OK`, delete the download and stop. Add the
 Hosted Linux runners use the verified installer from the same release. The [Human Consumer Guide](docs/site/getting-started.md#linux-runner-install-operator-only) lists its arguments and host requirements.
 
 The legacy `scripts/install.sh` helper resolves the latest release without checksum or manifest verification. Use the steps above instead.
+
+## Update gwrk
+
+For beta.12 or later, run:
+
+```bash
+gwrk update --check
+gwrk update
+```
+
+Interactive CLI commands notify you when a newer promoted beta or GA release is available. See [Workstation updates](docs/site/getting-started.md#workstation-updates).
 
 ## Use gwrk in your project
 
@@ -129,7 +140,7 @@ Read [CONTRIBUTING.md](CONTRIBUTING.md) and [docs/DEVELOPMENT.md](docs/DEVELOPME
 
 ## CLI commands
 
-The table matches `gwrk --help` in `1.6.0-beta.11`. Run `gwrk <command> --help` for flags.
+The table matches `gwrk --help` in `1.6.0-beta.12`. Run `gwrk <command> --help` for flags.
 
 | Command | Group | Purpose |
 |---|---|---|
@@ -142,6 +153,7 @@ The table matches `gwrk --help` in `1.6.0-beta.11`. Run `gwrk <command> --help` 
 | `assess` | Operations | Assess code against the declared architecture |
 | `auth` | Operations | Create, list, rotate and revoke hosted API credentials |
 | `tasks` | Operations | Query and update feature task state |
+| `update` | Operations | Check for and install the latest verified workstation release |
 | `plan` | Operations | Query the project build plan |
 | `db` | Operations | Inspect the ledger and run backup, restore and rollback checks |
 | `server` | Operations | Start, stop and inspect the build server daemon |
