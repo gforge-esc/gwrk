@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.6.0-beta.14](https://github.com/gforge-esc/gwrk/compare/cli-v1.6.0-beta.13...cli-v1.6.0-beta.14) (2026-12-21)
+
+
+### Bug Fixes
+
+* **cli:** verify native SQLite on workstation install and repair ([992a8e5](https://github.com/gforge-esc/gwrk/commit/992a8e5e872a1a7ad994f9d451625c9035cd3fcf))
+
 ## [1.6.0-beta.13](https://github.com/gforge-esc/gwrk/compare/cli-v1.6.0-beta.12...cli-v1.6.0-beta.13) (2026-12-21)
 
 
