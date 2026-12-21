@@ -54,9 +54,27 @@ export function openDatabase({
     fs.mkdirSync(path.dirname(dbPath), { recursive: true });
   }
 
-  const connection = new Database(dbPath, {
-    fileMustExist: migrationMode === "verify-only",
-  });
+  let connection: Database.Database;
+  try {
+    connection = new Database(dbPath, {
+      fileMustExist: migrationMode === "verify-only",
+    });
+  } catch (error) {
+    if (
+      error instanceof Error &&
+      (error.message.includes("Could not locate the bindings file") ||
+        (error as NodeJS.ErrnoException).code === "ERR_DLOPEN_FAILED")
+    ) {
+      const repair = process.env.GWRK_RUNTIME_DIR
+        ? "Redeploy the verified hosted release."
+        : "Run 'gwrk update --repair' to reinstall and verify the native SQLite binding. For initial installation, see https://gwrk.gforge.ai/#guide-getting-started.";
+      throw new Error(
+        `The better-sqlite3 native binding is unavailable for Node ${process.version} on ${process.platform}/${process.arch}. ${repair}`,
+        { cause: error },
+      );
+    }
+    throw error;
+  }
   try {
     if (migrationMode === "verify-only")
       verifyMigrationInventory(connection, migrationsDir);

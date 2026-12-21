@@ -150,27 +150,46 @@ function launcherText(node: string, cli: string): string {
   return `#!/bin/sh\nexec ${quote(node)} ${quote(cli)} "$@"\n`;
 }
 
+function parseLauncherText(
+  text: string,
+): { node: string; cli: string } | undefined {
+  const match =
+    /^#!\/bin\/sh\nexec ('(?:[^']|'\\'')*'|[A-Za-z0-9_./+-]+) ('(?:[^']|'\\'')*'|[A-Za-z0-9_./+-]+) "\$@"\n$/.exec(
+      text,
+    );
+  if (!match) return undefined;
+  const decode = (token: string) =>
+    token.startsWith("'") ? token.slice(1, -1).replaceAll("'\\''", "'") : token;
+  return { node: decode(match[1]), cli: decode(match[2]) };
+}
+
+async function launcherReference(
+  path: string,
+): Promise<{ cli: string; node?: string } | undefined> {
+  try {
+    const target = await realpath(path);
+    if (target.endsWith("/dist/cli.js")) return { cli: target };
+    const info = await lstat(target);
+    if (!info.isFile() || info.size > 4096) return undefined;
+    const parsed = parseLauncherText(await readFile(target, "utf8"));
+    if (!parsed || !parsed.cli.startsWith("/") || !parsed.node.startsWith("/"))
+      return undefined;
+    return { cli: await realpath(parsed.cli), node: parsed.node };
+  } catch {
+    return undefined;
+  }
+}
+
 async function targetsLauncher(
   path: string,
   currentCli: string,
   node: string,
 ): Promise<boolean> {
+  const reference = await launcherReference(path);
+  if (!reference || reference.cli !== currentCli) return false;
+  if (!reference.node || reference.node === node) return true;
   try {
-    const target = await realpath(path);
-    if (target === currentCli) return true;
-    const info = await lstat(target);
-    if (!info.isFile() || info.size > 4096) return false;
-    const text = await readFile(target, "utf8");
-    if (text === launcherText(node, currentCli)) return true;
-    const legacy =
-      /^#!\/bin\/sh\nexec ([A-Za-z0-9_./+-]+) ([A-Za-z0-9_./+-]+) "\$@"\n$/.exec(
-        text,
-      );
-    return Boolean(
-      legacy &&
-        (await realpath(legacy[1])) === (await realpath(node)) &&
-        (await realpath(legacy[2])) === currentCli,
-    );
+    return (await realpath(reference.node)) === (await realpath(node));
   } catch {
     return false;
   }
@@ -221,6 +240,18 @@ async function aliasLauncher(path: string, canonical: string): Promise<void> {
   }
 }
 
+function managedCli(releases: string, cli: string, current: string): boolean {
+  const [directory, ...suffix] = relative(releases, cli).split("/");
+  const generatedPrefix = `${current}-update-`;
+  const generated =
+    directory.startsWith(generatedPrefix) &&
+    /^[a-f0-9-]{36}$/.test(directory.slice(generatedPrefix.length));
+  return (
+    (directory === current || directory === `cli-v${current}` || generated) &&
+    ["dist/cli.js", "package/dist/cli.js"].includes(suffix.join("/"))
+  );
+}
+
 async function managedLaunchers(
   home: string,
   current: string,
@@ -234,17 +265,9 @@ async function managedLaunchers(
       "No managed workstation releases found. See https://gwrk.gforge.ai/#guide-getting-started.",
     );
   });
-  const [directory, ...suffix] = relative(releases, actualCli).split("/");
-  const generatedPrefix = `${current}-update-`;
-  const generated =
-    directory.startsWith(generatedPrefix) &&
-    /^[a-f0-9-]{36}$/.test(directory.slice(generatedPrefix.length));
-  const versionDirectory =
-    directory === current || directory === `cli-v${current}` || generated;
   if (
     releases !== join(home, "releases") ||
-    !versionDirectory ||
-    !["dist/cli.js", "package/dist/cli.js"].includes(suffix.join("/"))
+    !managedCli(releases, actualCli, current)
   ) {
     throw new Error(
       "This CLI is not a managed workstation release. Install using the workstation guide at https://gwrk.gforge.ai/#guide-getting-started.",
@@ -332,7 +355,7 @@ async function verifyContents(
 
 function packageManager(run: Run, cwd: string): [string, string[]] {
   try {
-    if (/^9\./.test(run("pnpm", ["--version"], cwd).trim()))
+    if (run("pnpm", ["--version"], cwd).trim() === PNPM_VERSION)
       return ["pnpm", []];
   } catch {
     // Try the pinned package manager below.
@@ -378,44 +401,65 @@ interface UpdateOptions {
   cli?: string;
   node?: string;
   searchPath?: string;
+  repair?: boolean;
   download?: (url: string, timeout: number, limit: number) => Promise<Buffer>;
   run?: Run;
 }
 
-export async function installWorkstationRelease(
-  current: string,
-  release: LatestRelease,
-  options: UpdateOptions = {},
-): Promise<void> {
-  if (!newerRelease(current, release)) return;
+type ManagedLaunchers = Awaited<ReturnType<typeof managedLaunchers>>;
+
+function assertReleaseIdentity(release: LatestRelease): void {
   if (
     release.tag !== `cli-v${release.version}` ||
     release.archiveName !== `gwrk-${release.tag}.tgz`
   ) {
     throw new Error("Release identity does not match its version.");
   }
-  if (process.env.GWRK_RUNTIME_DIR)
+  if (process.env.GWRK_RUNTIME_DIR) {
     throw new Error(
       "Hosted runners update through the production release workflow.",
     );
-  const home = await realpath(options.home ?? gwrkHome()).catch(() => {
-    throw new Error(
-      "No managed workstation installation found. See https://gwrk.gforge.ai/#guide-getting-started.",
-    );
-  });
-  const node = options.node ?? process.execPath;
-  const cli =
-    options.cli ?? fileURLToPath(new URL("../../cli.js", import.meta.url));
-  const searchPath = options.searchPath ?? process.env.PATH ?? "";
-  const run = options.run ?? subprocess(node);
-  const download = options.download ?? fetchBytes;
-  const { canonical, active, actualCli, releases } = await managedLaunchers(
-    home,
-    current,
-    cli,
-    node,
-    searchPath,
-  );
+  }
+}
+
+async function activateManagedLaunchers(
+  launchers: ManagedLaunchers,
+  oldNode: string,
+  node: string,
+  nextCli: string,
+): Promise<void> {
+  const { canonical, active, actualCli } = launchers;
+  await mkdir(dirname(canonical), { recursive: true });
+  // Point matching legacy launchers at the canonical launcher before changing its release.
+  if (active !== canonical) {
+    if (!(await lstat(canonical).catch(() => undefined)))
+      await replaceLauncher(canonical, oldNode, actualCli);
+    if (
+      !(await targetsLauncher(active, actualCli, oldNode)) ||
+      !(await targetsLauncher(canonical, actualCli, oldNode))
+    ) {
+      throw new Error("The gwrk launcher changed during update.");
+    }
+    await aliasLauncher(active, canonical);
+  }
+  if (!(await targetsLauncher(canonical, actualCli, oldNode)))
+    throw new Error("The gwrk launcher changed during update.");
+  await replaceLauncher(canonical, node, nextCli);
+}
+
+async function publishWorkstationRelease(
+  release: LatestRelease,
+  input: {
+    home: string;
+    releases: string;
+    node: string;
+    run: Run;
+    download: (url: string, timeout: number, limit: number) => Promise<Buffer>;
+    recheck: () => Promise<void>;
+    activate: (cli: string) => Promise<void>;
+  },
+): Promise<void> {
+  const { home, releases, node, run, download, recheck, activate } = input;
   const lock = join(home, ".workstation-update.lock");
   try {
     await mkdir(lock, { mode: 0o700 });
@@ -428,8 +472,7 @@ export async function installWorkstationRelease(
   }
   let staging: string | undefined;
   try {
-    // Recheck after acquiring the lock to avoid replacing a concurrent update.
-    await managedLaunchers(home, current, actualCli, node, searchPath);
+    await recheck();
     staging = await mkdtemp(join(releases, ".update-"));
     const base = `${DOWNLOAD}/${release.tag}`;
     const [archiveBytes, checksumBytes, manifestBytes, commitBytes] =
@@ -483,7 +526,17 @@ export async function installWorkstationRelease(
       [...prefix, "install", "--prod", "--frozen-lockfile", "--ignore-scripts"],
       candidate,
     );
-    run(manager, [...prefix, "rebuild", "better-sqlite3"], candidate);
+    // Run only the pinned native dependency's install script on the launcher runtime.
+    run(
+      "npm",
+      [
+        "--prefix",
+        join(candidate, "node_modules/better-sqlite3"),
+        "run",
+        "install",
+      ],
+      candidate,
+    );
     await verifyContents(candidate, manifest);
     await chmod(join(candidate, "dist/cli.js"), 0o755);
     await writeFile(join(candidate, "release-manifest.json"), manifestBytes, {
@@ -497,25 +550,159 @@ export async function installWorkstationRelease(
       : versionPath;
     await rename(candidate, target);
     smokeTest(target, manifest, node, run);
-    const nextCli = join(target, "dist/cli.js");
-    await mkdir(dirname(canonical), { recursive: true });
-    // Normalize a matching legacy PATH shim to the canonical launcher while it still selects the old CLI.
-    if (active !== canonical) {
-      if (!(await lstat(canonical).catch(() => undefined)))
-        await replaceLauncher(canonical, node, actualCli);
-      if (
-        !(await targetsLauncher(active, actualCli, node)) ||
-        !(await targetsLauncher(canonical, actualCli, node))
-      ) {
-        throw new Error("The gwrk launcher changed during update.");
-      }
-      await aliasLauncher(active, canonical);
-    }
-    if (!(await targetsLauncher(canonical, actualCli, node)))
-      throw new Error("The gwrk launcher changed during update.");
-    await replaceLauncher(canonical, node, nextCli);
+    await activate(join(target, "dist/cli.js"));
   } finally {
     if (staging) await rm(staging, { recursive: true, force: true });
     await rm(lock, { recursive: true, force: true });
   }
+}
+
+export async function installWorkstationRelease(
+  current: string,
+  release: LatestRelease,
+  options: UpdateOptions = {},
+): Promise<void> {
+  if (
+    !newerRelease(current, release) &&
+    !(options.repair && current === release.version)
+  )
+    return;
+  assertReleaseIdentity(release);
+  const home = await realpath(options.home ?? gwrkHome()).catch(() => {
+    throw new Error(
+      "No managed workstation installation found. See https://gwrk.gforge.ai/#guide-getting-started.",
+    );
+  });
+  const node = options.node ?? process.execPath;
+  const cli =
+    options.cli ?? fileURLToPath(new URL("../../cli.js", import.meta.url));
+  const searchPath = options.searchPath ?? process.env.PATH ?? "";
+  const launchers = await managedLaunchers(
+    home,
+    current,
+    cli,
+    node,
+    searchPath,
+  );
+  await publishWorkstationRelease(release, {
+    home,
+    releases: launchers.releases,
+    node,
+    run: options.run ?? subprocess(node),
+    download: options.download ?? fetchBytes,
+    recheck: async () => {
+      await managedLaunchers(
+        home,
+        current,
+        launchers.actualCli,
+        node,
+        searchPath,
+      );
+    },
+    activate: (nextCli) =>
+      activateManagedLaunchers(launchers, node, node, nextCli),
+  });
+}
+
+async function existingInstallation(path: string, releases: string) {
+  const reference = await launcherReference(path);
+  if (!reference) return undefined;
+  try {
+    const pkg = JSON.parse(
+      await readFile(
+        join(dirname(dirname(reference.cli)), "package.json"),
+        "utf8",
+      ),
+    );
+    if (
+      pkg.name !== "@gwrk/cli" ||
+      typeof pkg.version !== "string" ||
+      !managedCli(releases, reference.cli, pkg.version)
+    )
+      return undefined;
+    return { ...reference, version: pkg.version };
+  } catch {
+    return undefined;
+  }
+}
+
+export async function bootstrapWorkstationRelease(
+  release: LatestRelease,
+  options: UpdateOptions = {},
+): Promise<void> {
+  assertReleaseIdentity(release);
+  const requestedHome = options.home ?? gwrkHome();
+  await mkdir(requestedHome, { recursive: true, mode: 0o700 });
+  const home = await realpath(requestedHome);
+  const releases = join(home, "releases");
+  const bin = join(home, "bin");
+  for (const directory of [releases, bin]) {
+    await mkdir(directory, { recursive: true });
+    if ((await realpath(directory)) !== directory)
+      throw new Error(
+        `Managed installation directory is a symlink: ${directory}`,
+      );
+  }
+  const node = options.node ?? process.execPath;
+  const searchPath = options.searchPath ?? process.env.PATH ?? "";
+  const canonical = join(bin, "gwrk");
+  const active = await executableOnPath(searchPath);
+  const canonicalExists = Boolean(
+    await lstat(canonical).catch(() => undefined),
+  );
+  const previous = canonicalExists
+    ? await existingInstallation(canonical, releases)
+    : active
+      ? await existingInstallation(active, releases)
+      : undefined;
+  if (canonicalExists && !previous)
+    throw new Error(
+      "The managed launcher does not select a recognized workstation installation.",
+    );
+  if (
+    previous &&
+    previous.version !== release.version &&
+    !newerRelease(previous.version, release)
+  ) {
+    throw new Error(
+      "The installed workstation release is newer than GitHub Latest.",
+    );
+  }
+  const oldNode = previous?.node ?? node;
+  let launchers: ManagedLaunchers | undefined;
+  if (previous) {
+    const selectedPath =
+      active && (await targetsLauncher(active, previous.cli, oldNode))
+        ? searchPath
+        : bin;
+    launchers = await managedLaunchers(
+      home,
+      previous.version,
+      previous.cli,
+      oldNode,
+      selectedPath,
+    );
+  }
+  const recheck = async () => {
+    if (launchers && previous) {
+      if (!(await targetsLauncher(launchers.active, previous.cli, oldNode)))
+        throw new Error("The gwrk launcher changed during installation.");
+    } else if (await lstat(canonical).catch(() => undefined)) {
+      throw new Error("The managed launcher changed during installation.");
+    }
+  };
+  await publishWorkstationRelease(release, {
+    home,
+    releases,
+    node,
+    run: options.run ?? subprocess(node),
+    download: options.download ?? fetchBytes,
+    recheck,
+    activate: async (nextCli) => {
+      await recheck();
+      if (launchers)
+        await activateManagedLaunchers(launchers, oldNode, node, nextCli);
+      else await replaceLauncher(canonical, node, nextCli);
+    },
+  });
 }

@@ -2,7 +2,7 @@
 
 gwrk is a beta command-line orchestrator and hosted control plane for spec-first engineering. Start at [gwrk.gforge.ai](https://gwrk.gforge.ai) for the hosted portal and embedded guides. Install the CLI from [GitHub Releases](https://github.com/gforge-esc/gwrk/releases) to run gwrk inside your own project. Blocked: none.
 
-> Release notice: install `cli-v1.6.0-beta.13` or later for workstation updates. Use `gwrk update` to install future promoted beta and GA releases.
+> Release notice: install `cli-v1.6.0-beta.14` or later with the verified workstation installer. Use `gwrk update` to install future promoted beta and GA releases.
 
 ![gwrk flamingo mascot](docs/branding/gwrk-flamingo-flat.png)
 
@@ -24,7 +24,7 @@ gwrk is a beta command-line orchestrator and hosted control plane for spec-first
 
 | Environment | Node.js | pnpm | Platform |
 |---|---|---|---|
-| Local CLI | 20 or 22 | 9.x | macOS or Linux |
+| Local CLI | 20, 22 or 26 | Installer selects 9.15.9 | macOS or Linux |
 | CI | 20 and 22 | 9.15.9 | Ubuntu |
 | Hosted Linux runner | 22 | 9.15.9 | Linux x64 |
 
@@ -34,49 +34,30 @@ Built-in agent backends are `agy`, `claude` and `codex`. The `gemini` backend is
 
 ## Install the CLI
 
-Download the release archive and its checksum. Verify the checksum before you extract the archive. Each release asset uses the tag name `cli-v<version>`.
+Download the standalone workstation installer from GitHub Latest. It selects the promoted release and verifies its archive and manifest before installation. It builds and tests the SQLite native binding for the Node runtime on your machine before activating the CLI.
 
 ```bash
 (
-set -e
-VERSION=1.6.0-beta.13
-TAG="cli-v$VERSION"
-BASE="https://github.com/gforge-esc/gwrk/releases/download/$TAG"
-
-mkdir -p "$HOME/.gwrk/downloads" "$HOME/.gwrk/releases/$VERSION" "$HOME/.gwrk/bin"
-cd "$HOME/.gwrk/downloads"
-curl -fsSLO "$BASE/gwrk-$TAG.tgz"
-curl -fsSLO "$BASE/gwrk-$TAG.tgz.sha256"
-shasum -a 256 -c "gwrk-$TAG.tgz.sha256"
-
-tar -xzf "gwrk-$TAG.tgz" -C "$HOME/.gwrk/releases/$VERSION" --strip-components=1
-cd "$HOME/.gwrk/releases/$VERSION"
-pnpm install --prod --frozen-lockfile --ignore-scripts
-pnpm rebuild better-sqlite3
-chmod 755 dist/cli.js
-ln -sfn "$HOME/.gwrk/releases/$VERSION/dist/cli.js" "$HOME/.gwrk/bin/gwrk"
-
-export PATH="$HOME/.gwrk/bin:$PATH"
-gwrk --version
-)
+INSTALLER_DIR=$(mktemp -d) &&
+curl -fsSL https://github.com/gforge-esc/gwrk/releases/latest/download/install-workstation.mjs -o "$INSTALLER_DIR/install-workstation.mjs" &&
+node "$INSTALLER_DIR/install-workstation.mjs"
+) && export PATH="${GWRK_HOME:-$HOME/.gwrk}/bin:$PATH" && gwrk --version
 ```
 
-If `shasum -a 256 -c` does not print `OK`, delete the download and stop. Add the `export PATH` line to your shell profile to keep `gwrk` on your `PATH`.
+The installer uses pnpm 9.15.9 for frozen dependencies and runs the pinned SQLite package's native install script. It works with newer pnpm versions installed on the machine. Keep the GWRK bin directory on your PATH by adding the export command to your shell profile. The legacy `scripts/install.sh` helper lacks these checks.
 
-Hosted Linux runners use the verified installer from the same release. The [Human Consumer Guide](docs/site/getting-started.md#linux-runner-install-operator-only) lists its arguments and host requirements.
-
-The legacy `scripts/install.sh` helper resolves the latest release without checksum or manifest verification. Use the steps above instead.
+Hosted Linux runners use the verified operator installer from the same release. See the [Human Consumer Guide](docs/site/getting-started.md#linux-runner-install-operator-only).
 
 ## Update gwrk
 
-For beta.13 or later, run:
+For beta.14 or later, run:
 
 ```bash
 gwrk update --check
 gwrk update
 ```
 
-Interactive CLI commands notify you when a newer promoted beta or GA release is available. See [Workstation updates](docs/site/getting-started.md#workstation-updates).
+Run `gwrk update --repair` if the installed native binding fails. Interactive CLI commands notify you when a newer promoted beta or GA release is available. See [Workstation updates](docs/site/getting-started.md#workstation-updates).
 
 ## Use gwrk in your project
 
@@ -140,7 +121,7 @@ Read [CONTRIBUTING.md](CONTRIBUTING.md) and [docs/DEVELOPMENT.md](docs/DEVELOPME
 
 ## CLI commands
 
-The table matches `gwrk --help` in `1.6.0-beta.13`. Run `gwrk <command> --help` for flags.
+The table matches `gwrk --help` in `1.6.0-beta.14`. Run `gwrk <command> --help` for flags.
 
 | Command | Group | Purpose |
 |---|---|---|

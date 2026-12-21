@@ -78,7 +78,7 @@ jobs:
             if gh release view "$tag" >/dev/null 2>&1; then
               # Keep both beta and GA releases out of Latest until deployment passes.
               gh release edit "$tag" --prerelease --latest=false
-              gh release upload "$tag" "$file" "${file}.sha256" release-manifest.json install-release.sh --clobber
+              gh release upload "$tag" "$file" "${file}.sha256" release-manifest.json install-release.sh install-workstation.mjs --clobber
               echo "Uploaded ${file} to release ${tag}"
               exit 0
             fi

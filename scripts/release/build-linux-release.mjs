@@ -51,6 +51,24 @@ export async function packRelease(
   }
 }
 
+export function buildWorkstationInstaller(sourceDir, outputPath) {
+  execFileSync(
+    "pnpm",
+    [
+      "exec",
+      "esbuild",
+      "src/release/workstation-bootstrap.ts",
+      "--bundle",
+      "--platform=node",
+      "--format=esm",
+      "--target=node20",
+      '--banner:js=import { createRequire } from "node:module"; const require = createRequire(import.meta.url);',
+      `--outfile=${outputPath}`,
+    ],
+    { cwd: sourceDir, stdio: "inherit" },
+  );
+}
+
 export async function buildRelease(outputDir, releaseTag) {
   const root = resolve(
     process.env.GWRK_RELEASE_BUILDS_ROOT ??
@@ -173,6 +191,10 @@ async function buildGuardedRelease(outputDir, releaseTag) {
 
     const tarball = join(staging, "release.tgz");
     await packRelease(staging, tarball, workspace);
+    buildWorkstationInstaller(
+      staging,
+      join(outputDir, "install-workstation.mjs"),
+    );
 
     const { validateReleaseManifest } = await import(
       pathToFileURL(join(staging, "dist/domain/release-packaging.js")).href

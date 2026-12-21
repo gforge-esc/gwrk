@@ -4,6 +4,7 @@
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { runCli } from "../cli.js";
+import pkg from "../../package.json" with { type: "json" };
 import { installWorkstationRelease, readLatestRelease } from "../adapters/release/workstation-update.js";
 
 vi.mock("../adapters/release/workstation-update.js", () => ({
@@ -42,6 +43,20 @@ describe("gwrk update CLI", () => {
     expect(result.code).toBe(0);
     expect(installWorkstationRelease).toHaveBeenCalledOnce();
     expect(result.stdout).toContain("Updated gwrk");
+  });
+
+  it("repairs the currently promoted version on explicit request", async () => {
+    vi.mocked(readLatestRelease).mockResolvedValueOnce({ version: pkg.version, tag: `cli-v${pkg.version}`, archiveName: `gwrk-cli-v${pkg.version}.tgz` });
+    const result = await invoke(["update", "--repair"]);
+    expect(result.code).toBe(0);
+    expect(installWorkstationRelease).toHaveBeenCalledWith(pkg.version, expect.objectContaining({ version: pkg.version }), { repair: true });
+    expect(result.stdout).toContain("Repaired gwrk");
+  });
+
+  it("rejects --check and --repair together", async () => {
+    const result = await invoke(["update", "--check", "--repair"]);
+    expect(result.code).toBe(2);
+    expect(installWorkstationRelease).not.toHaveBeenCalled();
   });
 
   it("returns a nonzero signal when release lookup fails", async () => {

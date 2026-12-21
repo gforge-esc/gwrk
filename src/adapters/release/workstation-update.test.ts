@@ -18,6 +18,7 @@ import { delimiter, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { readReleaseInventory } from "./inventory.js";
 import {
+  bootstrapWorkstationRelease,
   installWorkstationRelease,
   updateNotice,
 } from "./workstation-update.js";
@@ -100,6 +101,7 @@ describe("workstation update", () => {
       throw new Error("Unexpected URL");
     });
     run = vi.fn((command: string, args: string[], cwd: string) => {
+      if (command === "npm") return "";
       if (command === "pnpm") return args[0] === "--version" ? "9.15.9" : "";
       if (command === process.execPath && args[0] === "--input-type=module")
         return "";
@@ -138,10 +140,123 @@ describe("workstation update", () => {
       expect.any(String),
     );
     expect(run).toHaveBeenCalledWith(
-      "pnpm",
-      ["rebuild", "better-sqlite3"],
+      "npm",
+      [
+        "--prefix",
+        expect.stringContaining("node_modules/better-sqlite3"),
+        "run",
+        "install",
+      ],
       expect.any(String),
     );
+  });
+
+  it("installs from an empty home and verifies the native package before activation", async () => {
+    const freshHome = join(root, "fresh-home");
+    await bootstrapWorkstationRelease(release, {
+      home: freshHome,
+      searchPath: "",
+      download,
+      run,
+    });
+    const freshLauncher = join(freshHome, "bin/gwrk");
+    expect(
+      execFileSync(freshLauncher, ["--version"], { encoding: "utf8" }).trim(),
+    ).toBe(version);
+    expect(run).toHaveBeenCalledWith(
+      "npm",
+      [
+        "--prefix",
+        expect.stringContaining("node_modules/better-sqlite3"),
+        "run",
+        "install",
+      ],
+      expect.any(String),
+    );
+  });
+
+  it("uses the pinned pnpm through npm when the host pnpm is newer and Corepack is absent", async () => {
+    const original = run.getMockImplementation()!;
+    run.mockImplementation((command, args, cwd) => {
+      if (command === "pnpm" && args[0] === "--version") return "12.18.0";
+      if (command === "corepack") throw new Error("not installed");
+      if (command === "npx") return "";
+      return original(command, args, cwd);
+    });
+    await bootstrapWorkstationRelease(release, {
+      home: join(root, "newer-pnpm"),
+      searchPath: "",
+      download,
+      run,
+    });
+    expect(run).toHaveBeenCalledWith(
+      "npx",
+      [
+        "--yes",
+        "pnpm@9.15.9",
+        "install",
+        "--prod",
+        "--frozen-lockfile",
+        "--ignore-scripts",
+      ],
+      expect.any(String),
+    );
+    expect(run).toHaveBeenCalledWith(
+      "npm",
+      [
+        "--prefix",
+        expect.stringContaining("node_modules/better-sqlite3"),
+        "run",
+        "install",
+      ],
+      expect.any(String),
+    );
+  });
+
+  it("repairs the same release without replacing its existing package directory", async () => {
+    await installWorkstationRelease(current, release, options());
+    const existingCli = join(home, "releases", version, "dist/cli.js");
+    const previous = await readFile(existingCli, "utf8");
+    await installWorkstationRelease(version, release, {
+      ...options(),
+      cli: existingCli,
+      repair: true,
+    });
+    expect(
+      execFileSync(alias, ["--version"], { encoding: "utf8" }).trim(),
+    ).toBe(version);
+    expect(await readFile(existingCli, "utf8")).toBe(previous);
+    expect(await readFile(launcher, "utf8")).toContain(`${version}-update-`);
+  });
+
+  it("bootstrap repairs a managed legacy launcher and preserves the old release", async () => {
+    const packageRoot = join(home, "releases", current, "package");
+    await writeFile(
+      join(packageRoot, "package.json"),
+      JSON.stringify({ name: "@gwrk/cli", version: current }),
+    );
+    await bootstrapWorkstationRelease(release, options());
+    expect(execFileSync(alias, [], { encoding: "utf8" }).trim()).toBe(version);
+    expect(await readFile(oldCli, "utf8")).toContain(current);
+  });
+
+  it("does not activate a fresh install when the native runtime check fails", async () => {
+    const freshHome = join(root, "broken-home");
+    const original = run.getMockImplementation()!;
+    run.mockImplementation((command, args, cwd) => {
+      if (command === process.execPath && args[0] === "--input-type=module")
+        throw new Error("Native binding missing");
+      return original(command, args, cwd);
+    });
+    await expect(
+      bootstrapWorkstationRelease(release, {
+        home: freshHome,
+        searchPath: "",
+        download,
+        run,
+      }),
+    ).rejects.toThrow("Native binding missing");
+    await expect(readFile(join(freshHome, "bin/gwrk"))).rejects.toThrow();
   });
 
   it("rejects checksum mismatch before archive extraction and keeps the launcher", async () => {
