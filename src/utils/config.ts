@@ -59,6 +59,9 @@ export const ToolchainConfigSchema = z
   })
   .optional();
 
+/** Gate time limit when `.gwrkrc.json` sets none. Covers most Docker gates. */
+export const DEFAULT_GATE_TIMEOUT_SECONDS = 120;
+
 export const GwrkConfigSchema = z.object({
   project: z.object({
     name: z.string().min(1),
@@ -189,6 +192,17 @@ export const GwrkConfigSchema = z.object({
       globalDir: z.string().optional(),
     })
     .optional(),
+  gate: z
+    .object({
+      // Capped at the largest delay a Node timer accepts.
+      timeoutSeconds: z
+        .number()
+        .int()
+        .min(1)
+        .max(2_147_483)
+        .default(DEFAULT_GATE_TIMEOUT_SECONDS),
+    })
+    .default({}),
   review: z
     .object({
       strategy: z.enum(["cli", "webapp"]).optional(),

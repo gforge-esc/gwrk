@@ -39,6 +39,7 @@ import {
 import { loadDevice } from "../utils/device.js";
 import { extractFilePaths } from "../utils/file-extract.js";
 import { type TaskGateResult, runTaskGate } from "../utils/gate-exec.js";
+import { GateTimeoutError, outputTail } from "../utils/gate-limit.js";
 import { getPhaseVerificationGate } from "../utils/gate-quality.js";
 import { runGate } from "../utils/gate-runner.js";
 import {
@@ -507,37 +508,17 @@ export class ShipOrchestrator extends EventEmitter {
       });
 
       let result: ShipStageResult;
-      // ... rest of switch ...
-      switch (this.state.stage) {
-        case ShipStage.BRANCH_SETUP:
-          result = await this.stageBranchSetup();
-          break;
-        case ShipStage.ACTIVATE_TESTS:
-          result = await this.stageActivateTests();
-          break;
-        case ShipStage.IMPLEMENT:
-          result = await this.stageImplement();
-          break;
-        case ShipStage.BUILD_CHECK:
-          result = await this.stageBuildCheck();
-          break;
-        case ShipStage.TEST_GATE:
-          result = await this.stageTestGate();
-          break;
-        case ShipStage.DIAGNOSE:
-          result = await this.stageDiagnose();
-          break;
-        case ShipStage.CODE_REVIEW:
-          result = await this.stageCodeReview();
-          break;
-        case ShipStage.UAT_REVIEW:
-          result = await this.stageUatReview();
-          break;
-        case ShipStage.PR_CI:
-          result = await this.stagePrCi();
-          break;
-        default:
-          throw new Error(`Unknown stage: ${this.state.stage}`);
+      try {
+        result = await this.runStage(this.state.stage);
+      } catch (err: unknown) {
+        if (!(err instanceof GateTimeoutError)) throw err;
+        // The stage stays in the state file, so a re-run resumes at this gate.
+        this.state.gateResult = "FAIL";
+        result = {
+          success: false,
+          exitCode: err.exitCode,
+          error: err.message,
+        };
       }
 
       if (!result.success) {
@@ -590,6 +571,31 @@ export class ShipOrchestrator extends EventEmitter {
     }
 
     return 1;
+  }
+
+  private async runStage(stage: ShipStage): Promise<ShipStageResult> {
+    switch (stage) {
+      case ShipStage.BRANCH_SETUP:
+        return this.stageBranchSetup();
+      case ShipStage.ACTIVATE_TESTS:
+        return this.stageActivateTests();
+      case ShipStage.IMPLEMENT:
+        return this.stageImplement();
+      case ShipStage.BUILD_CHECK:
+        return this.stageBuildCheck();
+      case ShipStage.TEST_GATE:
+        return this.stageTestGate();
+      case ShipStage.DIAGNOSE:
+        return this.stageDiagnose();
+      case ShipStage.CODE_REVIEW:
+        return this.stageCodeReview();
+      case ShipStage.UAT_REVIEW:
+        return this.stageUatReview();
+      case ShipStage.PR_CI:
+        return this.stagePrCi();
+      default:
+        throw new Error(`Unknown stage: ${stage}`);
+    }
   }
 
   private calculateSpActual(): number {
@@ -687,6 +693,7 @@ export class ShipOrchestrator extends EventEmitter {
       }
       return this.handleNoGo(workflowName);
     } catch (err: unknown) {
+      if (err instanceof GateTimeoutError) throw err;
       const rawMsg = err instanceof Error ? err.message : String(err);
       const msg = rawMsg.length > 300 ? `${rawMsg.substring(0, 300)}…` : rawMsg;
       logCliError(`  ${workflowName} dispatch error: ${msg}`);
@@ -959,6 +966,7 @@ export class ShipOrchestrator extends EventEmitter {
     if (!postFlightPhase) return null;
 
     let reopenedCount = 0;
+    let timeout: GateTimeoutError | undefined;
     // 026: a fenced Done-When compiles the same gateScript onto every task in a
     // phase — run each distinct gate once.
     const gateCache = new Map<string, TaskGateResult>();
@@ -975,15 +983,19 @@ export class ShipOrchestrator extends EventEmitter {
         });
         gateCache.set(task.gateScript, result);
       }
-      const gateResult = { passed: result.passed, output: result.output };
       const gateLabel = result.gatePath;
 
-      if (!gateResult.passed) {
+      if (result.timedOut) {
+        timeout ??= this.gateTimeout(task.id, result);
+      } else if (!result.passed) {
         task.status = "open";
         task.completedAt = undefined;
         reopenedCount++;
+        const tail = outputTail(result.output);
         logCliOutput(`  ✗ post-flight FAIL: ${task.id} — ${gateLabel}`);
-        const failNote = `\n\nPOST-FLIGHT GATE FAIL: ${gateLabel} exited non-zero.\n  OUTPUT: ${gateResult.output.slice(0, 200)}`;
+        logCliOutput(`    output: ${tail}`);
+        this.logFullGateOutput(task.id, result.output);
+        const failNote = `\n\nPOST-FLIGHT GATE FAIL: ${gateLabel} exited non-zero.\n  OUTPUT: ${tail}`;
         task.description = (task.description || "") + failNote;
       } else {
         logCliOutput(`  ✓ post-flight PASS: ${task.id}`);
@@ -992,15 +1004,46 @@ export class ShipOrchestrator extends EventEmitter {
     if (reopenedCount > 0) {
       saveTaskState(featureDir, postFlightState);
       logCliOutput(
-        `  ⚠ ${reopenedCount} task(s) failed post-flight gates — will retry`,
+        `  ⚠ ${reopenedCount} task(s) failed post-flight gates${timeout ? "" : " — will retry"}`,
       );
+      if (timeout) throw timeout;
       return {
         success: false,
         exitCode: 1,
         error: `Post-flight gate verification failed: ${reopenedCount} task(s) re-opened`,
       };
     }
+    if (timeout) throw timeout;
     return null;
+  }
+
+  /**
+   * Log a gate that hit its time limit and build the error that stops the run.
+   * The task is left as it was: a timeout says nothing about the code.
+   */
+  private gateTimeout(id: string, result: TaskGateResult): GateTimeoutError {
+    const reason = result.output.split("\n", 1)[0];
+    logCliOutput(`  ✗ ${id} (${result.gatePath}): ${reason}`);
+    this.logFullGateOutput(id, result.output);
+    return new GateTimeoutError(`gate for ${id}: ${reason}`);
+  }
+
+  /** Save a failed gate's whole output beside the run state and name the file. */
+  private logFullGateOutput(id: string, output: string): void {
+    const file = path.join(
+      path.dirname(this.getStatePath()),
+      "gates",
+      `${this.state.runId}-${this.state.stage}-i${this.state.iteration}-${id}.log`,
+    );
+    try {
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, output, "utf-8");
+      logCliOutput(`    full output: ${file}`);
+    } catch (err: unknown) {
+      warnCli(
+        `    ⚠ Could not save gate output: ${err instanceof Error ? err.message : err}`,
+      );
+    }
   }
 
   private async stageImplement(): Promise<ShipStageResult> {
@@ -1130,6 +1173,7 @@ export class ShipOrchestrator extends EventEmitter {
         error: `Agent implementation failed: ${result.errorType || "unknown"}`,
       };
     } catch (err: unknown) {
+      if (err instanceof GateTimeoutError) throw err;
       const msg = err instanceof Error ? err.message : String(err);
       logCliError(`  IMPLEMENT dispatch error: ${msg}`);
       return {
@@ -1424,14 +1468,16 @@ export class ShipOrchestrator extends EventEmitter {
     }
   }
 
-  private runPhaseGate(gateScript: string): Promise<TaskGateResult> {
-    return runTaskGate(
+  private async runPhaseGate(gateScript: string): Promise<TaskGateResult> {
+    const result = await runTaskGate(
       { gateScript },
       {
         featureDir: path.join(this.config.cwd, "specs", this.config.featureId),
         ...this.verificationOptions(),
       },
     );
+    if (result.timedOut) throw this.gateTimeout(this.config.phaseId, result);
+    return result;
   }
 
   /** Run test suite, return failure count and output.
@@ -1894,6 +1940,8 @@ export class ShipOrchestrator extends EventEmitter {
     let failedCount = 0;
     const divergentTasks: string[] = [];
     const ungatedFindings: string[] = [];
+    const timedOutFindings: string[] = [];
+    let timeout: GateTimeoutError | undefined;
     const gateCache = new Map<string, TaskGateResult>();
     for (const task of phase.tasks) {
       // Read before anything can `continue` past it. The gateless skip below
@@ -1958,16 +2006,27 @@ export class ShipOrchestrator extends EventEmitter {
           task.status = "completed";
           task.completedAt = new Date().toISOString();
         }
+      } else if (gateResult.timedOut) {
+        timeout ??= this.gateTimeout(task.id, gateResult);
+        if (hasFinding) {
+          // The finding is real work whatever the gate would have said.
+          timedOutFindings.push(task.id);
+          task.status = "open";
+          task.completedAt = undefined;
+          task.description =
+            `${task.description || ""}\n\nREVIEW FINDING (${task.id}, gate timed out, ${mechanism}):\nThe review agent raised a finding on this task and its gate hit the time limit, so the gate neither confirms nor refutes it. Fix what review found. Do not change code to address the timeout.`.trim();
+        }
       } else {
+        const tail = outputTail(gateResult.output);
         logCliOutput(`    ⚠ Gate FAILED: ${task.id} (${gateResult.gatePath})`);
         logCliOutput(`      exit: ${gateResult.exitCode}`);
-        logCliOutput(`      output: ${gateResult.output.slice(0, 500)}`);
+        logCliOutput(`      output: ${tail}`);
+        this.logFullGateOutput(task.id, gateResult.output);
         task.status = "open";
         task.completedAt = undefined;
         // Inject gate output so DIAGNOSE can analyze the failure
-        const gateSnippet = gateResult.output.slice(0, 500);
         task.description =
-          `${task.description || ""}\n\nPOST-FLIGHT GATE FAIL (${task.id}, gate: ${task.gateScript}):\nexit: ${gateResult.exitCode}\n${gateSnippet}`.trim();
+          `${task.description || ""}\n\nPOST-FLIGHT GATE FAIL (${task.id}, gate: ${task.gateScript}):\nexit: ${gateResult.exitCode}\n${tail}`.trim();
         failedCount++;
       }
     }
@@ -1995,6 +2054,15 @@ export class ShipOrchestrator extends EventEmitter {
       );
       return "NO-GO";
     }
+
+    if (timedOutFindings.length > 0) {
+      logCliOutput(
+        `    ✗ ${timedOutFindings.length} task(s) carry a review finding and their gate timed out: ${timedOutFindings.join(", ")}`,
+      );
+      return "NO-GO";
+    }
+
+    if (timeout) throw timeout;
 
     if (failedCount > 0) {
       this.state.gateResult = "FAIL";

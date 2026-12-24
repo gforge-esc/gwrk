@@ -54,6 +54,12 @@ tests/            # Integration, Linux runner, and hosted-pilot suites
 
 gwrk merges three configuration layers in order. `.gwrkrc.json` tracks project identity. `.gwrkrc.local.json` stores gitignored personal agent selection. `~/.gwrk/config.json` stores machine-wide tokens.
 
+A gate stops after 120 seconds. To change the limit for a project, set `gate.timeoutSeconds` in `.gwrkrc.json`:
+
+```json
+{ "gate": { "timeoutSeconds": 300 } }
+```
+
 Copy the template or run `gwrk init`:
 
 ```bash

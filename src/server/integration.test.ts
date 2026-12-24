@@ -2173,14 +2173,8 @@ process.exit(1);
                 expect.objectContaining({
                   task_id: id,
                   passed: 0,
-                  exit_code: 1,
-                  ...(id === "T005"
-                    ? {}
-                    : {
-                        output: expect.stringContaining(
-                          "Gate timed out after 50 ms",
-                        ),
-                      }),
+                  exit_code: 124,
+                  output: expect.stringContaining("TIMEOUT after 0.05 s"),
                 }),
               ),
             ),
