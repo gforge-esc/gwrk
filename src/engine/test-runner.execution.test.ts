@@ -22,7 +22,7 @@ describe("test command process completion", () => {
 
   it("captures timeout output without accepting noisy fixture results", () => {
     const result = executeTestCommand(nodeCommand('require("node:fs").writeSync(1, "Gate reconciliation: 2/5 passed (3 failed)\\n"); setInterval(() => {}, 1000);'), { timeout: 500 });
-    expect(result.executionError).toContain("ETIMEDOUT");
+    expect(result.interruption?.kind).toBe("timeout");
     expect(result.output).toContain("Gate reconciliation: 2/5 passed (3 failed)");
     expect(result).toMatchObject({ ran: false, testsRun: 0, failed: 0 });
   });

@@ -19,6 +19,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { stripVTControlCharacters } from "node:util";
 import { z } from "zod";
+import { GATE_TIMEOUT_EXIT_CODE, testStallMs } from "../utils/gate-limit.js";
 import { getTestCommand } from "../utils/toolchain-mapper.js";
 import { type ProjectProfile, detectProfile } from "./profile-detector.js";
 
@@ -35,8 +36,24 @@ export interface TestRunResult {
    * — the caller treats this as a skip, not a `testsRun == 0` failure. */
   skipped?: boolean;
   executionError?: string;
+  /** Set when the run was stopped, so its result says nothing about the code. */
+  interruption?: TestInterruption;
   /** Completed Vitest suite-load failures, separate from executed assertions. */
   failedSuites?: number;
+}
+
+export interface TestInterruption {
+  /** stalled: no test finished in time. timeout: the overall limit. killed: a signal from outside. */
+  kind: "stalled" | "timeout" | "killed";
+  elapsedMs: number;
+  limitMs?: number;
+  signal: string | null;
+  exitStatus: number | null;
+  /** Vitest files that started and did not finish. A blocked worker cannot send
+   * its last updates, so the stuck test is `test` or a later one in the file. */
+  stuck?: { file: string; test?: string }[];
+  /** what completed before the stop, and the files that never started */
+  partial?: { passed: number; failed: number; rest: string[] };
 }
 
 function pytestSummary(output: string): string | undefined {
@@ -222,6 +239,7 @@ export async function runTests(
     {
       format: getTestResultFormat(profile),
       vitest: { filters: files, grepPattern },
+      stallMs: testStallMs(cwd),
     },
   );
 }
@@ -231,6 +249,10 @@ export interface TestExecutionPurpose {
   purpose?: "initial-baseline";
   format?: "vitest-json";
   vitest?: { filters: readonly string[]; grepPattern?: string };
+  /** Stop a Vitest run when no test finishes for this long. */
+  stallMs?: number;
+  /** Extra time past a test's own timeout before it counts as stuck. */
+  stallGraceMs?: number;
 }
 
 /** Unknown producers retain the strict legacy text path. */
@@ -377,6 +399,7 @@ const invocationSchema = z.object({
 
 // Only public Vitest APIs and a public Vite config hook cross this boundary.
 const vitestProducerSource = String.raw`
+import { spawnSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
@@ -387,10 +410,74 @@ let context;
 let closed = false;
 let completion;
 let endCount = 0;
+
+// This process stays responsive while a worker is blocked, so it can stop the run.
+const files = new Map();
+const running = new Map();
+let lastProgress;
+const progress = () => { lastProgress = Date.now(); };
+const entry = (module) => {
+  const key = module.project.name + "\0" + module.moduleId;
+  if (!files.has(key)) files.set(key, { file: module.moduleId });
+  return files.get(key);
+};
+const testsOf = (module) => { try { return [...module.children.allTests()]; } catch { return []; } };
+const pendingTest = (item) => item.module && testsOf(item.module).find((test) => test.result().state === "pending");
+const ownTimeout = (test) => test?.options?.timeout ?? test?.task?.timeout;
+const watch = {
+  onTestRunStart(specifications) { for (const item of specifications) entry(item); },
+  onTestModuleQueued(module) { Object.assign(entry(module), { started: true, module }); progress(); },
+  onTestModuleCollected(module) { Object.assign(entry(module), { started: true, module }); progress(); },
+  onTestModuleEnd(module) {
+    const item = entry(module);
+    const states = testsOf(module).map((test) => test.result().state);
+    item.passed = states.filter((state) => state === "passed").length;
+    item.failed = states.filter((state) => state === "failed").length;
+    // A load or hook failure has no failed test to count, so that file runs again.
+    item.done = item.failed > 0 || module.state() !== "failed";
+    item.ended = true;
+    progress();
+  },
+  onTestCaseReady(test) { running.set(test.id, test); progress(); },
+  onTestCaseResult(test) { running.delete(test.id); progress(); },
+  onHookStart: progress,
+  onHookEnd: progress,
+};
+const stopRun = (kind) => {
+  const items = [...files.values()];
+  const stuck = items.filter((item) => item.started && !item.ended);
+  const again = new Set(items.filter((item) => !item.done).map((item) => item.file));
+  const stuckFiles = new Set(stuck.map((item) => item.file));
+  const kept = items.filter((item) => item.done && ![...again].some((file) => item.file.startsWith(file)));
+  const sum = (field) => kept.reduce((total, item) => total + item[field], 0);
+  const named = new Map(stuck.map((item) => {
+    const active = [...running.values()].find((test) => test.module.moduleId === item.file);
+    return [item.file, { file: item.file, test: (active ?? pendingTest(item))?.fullName }];
+  }));
+  writeFileSync(request.stopFile, JSON.stringify({ kind, stuck: [...named.values()],
+    partial: { passed: sum("passed"), failed: sum("failed"), rest: [...again].filter((file) => !stuckFiles.has(file)) } }));
+  // Killing only this process would leave the blocked workers and their children running.
+  const table = String(spawnSync("ps", ["-axo", "pid=,ppid="], { encoding: "utf8" }).stdout ?? "")
+    .trim().split("\n").map((line) => line.trim().split(/\s+/).map(Number));
+  const family = [process.pid];
+  for (const parent of family) for (const [pid, ppid] of table) if (ppid === parent && !family.includes(pid)) family.push(pid);
+  for (const pid of family.slice(1).reverse()) { try { process.kill(pid, "SIGKILL"); } catch {} }
+  process.exit(request.stopExitCode);
+};
+if (request.limitMs) setTimeout(() => stopRun("timeout"), request.limitMs).unref();
+if (request.stallMs) setInterval(() => {
+  if (lastProgress === undefined || endCount > 0) return;
+  const configs = context?.projects.flatMap((project) => [project.config?.testTimeout, project.config?.hookTimeout]) ?? [];
+  const active = [...files.values()].filter((item) => item.started && !item.ended).map(pendingTest);
+  const own = [...configs, ...[...running.values(), ...active].map(ownTimeout)]
+    .filter((ms) => Number.isFinite(ms) && ms > 0 && ms < 2147483647).map((ms) => ms + request.stallGraceMs);
+  if (Date.now() - lastProgress > Math.max(request.stallMs, ...own)) stopRun("stalled");
+}, Math.min(1000, request.stallMs)).unref();
+
 try {
   const requireProject = createRequire(join(process.cwd(), "package.json"));
   const { createVitest } = await import(pathToFileURL(requireProject.resolve("vitest/node")).href);
-  const observer = { onTestRunEnd(modules, errors, reason) {
+  const observer = { ...watch, onTestRunEnd(modules, errors, reason) {
     endCount++;
     completion = { reason, unhandledErrorCount: errors.length, moduleCount: modules.length };
   } };
@@ -482,6 +569,12 @@ export function executeTestCommand(
     );
     const producer = path.join(directory, "gwrk-vitest-producer.mjs");
     const request = path.join(directory, "request.json");
+    const stop = path.join(directory, "stop.json");
+    // The wrapper stops first, because it can name the test and end its workers.
+    const limitMs =
+      options.timeout && options.timeout > 5_000
+        ? options.timeout - 2_000
+        : undefined;
     writeFileSync(producer, vitestProducerSource, { mode: 0o600, flag: "wx" });
     writeFileSync(
       request,
@@ -493,6 +586,11 @@ export function executeTestCommand(
             : path.resolve(options.cwd ?? process.cwd()),
         reportFile: artifact,
         completionFile: completion,
+        stopFile: stop,
+        stopExitCode: GATE_TIMEOUT_EXIT_CODE,
+        limitMs,
+        stallMs: purpose.stallMs,
+        stallGraceMs: purpose.stallGraceMs ?? 30_000,
       }),
       { mode: 0o600, flag: "wx" },
     );
@@ -500,6 +598,7 @@ export function executeTestCommand(
     return executeCapturedTestCommand(reported, options, purpose, {
       report: artifact,
       completion,
+      stop,
     });
   } catch {
     const executionError = "Vitest result artifact is unavailable or invalid";
@@ -569,12 +668,83 @@ function completedVitestLoadReport(
   return { failedSuites, counts: parseTestOutput(`Tests ${terminal[2]}`) };
 }
 
+const stopSchema = z.object({
+  kind: z.enum(["stalled", "timeout"]),
+  stuck: z.array(z.object({ file: z.string(), test: z.string().optional() })),
+  partial: z.object({
+    passed: countSchema,
+    failed: countSchema,
+    rest: z.array(z.string()),
+  }),
+});
+
+interface ProcessEnd {
+  code?: string;
+  signal: string | null;
+  exitStatus: number | null;
+  elapsedMs: number;
+  limitMs?: number;
+}
+
+const seconds = (ms: number) =>
+  ms < 1_000 ? `${ms / 1_000} s` : `${Math.round(ms / 1_000)} s`;
+
+function describeEnd(end: ProcessEnd): string {
+  return [
+    `signal ${end.signal ?? "none"}`,
+    `exit status ${end.exitStatus ?? "none"}`,
+    `elapsed ${seconds(end.elapsedMs)}`,
+    `limit ${end.limitMs === undefined ? "none" : seconds(end.limitMs)}`,
+  ].join(", ");
+}
+
+const outsideSignals = ["SIGHUP", "SIGINT", "SIGKILL", "SIGTERM"];
+const outsideStatuses = [129, 130, 137, 143];
+
+/** Tell a stopped run from one that failed on its own. */
+function findInterruption(
+  end: ProcessEnd,
+  stopFile?: string,
+): TestInterruption | undefined {
+  const { code, ...details } = end;
+  if (stopFile && end.exitStatus === GATE_TIMEOUT_EXIT_CODE) {
+    try {
+      return { ...details, ...stopSchema.parse(readOwnedJson(stopFile)) };
+    } catch {
+      // No stop record, so the suite itself exited with this status.
+    }
+  }
+  if (code === "ETIMEDOUT") return { ...details, kind: "timeout" };
+  if (
+    !code &&
+    (outsideSignals.includes(end.signal ?? "") ||
+      outsideStatuses.includes(end.exitStatus ?? 0))
+  )
+    return { ...details, kind: "killed" };
+  return undefined;
+}
+
+function describeInterruption(
+  interruption: TestInterruption,
+  stallMs?: number,
+): string {
+  const what = {
+    stalled: `Test run stalled: no test finished for at least ${seconds(stallMs ?? 0)} (gate.testStallSeconds in .gwrkrc.json)`,
+    timeout: "Test run stopped at its time limit",
+    killed: "Test run killed from outside",
+  }[interruption.kind];
+  const stuck = (interruption.stuck ?? []).map(({ file, test }) =>
+    test ? `${file}, at or after "${test}"` : file,
+  );
+  return `${what}: ${describeEnd(interruption)}${stuck.length ? `. Unfinished: ${stuck.join("; ")}` : ""}`;
+}
+
 /** Capture process failure separately from completed assertion results. */
 function executeCapturedTestCommand(
   command: string,
   options: ExecSyncOptions,
   purpose?: TestExecutionPurpose,
-  artifact?: { report: string; completion: string },
+  artifact?: { report: string; completion: string; stop: string },
 ): TestRunResult {
   let output: string;
   let exitCode = 0;
@@ -587,6 +757,7 @@ function executeCapturedTestCommand(
         message?: string;
       }
     | undefined;
+  const started = Date.now();
   try {
     // Merge stderr before execution without introducing a wrapper subshell.
     output = execSync(`exec 2>&1\n${command}`, {
@@ -606,6 +777,29 @@ function executeCapturedTestCommand(
     exitCode = processError.status ?? 1;
   }
 
+  const end: ProcessEnd = {
+    code: processError?.code,
+    signal: processError?.signal ?? null,
+    exitStatus: processError ? (processError.status ?? null) : 0,
+    elapsedMs: Date.now() - started,
+    limitMs: options.timeout,
+  };
+  const interruption = processError && findInterruption(end, artifact?.stop);
+  if (interruption) {
+    executionError = describeInterruption(interruption, purpose?.stallMs);
+    return {
+      testsRun: 0,
+      passed: 0,
+      failed: 0,
+      ran: false,
+      exitCode: exitCode || 1,
+      command,
+      output: `${output}\n${executionError}\nCommand: ${command}`.trim(),
+      executionError,
+      interruption,
+    };
+  }
+
   if (artifact) {
     const interrupted =
       processError &&
@@ -614,8 +808,7 @@ function executeCapturedTestCommand(
         processError.code ||
         exitCode >= 128);
     if (interrupted)
-      executionError =
-        "Test runner interrupted before validated Vitest completion";
+      executionError = `Test runner interrupted before validated Vitest completion${end.code ? ` (${end.code})` : ""}: ${describeEnd(end)}`;
     else {
       try {
         const result = readVitestArtifact(artifact.report);
@@ -651,8 +844,7 @@ function executeCapturedTestCommand(
           };
         }
       } catch {
-        executionError =
-          "Vitest result artifact is unavailable, inconsistent, or incomplete";
+        executionError = `Vitest result artifact is unavailable, inconsistent, or incomplete: ${describeEnd(end)}`;
       }
     }
     return {
@@ -683,7 +875,7 @@ function executeCapturedTestCommand(
       processError.code ||
       exitCode >= 128)
   ) {
-    executionError = `Test runner interrupted: ${processError.code ?? processError.message ?? `exit ${exitCode}`}${processError.signal ? ` (${processError.signal})` : ""}`;
+    executionError = `Test runner interrupted: ${processError.code ?? processError.message ?? `exit ${exitCode}`} (${describeEnd(end)})`;
   } else if (/^#\s*cancelled\s+[1-9]\d*/m.test(output)) {
     executionError = "Test runner cancelled tests before completion";
   } else if (hasLoadFailures) {

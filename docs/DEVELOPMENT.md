@@ -60,6 +60,10 @@ A gate stops after 120 seconds. To change the limit for a project, set `gate.tim
 { "gate": { "timeoutSeconds": 300 } }
 ```
 
+`gwrk ship` also watches Vitest runs. A run stops when no test finishes for 120 seconds. Set `gate.testStallSeconds` to change that. Ship then reruns the stuck file alone and runs the files the stall left unrun. If the stall repeats, ship stops with exit code 124 and names the file and the first unfinished test. A run that hits its overall limit also stops the ship. No agent gets a stopped run to fix.
+
+Local ships run one repo-wide test suite at a time on a machine. The others wait and log the process they wait for.
+
 Copy the template or run `gwrk init`:
 
 ```bash

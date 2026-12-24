@@ -39,7 +39,13 @@ import {
 import { loadDevice } from "../utils/device.js";
 import { extractFilePaths } from "../utils/file-extract.js";
 import { type TaskGateResult, runTaskGate } from "../utils/gate-exec.js";
-import { GateTimeoutError, outputTail } from "../utils/gate-limit.js";
+import {
+  GATE_TIMEOUT_EXIT_CODE,
+  GateTimeoutError,
+  TestRunStoppedError,
+  outputTail,
+  testStallMs,
+} from "../utils/gate-limit.js";
 import { getPhaseVerificationGate } from "../utils/gate-quality.js";
 import { runGate } from "../utils/gate-runner.js";
 import {
@@ -61,6 +67,7 @@ import {
   loadTaskState,
   saveTaskState,
 } from "../utils/state.js";
+import { SUITE_LOCK_ENV, withSuiteLock } from "../utils/suite-lock.js";
 import {
   discoverTestsForSources,
   listTestsTree,
@@ -82,6 +89,7 @@ import {
 } from "./ship-types.js";
 import { activatePhaseTests } from "./test-activator.js";
 import {
+  type TestRunResult,
   executeTestCommand,
   getTestResultFormat,
   isIntegrationTestCommand,
@@ -859,6 +867,7 @@ export class ShipOrchestrator extends EventEmitter {
       if (this.state.iteration === 1) await this.captureTestBaseline();
       return { success: true, exitCode: 0 };
     } catch (err: unknown) {
+      if (err instanceof GateTimeoutError) throw err;
       const msg = err instanceof Error ? err.message : String(err);
 
       return {
@@ -1213,9 +1222,13 @@ export class ShipOrchestrator extends EventEmitter {
     } catch (err: unknown) {
       // Capture both streams — tools write build errors to stdout as often as
       // stderr, and an empty capture leaves DIAGNOSE with nothing to work with.
-      const e = err as { stdout?: Buffer; stderr?: Buffer };
+      const e = err as { code?: string; stdout?: Buffer; stderr?: Buffer };
       const combined =
         `${e.stdout?.toString() ?? ""}\n${e.stderr?.toString() ?? ""}`.trim();
+      if (e.code === "ETIMEDOUT")
+        throw new GateTimeoutError(
+          `build stopped at its 60 s limit: ${buildCommand}\n${outputTail(combined)}`,
+        );
       const lastLines =
         combined.split("\n").slice(-15).join("\n") ||
         "(no build output captured)";
@@ -1426,6 +1439,7 @@ export class ShipOrchestrator extends EventEmitter {
         ...this.verificationOptions(),
         timeout: 300_000,
       });
+      this.stopOnInterruption(result);
       if (result.executionError) return this.rejectTestExecution(result);
       const { testsRun, passed, failed } = result;
       if (testsRun === 0) {
@@ -1520,21 +1534,50 @@ export class ShipOrchestrator extends EventEmitter {
       else if (command.includes("jest")) command = "npx jest";
     }
 
-    const result = executeTestCommand(
-      command,
-      {
-        ...this.verificationOptions(),
-        // Include the verification wrapper's bounded 300-second capacity wait.
-        timeout: scoped
-          ? 360_000
-          : (this.config.wholeSuiteTimeoutMs ?? 600_000),
-      },
-      {
-        purpose: initialBaseline ? "initial-baseline" : undefined,
-        format: getTestResultFormat(profile),
-        vitest: { filters: phaseTestFiles ?? [] },
-      },
-    );
+    const format = getTestResultFormat(profile);
+    const execute = (filters: string[], env?: NodeJS.ProcessEnv) => {
+      const options = this.verificationOptions();
+      return executeTestCommand(
+        command,
+        {
+          ...options,
+          ...(env ? { env: { ...(options.env ?? process.env), ...env } } : {}),
+          // Include the verification wrapper's bounded 300-second capacity wait.
+          timeout: scoped ? 360_000 : this.wholeSuiteLimitMs(Boolean(format)),
+        },
+        {
+          purpose: initialBaseline ? "initial-baseline" : undefined,
+          format,
+          vitest: { filters },
+          stallMs: format && testStallMs(this.config.cwd),
+        },
+      );
+    };
+    const runAll = (env?: NodeJS.ProcessEnv) =>
+      this.finishStalledRun(execute(phaseTestFiles ?? [], env), (filters) =>
+        execute(filters, env),
+      );
+
+    let result: TestRunResult;
+    // The hosted worker has its own deadline, which has no room for a wait.
+    if (scoped || this.config.wholeSuiteTimeoutMs) result = runAll();
+    else {
+      result = await withSuiteLock(
+        this.config.cwd,
+        {
+          onWait: ({ pid, label }) =>
+            logCliOutput(
+              `    waiting for another repo-wide test run: process ${pid}, ${label}`,
+            ),
+        },
+        async (held) => {
+          const started = Date.now();
+          const whole = runAll(held ? { [SUITE_LOCK_ENV]: "1" } : undefined);
+          if (initialBaseline) this.state.fullSuiteMs = Date.now() - started;
+          return whole;
+        },
+      );
+    }
     return {
       failCount: result.failed + (result.failedSuites ?? 0),
       testsRun: result.testsRun,
@@ -1542,6 +1585,71 @@ export class ShipOrchestrator extends EventEmitter {
       output: result.output,
       executionError: result.executionError,
     };
+  }
+
+  /**
+   * The last-resort limit for a repo-wide run. A watched run stops on a stall
+   * long before this. Any other runner gets three times its baseline time.
+   */
+  private wholeSuiteLimitMs(watched: boolean): number {
+    if (this.config.wholeSuiteTimeoutMs) return this.config.wholeSuiteTimeoutMs;
+    if (watched) return 1_800_000;
+    return Math.max(600_000, 3 * (this.state.fullSuiteMs ?? 0));
+  }
+
+  /**
+   * Finish a stalled run once: the stuck files alone, then the files that never
+   * ran. A second stall, a time limit or an outside kill stops the ship.
+   */
+  private finishStalledRun(
+    first: TestRunResult,
+    execute: (filters: string[]) => TestRunResult,
+  ): TestRunResult {
+    const stall = first.interruption;
+    if (stall?.kind !== "stalled" || !stall.stuck?.length || !stall.partial) {
+      this.stopOnInterruption(first);
+      return first;
+    }
+    logCliOutput(`  ⚠ ${first.executionError}`);
+    this.logFullGateOutput("test-run-stalled", first.output);
+
+    const total = { ...first, ...stall.partial, output: "" };
+    const stuck = stall.stuck.map(({ file }) => file);
+    for (const [label, files] of [
+      ["stuck file(s) alone", stuck],
+      ["file(s) the stall left unrun", stall.partial.rest],
+    ] as const) {
+      if (files.length === 0) continue;
+      logCliOutput(`    rerunning ${files.length} ${label}`);
+      const rerun = execute([...files]);
+      this.stopOnInterruption(rerun);
+      if (rerun.executionError) return rerun;
+      total.passed += rerun.passed;
+      total.failed += rerun.failed + (rerun.failedSuites ?? 0);
+      total.output += `${rerun.output}\n`;
+    }
+    logCliOutput(
+      `  ⚠ the stall did not repeat. Look for a missing time limit in: ${stuck.join(", ")}`,
+    );
+    return {
+      ...total,
+      testsRun: total.passed + total.failed,
+      ran: total.passed + total.failed > 0,
+      exitCode: total.failed > 0 ? 1 : 0,
+      executionError: undefined,
+      interruption: undefined,
+    };
+  }
+
+  /** A stopped run says nothing about the code, so no agent gets it to fix. */
+  private stopOnInterruption(result: TestRunResult): void {
+    if (!result.interruption) return;
+    this.logFullGateOutput("test-run", result.output);
+    const baseline = this.state.fullSuiteMs;
+    throw new TestRunStoppedError(
+      `${result.executionError}${baseline ? `. The repo-wide suite took ${Math.round(baseline / 1000)} s at ship start` : ""}`,
+      result.interruption.kind === "killed" ? 1 : GATE_TIMEOUT_EXIT_CODE,
+    );
   }
 
   private rejectTestExecution(result: {
@@ -1634,7 +1742,10 @@ export class ShipOrchestrator extends EventEmitter {
       this.state.fullSuiteBaseline = failCount;
       return;
     }
-    const whole = await this.runTestSuite([], true);
+    const whole = await this.runTestSuite([], true).catch((err: unknown) => {
+      this.state.testBaseline = undefined;
+      throw err;
+    });
     if (whole.executionError) {
       this.state.testBaseline = undefined;
       this.state.testExecutionFailure = whole.output;

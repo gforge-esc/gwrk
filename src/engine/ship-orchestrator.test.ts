@@ -19,6 +19,7 @@ import * as testActivator from "./test-activator";
 vi.mock("../utils/gate-limit.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../utils/gate-limit.js")>()),
   gateTimeoutMs: () => 120_000,
+  testStallMs: () => 120_000,
 }));
 vi.mock("node:fs");
 vi.mock("node:child_process", async (importOriginal) => {
