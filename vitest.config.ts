@@ -7,6 +7,8 @@ import { defineConfig } from "vitest/config";
 export default defineConfig({
   test: {
     passWithNoTests: false,
+    // Tests that drive ship must not wait on a real ship on this machine.
+    env: { GWRK_SUITE_LOCK_HELD: "1" },
     // Run each test file in a forked child process. Several suites spawn the
     // built CLI / git synchronously (execSync), which blocks a worker thread
     // and stalls Tinypool's RPC ("Timeout calling onTaskUpdate"); process
