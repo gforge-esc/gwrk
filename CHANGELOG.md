@@ -1,5 +1,14 @@
 # Changelog
 
+## [1.6.0-beta.16](https://github.com/gforge-esc/gwrk/compare/cli-v1.6.0-beta.15...cli-v1.6.0-beta.16) (2026-12-24)
+
+
+### Bug Fixes
+
+* promote stalled test run handling for beta.16 ([97f2cbb](https://github.com/gforge-esc/gwrk/commit/97f2cbbabed310df0d14156a097a9fea9e5e456d))
+* **ship:** stop stalled test runs and never send them to an agent ([841a2cb](https://github.com/gforge-esc/gwrk/commit/841a2cbd166cd4c4101a1c56c5d1b8937ce2ce52))
+* **ship:** stop stalled test runs and never send them to an agent ([e20eb28](https://github.com/gforge-esc/gwrk/commit/e20eb284e4b88b6d147eefbaf1b4ad1462170730))
+
 ## [1.6.0-beta.15](https://github.com/gforge-esc/gwrk/compare/cli-v1.6.0-beta.14...cli-v1.6.0-beta.15) (2026-12-24)
 
 
