@@ -7,7 +7,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import * as gateRunner from "./gate-runner.js";
-import { GATE_TIMEOUT_MS, runTaskGate, runInlineGate } from "./gate-exec.js";
+import { runTaskGate, runInlineGate } from "./gate-exec.js";
 import { parsePlanMarkdown } from "../engine/plan-to-tasks.js";
 
 // runGate is the file-exec adapter; mock it so file-based strategies don't hit
@@ -50,7 +50,7 @@ describe("runTaskGate — the shared gate execution port", () => {
     expect(r.passed).toBe(true);
     expect(gateRunner.runGate).toHaveBeenCalledWith(
       `${featureDir}/gates/T001-gate.sh`,
-      { cwd, timeoutMs: GATE_TIMEOUT_MS },
+      { cwd, timeoutMs: 120_000 },
     );
   });
 
@@ -73,7 +73,7 @@ describe("runTaskGate — the shared gate execution port", () => {
     expect(r.passed).toBe(false);
     expect(gateRunner.runGate).toHaveBeenCalledWith(
       `${featureDir}/run-all-gates.sh`,
-      { cwd, timeoutMs: GATE_TIMEOUT_MS },
+      { cwd, timeoutMs: 120_000 },
     );
   });
 
@@ -252,7 +252,7 @@ describe("child-process gate output capture behavioral regression", () => {
       const result = runInlineGate(
         'node -e "process.stdout.write(\'x\'.repeat(100000))"',
         CWD,
-        GATE_TIMEOUT_MS,
+        120_000,
         undefined,
         undefined,
         50000,
@@ -420,7 +420,7 @@ describe("child-process gate output capture behavioral regression", () => {
 
       const result = await realRunGate(scriptPath, { timeoutMs: 100 });
       expect(result.passed).toBe(false);
-      expect(result.output).toContain("Gate timed out after 100 ms");
+      expect(result.output).toContain("TIMEOUT after 0.1 s");
       expect(result.output).not.toContain("Gate output exceeded maximum buffer limit");
     });
   });

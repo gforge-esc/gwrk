@@ -4,6 +4,11 @@
 
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
+import {
+  GATE_TIMEOUT_EXIT_CODE,
+  describeGateTimeout,
+  gateTimeoutMs,
+} from "./gate-limit.js";
 
 const execFilePromise = promisify(execFile);
 
@@ -25,6 +30,8 @@ interface GateResult {
   passed: boolean;
   exitCode: number;
   output: string;
+  /** the gate was killed at its time limit */
+  timedOut?: boolean;
 }
 
 /**
@@ -37,6 +44,7 @@ interface GateResult {
  *   (`node --test tests/…`, `make …`, `grep … src/`) resolve against cwd, and
  *   under `--worktree` the phase's files live in the sandbox, not the process's
  *   cwd. Omitting it inherits `process.cwd()` and false-fails a green phase.
+ * @param opts.timeoutMs - Defaults to `gate.timeoutSeconds` of the project at cwd
  * @returns Promise<GateResult>
  */
 export async function runGate(
@@ -49,14 +57,15 @@ export async function runGate(
   },
 ): Promise<GateResult> {
   const maxBuffer = opts?.maxBuffer ?? GATE_MAX_BUFFER_BYTES;
+  const timeoutMs =
+    opts?.timeoutMs ?? gateTimeoutMs(opts?.cwd ?? process.cwd());
   try {
     const { stdout, stderr } = await execFilePromise(scriptPath, [], {
       cwd: opts?.cwd,
       env: opts?.env,
       maxBuffer,
-      ...(opts?.timeoutMs === undefined
-        ? {}
-        : { timeout: opts.timeoutMs, killSignal: "SIGKILL" as const }),
+      timeout: timeoutMs,
+      killSignal: "SIGKILL",
     });
     const output = [stdout, stderr]
       .filter(Boolean)
@@ -82,11 +91,13 @@ export async function runGate(
       .map((s) => s?.trim())
       .join("\n");
 
-    if (opts?.timeoutMs && err.killed && err.signal === "SIGKILL") {
+    // A full buffer also kills the child, so rule that out first.
+    if (!isMaxBufferError(err) && err.killed && err.signal === "SIGKILL") {
       return {
         passed: false,
-        exitCode,
-        output: [`Gate timed out after ${opts.timeoutMs} ms`, output]
+        timedOut: true,
+        exitCode: GATE_TIMEOUT_EXIT_CODE,
+        output: [describeGateTimeout(timeoutMs, output), output]
           .filter(Boolean)
           .join("\n"),
       };
