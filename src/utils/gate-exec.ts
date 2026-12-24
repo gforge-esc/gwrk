@@ -10,6 +10,11 @@ import {
   isIntegrationTestCommand,
   parseTestOutput,
 } from "../engine/test-runner.js";
+import {
+  GATE_TIMEOUT_EXIT_CODE,
+  describeGateTimeout,
+  gateTimeoutMs,
+} from "./gate-limit.js";
 import { isHollowGate, isUnauthoredGate } from "./gate-quality.js";
 import {
   GATE_MAX_BUFFER_BYTES,
@@ -46,6 +51,8 @@ export type GateStrategy =
 export interface TaskGateResult {
   passed: boolean;
   exitCode: number;
+  /** the gate was killed at its time limit; `output` starts with the reason */
+  timedOut?: boolean;
   /** combined stdout + stderr (or the rejection reason for hollow/unauthored/missing) */
   output: string;
   strategy: GateStrategy;
@@ -54,11 +61,6 @@ export interface TaskGateResult {
   /** first meaningful line of a failing inline gate — for NO-GO navigation */
   offendingLine?: string;
 }
-
-/** Default gate timeout. Generous enough for Docker-backed integration gates
- * (`make dev:up && make db:migrate && make test:db`) which the 30s legacy timeout
- * could trip. Override per call when needed. */
-export const GATE_TIMEOUT_MS = 120_000;
 
 export async function runTaskGate(
   task: { id?: string; gateScript?: string },
@@ -70,7 +72,8 @@ export async function runTaskGate(
     maxBuffer?: number;
   },
 ): Promise<TaskGateResult> {
-  const { featureDir, cwd, env, timeoutMs = GATE_TIMEOUT_MS, maxBuffer } = opts;
+  const { featureDir, cwd, env, maxBuffer } = opts;
+  const timeoutMs = opts.timeoutMs ?? gateTimeoutMs(cwd);
 
   // Strategy 1 — convention gate file.
   const conventionPath = task.id
@@ -86,6 +89,7 @@ export async function runTaskGate(
     return {
       passed: r.passed,
       exitCode: r.exitCode,
+      ...(r.timedOut ? { timedOut: true } : {}),
       output: r.output,
       strategy: "convention",
       gatePath: `gates/${task.id}-gate.sh`,
@@ -115,6 +119,7 @@ export async function runTaskGate(
     return {
       passed: r.passed,
       exitCode: r.exitCode,
+      ...(r.timedOut ? { timedOut: true } : {}),
       output: r.output,
       strategy: "file",
       gatePath: gateScript,
@@ -153,7 +158,7 @@ export async function runTaskGate(
 export function runInlineGate(
   script: string,
   cwd: string,
-  timeoutMs: number = GATE_TIMEOUT_MS,
+  timeoutMs: number = gateTimeoutMs(cwd),
   label?: string,
   env?: NodeJS.ProcessEnv,
   maxBuffer: number = GATE_MAX_BUFFER_BYTES,
@@ -212,6 +217,19 @@ export function runInlineGate(
     };
     const rawOutput =
       `${e.stdout?.toString() ?? ""}\n${e.stderr?.toString() ?? ""}`.trim();
+    // Not `signal`: a full buffer sets that too.
+    if (e.code === "ETIMEDOUT") {
+      return {
+        passed: false,
+        timedOut: true,
+        exitCode: GATE_TIMEOUT_EXIT_CODE,
+        output: [describeGateTimeout(timeoutMs, rawOutput), rawOutput]
+          .filter(Boolean)
+          .join("\n"),
+        strategy: "inline",
+        gatePath,
+      };
+    }
     const exitCode = typeof e.status === "number" ? e.status : 1;
     const output = isMaxBufferError(e)
       ? [

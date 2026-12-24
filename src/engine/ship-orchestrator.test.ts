@@ -15,6 +15,11 @@ import { execFileSync, execSync } from "node:child_process";
 import * as testActivator from "./test-activator";
 
 
+// The mocked fs returns non-JSON for every file, .gwrkrc.json included.
+vi.mock("../utils/gate-limit.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../utils/gate-limit.js")>()),
+  gateTimeoutMs: () => 120_000,
+}));
 vi.mock("node:fs");
 vi.mock("node:child_process", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:child_process")>();

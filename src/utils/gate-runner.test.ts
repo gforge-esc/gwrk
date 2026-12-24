@@ -170,7 +170,7 @@ describe("gate-runner", () => {
 
       const result = await runGate("test-gate.sh", { timeoutMs: 5000 });
       expect(result.passed).toBe(false);
-      expect(result.output).toContain("Gate timed out after 5000 ms");
+      expect(result.output).toContain("TIMEOUT after 5 s");
       expect(result.output).not.toContain("Gate output exceeded maximum buffer limit");
     });
   });
