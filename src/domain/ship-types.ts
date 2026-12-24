@@ -42,6 +42,8 @@ export interface ShipState {
   branchName?: string;
   testBaseline?: number;
   fullSuiteBaseline?: number;
+  /** how long the repo-wide suite took at the baseline */
+  fullSuiteMs?: number;
   testExecutionFailure?: string;
   prNumber?: number;
   prUrl?: string;

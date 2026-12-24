@@ -68,12 +68,10 @@ describe("suite execution completion", () => {
   });
 
   it.each([
-    ["timeout", failure()],
     ["cancellation after a summary", failure({ code: "ABORT_ERR", stdout: Buffer.from(`${noise}\nTests 16 passed (16)`) })],
     ["nonzero partial output", failure({ status: 1, signal: null, code: undefined })],
     ["crash after a passing summary", failure({ status: 2, signal: null, code: undefined, stdout: Buffer.from("Tests 16 passed (16)") })],
     ["output buffer exhaustion", failure({ code: "ENOBUFS", signal: "SIGTERM" })],
-    ["shell-encoded signal", failure({ status: 137, code: undefined, signal: null, stdout: Buffer.from("Tests 1 failed | 15 passed (16)") })],
   ])("keeps %s separate from assertion counts", async (_label, error) => {
     vi.mocked(execSync).mockImplementationOnce(() => { throw error; });
     const result = await orchestrator().runTestSuite([]);
@@ -83,22 +81,29 @@ describe("suite execution completion", () => {
     expect(result.failCount).toBe(0);
   });
 
+  it.each([
+    ["timeout", failure(), 124],
+    ["shell-encoded signal", failure({ status: 137, code: undefined, signal: null, stdout: Buffer.from("Tests 1 failed | 15 passed (16)") }), 1],
+  ])("stops the ship on %s instead of returning counts", async (_label, error, exitCode) => {
+    vi.mocked(execSync).mockImplementationOnce(() => { throw error; });
+    await expect(orchestrator().runTestSuite([])).rejects.toMatchObject({ exitCode });
+  });
+
   it.each([false, true])("never grandfathers incomplete execution under an old baseline, scoped=%s", async (scoped) => {
     const runner = orchestrator();
     runner.state.testBaseline = 8;
     runner.state.fullSuiteBaseline = 8;
     runner.getPhaseTestFiles = vi.fn().mockResolvedValue(scoped ? ["phase.test.ts"] : []);
     vi.mocked(execSync).mockImplementationOnce(() => { throw failure(); });
-    const result = await runner.stageTestGate();
-    expect(result.nextStage).toBe(ShipStage.DIAGNOSE);
-    expect(runner.state.testExecutionFailure).toContain(partial);
+    await expect(runner.stageTestGate()).rejects.toThrow(/time limit/);
+    expect(runner.state.testExecutionFailure).toBeUndefined();
   });
 
   it("blocks repo-wide comparison after interruption even with a passing partial summary", async () => {
     const runner = orchestrator();
     runner.state.fullSuiteBaseline = 8;
     vi.mocked(execSync).mockImplementationOnce(() => { throw failure({ stdout: Buffer.from("Tests 16 passed (16)") }); });
-    expect((await runner.checkFullSuiteRegression())?.nextStage).toBe(ShipStage.DIAGNOSE);
+    await expect(runner.checkFullSuiteRegression()).rejects.toThrow(/time limit/);
   });
 
   it("does not publish an interrupted baseline", async () => {
@@ -112,7 +117,7 @@ describe("suite execution completion", () => {
   it("retains runner diagnostics for DIAGNOSE when every task gate already passed", async () => {
     const runner = orchestrator();
     runner.state.fullSuiteBaseline = 8;
-    vi.mocked(execSync).mockImplementationOnce(() => { throw failure(); });
+    vi.mocked(execSync).mockImplementationOnce(() => { throw failure({ code: "ENOBUFS" }); });
     await runner.checkFullSuiteRegression();
     await runner.stageDiagnose();
     expect(dispatchToAgent).toHaveBeenCalledWith(expect.objectContaining({ prompt: expect.stringContaining(partial) }));
@@ -126,7 +131,7 @@ describe("suite execution completion", () => {
     runner.getPhaseGate = vi.fn().mockReturnValue("gates/phase-01.sh");
     runner.runPhaseGate = vi.fn().mockResolvedValue({ passed: true });
     vi.mocked(execSync).mockImplementationOnce(() => { throw failure(); });
-    expect((await runner.stageTestGate()).nextStage).toBe(ShipStage.DIAGNOSE);
+    await expect(runner.stageTestGate()).rejects.toThrow(/time limit/);
     expect(runner.runPhaseGate).not.toHaveBeenCalled();
   });
 
@@ -147,7 +152,7 @@ describe("suite execution completion", () => {
     const tasks = vi.mocked(loadTaskState).mock.results[0]?.value ?? loadTaskState("/suite-fixture");
     tasks.phases[0].doneWhen = ["pnpm test"];
     vi.mocked(execSync).mockImplementationOnce(() => { throw failure({ stdout: Buffer.from("Tests 16 passed (16)") }); });
-    expect((await runner.runIntegrationGate() as { nextStage?: ShipStage })?.nextStage).toBe(ShipStage.DIAGNOSE);
+    await expect(runner.runIntegrationGate()).rejects.toThrow(/time limit/);
   });
 
   it("keeps complete assertion failures available for baseline comparison", async () => {

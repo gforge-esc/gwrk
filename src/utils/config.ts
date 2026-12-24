@@ -61,6 +61,7 @@ export const ToolchainConfigSchema = z
 
 /** Gate time limit when `.gwrkrc.json` sets none. Covers most Docker gates. */
 export const DEFAULT_GATE_TIMEOUT_SECONDS = 120;
+export const DEFAULT_TEST_STALL_SECONDS = 120;
 
 export const GwrkConfigSchema = z.object({
   project: z.object({
@@ -201,6 +202,13 @@ export const GwrkConfigSchema = z.object({
         .min(1)
         .max(2_147_483)
         .default(DEFAULT_GATE_TIMEOUT_SECONDS),
+      // A Vitest run stops when no test finishes for this long.
+      testStallSeconds: z
+        .number()
+        .int()
+        .min(1)
+        .max(2_147_483)
+        .default(DEFAULT_TEST_STALL_SECONDS),
     })
     .default({}),
   review: z
