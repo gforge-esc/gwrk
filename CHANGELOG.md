@@ -1,5 +1,14 @@
 # Changelog
 
+## [1.6.0-beta.15](https://github.com/gforge-esc/gwrk/compare/cli-v1.6.0-beta.14...cli-v1.6.0-beta.15) (2026-12-24)
+
+
+### Bug Fixes
+
+* **gate:** report timeouts, stop ship on them and make the limit a setting ([4da0dbf](https://github.com/gforge-esc/gwrk/commit/4da0dbf6c3fde0ccf63ec440c226d45e97e2a3a6))
+* **gate:** report timeouts, stop ship on them and make the limit a setting ([00a5b8d](https://github.com/gforge-esc/gwrk/commit/00a5b8df7266099c68700153debae6d9160617c4)), closes [#291](https://github.com/gforge-esc/gwrk/issues/291) [#292](https://github.com/gforge-esc/gwrk/issues/292) [#293](https://github.com/gforge-esc/gwrk/issues/293)
+* promote gate timeout handling for beta.15 ([a901dda](https://github.com/gforge-esc/gwrk/commit/a901ddaf2c09f577eca12e16ed571f65a0aae9d4))
+
 ## [1.6.0-beta.14](https://github.com/gforge-esc/gwrk/compare/cli-v1.6.0-beta.13...cli-v1.6.0-beta.14) (2026-12-21)
 
 
