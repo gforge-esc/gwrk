@@ -1,5 +1,14 @@
 # Changelog
 
+## [1.6.0-beta.17](https://github.com/gforge-esc/gwrk/compare/cli-v1.6.0-beta.16...cli-v1.6.0-beta.17) (2026-12-25)
+
+
+### Bug Fixes
+
+* promote faster, visible updates for beta.17 ([152b384](https://github.com/gforge-esc/gwrk/commit/152b3843de37dbace3385619a2db169f3f1ea049))
+* **update:** show progress, use prebuilt SQLite and recover from interrupts ([60a00b2](https://github.com/gforge-esc/gwrk/commit/60a00b236fb3b15d2ff6b2ae2660463119ee02bd))
+* **update:** show progress, use prebuilt SQLite and recover from interrupts ([d4ee074](https://github.com/gforge-esc/gwrk/commit/d4ee074b15219e437ee5e255ebdb10b17d114c7b))
+
 ## [1.6.0-beta.16](https://github.com/gforge-esc/gwrk/compare/cli-v1.6.0-beta.15...cli-v1.6.0-beta.16) (2026-12-24)
 
 
