@@ -7,6 +7,7 @@ import {
   bootstrapWorkstationRelease,
   readLatestRelease,
 } from "../adapters/release/workstation-update.js";
+import { createStepReporter } from "../utils/progress.js";
 
 const args = process.argv.slice(2);
 if (args.includes("--help") || args.includes("-h")) {
@@ -26,12 +27,17 @@ can be installed with gwrk update. Use Node 20 or newer on macOS or Linux.`);
   try {
     const release = await readLatestRelease();
     console.log(`Installing verified gwrk ${release.version}...`);
-    await bootstrapWorkstationRelease(release);
+    await bootstrapWorkstationRelease(release, {
+      step: createStepReporter(
+        (chunk) => process.stderr.write(chunk),
+        process.stderr.isTTY === true,
+      ),
+    });
     console.log(
       `Installed gwrk ${release.version}. Add ${gwrkHome()}/bin to PATH, then run gwrk --version.`,
     );
   } catch (error) {
     console.error(error instanceof Error ? error.message : String(error));
-    process.exitCode = 1;
+    process.exitCode = (error as { exitCode?: number }).exitCode ?? 1;
   }
 }
