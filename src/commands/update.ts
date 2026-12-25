@@ -3,12 +3,14 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { Command } from "commander";
+import { writeScopedStderr } from "../adapters/cli/output-scope.js";
 import {
   installWorkstationRelease,
   readLatestRelease,
 } from "../adapters/release/workstation-update.js";
 import { newerRelease } from "../domain/cli-update.js";
 import { resolveFormat } from "../utils/output.js";
+import { createStepReporter } from "../utils/progress.js";
 import { CommandError, withSignal } from "../utils/signal.js";
 
 export function createUpdateCommand(current: string): Command {
@@ -36,6 +38,7 @@ Examples:
 The command checks GitHub Latest and never downgrades. Before activation it
 verifies the archive checksum, manifest, package inventory and CLI runtime.
 An update keeps the previous release and project data on disk.
+It shows each step with its elapsed time. Ctrl-C cancels it safely.
 Installations under ~/.gwrk (or GWRK_HOME) are supported on macOS and Linux.
 Hosted runners use the production deployment workflow.
 
@@ -58,11 +61,17 @@ Set GWRK_NO_UPDATE_CHECK=1 to disable notices. Explicit checks still work.
             );
           const install = !opts.check && (available || repair);
           if (install)
-            await installWorkstationRelease(
-              current,
-              release,
-              repair ? { repair: true } : undefined,
-            );
+            await installWorkstationRelease(current, release, {
+              ...(repair ? { repair: true } : {}),
+              step: createStepReporter(
+                writeScopedStderr,
+                process.stderr.isTTY === true,
+              ),
+            }).catch((error: Error & { exitCode?: number }) => {
+              throw error.exitCode
+                ? new CommandError(error.message, error.exitCode)
+                : error;
+            });
           const installed = install ? release.version : current;
           output.write(
             output.isJson

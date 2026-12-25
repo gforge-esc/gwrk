@@ -45,11 +45,22 @@ describe("gwrk update CLI", () => {
     expect(result.stdout).toContain("Updated gwrk");
   });
 
+  it("shows install steps on stderr and reports a cancelled update", async () => {
+    vi.mocked(installWorkstationRelease).mockImplementationOnce(async (_current, _release, options) => {
+      await options?.step?.("Downloading", async () => {});
+      throw Object.assign(new Error("Update cancelled."), { exitCode: 130 });
+    });
+    const result = await invoke(["--format", "json", "update"]);
+    expect(result.stderr).toMatch(/✓ Downloading \(\d+\.\ds\)/);
+    expect(result.stderr).toContain("[exit:130");
+    expect(result.stdout).toBe("");
+  });
+
   it("repairs the currently promoted version on explicit request", async () => {
     vi.mocked(readLatestRelease).mockResolvedValueOnce({ version: pkg.version, tag: `cli-v${pkg.version}`, archiveName: `gwrk-cli-v${pkg.version}.tgz` });
     const result = await invoke(["update", "--repair"]);
     expect(result.code).toBe(0);
-    expect(installWorkstationRelease).toHaveBeenCalledWith(pkg.version, expect.objectContaining({ version: pkg.version }), { repair: true });
+    expect(installWorkstationRelease).toHaveBeenCalledWith(pkg.version, expect.objectContaining({ version: pkg.version }), expect.objectContaining({ repair: true }));
     expect(result.stdout).toContain("Repaired gwrk");
   });
 

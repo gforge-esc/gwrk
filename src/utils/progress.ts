@@ -90,3 +90,44 @@ export function startProgress(opts: ProgressOptions): ProgressHandle {
     },
   };
 }
+
+/** Runs one named step of a longer job and shows that it is working. */
+export type StepReporter = <T>(
+  label: string,
+  job: () => Promise<T>,
+) => Promise<T>;
+
+/**
+ * Show each step with its elapsed time, then one line when it ends. Off a
+ * terminal, a step that runs long prints a line every 10 seconds.
+ */
+export function createStepReporter(
+  write: (chunk: string) => void,
+  isTTY: boolean,
+): StepReporter {
+  return async (label, job) => {
+    const start = Date.now();
+    const progress = startProgress({
+      label,
+      write,
+      isTTY,
+      indent: "  ",
+      heartbeatMs: 10_000,
+      formatElapsed: (seconds) => `${seconds}s`,
+    });
+    const finish = (mark: string) => {
+      progress.stop();
+      write(
+        `  ${mark} ${label} (${((Date.now() - start) / 1000).toFixed(1)}s)\n`,
+      );
+    };
+    try {
+      const result = await job();
+      finish("✓");
+      return result;
+    } catch (error) {
+      finish("✗");
+      throw error;
+    }
+  };
+}

@@ -2,10 +2,10 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { gwrkRuntimeDir } from "../adapters/config/paths.js";
+import { processStart } from "./process-identity.js";
 
 /** Set for the suite's own processes, so a nested gwrk does not wait on its parent. */
 export const SUITE_LOCK_ENV = "GWRK_SUITE_LOCK_HELD";
@@ -22,14 +22,6 @@ interface SuiteLockOptions {
   pollMs?: number;
   /** called once for each owner this process waits for */
   onWait?: (owner: SuiteLockOwner) => void;
-}
-
-function processStart(pid: number): string {
-  const result = spawnSync("ps", ["-o", "lstart=", "-p", String(pid)], {
-    encoding: "utf8",
-    env: { ...process.env, LC_ALL: "C" },
-  });
-  return String(result?.stdout ?? "").trim();
 }
 
 function readOwner(file: string): SuiteLockOwner | undefined {
