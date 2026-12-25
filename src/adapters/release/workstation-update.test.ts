@@ -8,14 +8,17 @@ import {
   mkdir,
   mkdtemp,
   readFile,
+  readdir,
   realpath,
   rm,
   symlink,
+  utimes,
   writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { processStart } from "../../utils/process-identity.js";
 import { readReleaseInventory } from "./inventory.js";
 import {
   bootstrapWorkstationRelease,
@@ -347,6 +350,72 @@ describe("workstation update", () => {
     ).rejects.toThrow("Another update may be running");
     expect(download).not.toHaveBeenCalled();
     expect(execFileSync(alias, [], { encoding: "utf8" }).trim()).toBe(current);
+  });
+
+  it("clears a dead update's lock and staging folder, but not a live one's", async () => {
+    const lock = join(home, ".workstation-update.lock");
+    const staging = join(home, "releases/.update-abc123");
+    await mkdir(lock);
+    await mkdir(staging);
+    const owner = join(lock, "owner.json");
+    const started = processStart(process.pid);
+    await writeFile(owner, JSON.stringify({ pid: process.pid, started }));
+    await expect(
+      installWorkstationRelease(current, release, options()),
+    ).rejects.toThrow(`Another update is running (process ${process.pid})`);
+    expect(await readdir(join(home, "releases"))).toContain(".update-abc123");
+    await writeFile(owner, JSON.stringify({ pid: process.pid, started: "x" }));
+    await installWorkstationRelease(current, release, options());
+    expect(execFileSync(alias, [], { encoding: "utf8" }).trim()).toBe(version);
+    expect(await readdir(home)).not.toContain(".workstation-update.lock");
+    expect(await readdir(join(home, "releases"))).not.toContain(
+      ".update-abc123",
+    );
+  });
+
+  it("clears an old lock that names no owner", async () => {
+    const lock = join(home, ".workstation-update.lock");
+    await mkdir(lock);
+    await utimes(lock, new Date(0), new Date(0));
+    await installWorkstationRelease(current, release, options());
+    expect(execFileSync(alias, [], { encoding: "utf8" }).trim()).toBe(version);
+  });
+
+  it("cancels on a signal, cleans up and keeps the launcher", async () => {
+    const original = run.getMockImplementation()!;
+    run.mockImplementation((command, args, cwd) => {
+      if (command === "pnpm" && args[0] === "install")
+        process.emit("SIGINT", "SIGINT");
+      return original(command, args, cwd);
+    });
+    const before = process.listenerCount("SIGINT");
+    await expect(
+      installWorkstationRelease(current, release, options()),
+    ).rejects.toMatchObject({ exitCode: 130 });
+    expect(process.listenerCount("SIGINT")).toBe(before);
+    expect(execFileSync(alias, [], { encoding: "utf8" }).trim()).toBe(current);
+    expect(await readdir(home)).not.toContain(".workstation-update.lock");
+    expect(await readdir(join(home, "releases"))).toEqual([current]);
+  });
+
+  it("gives npm the real SQLite path, so its prebuilt download can start", async () => {
+    const original = run.getMockImplementation()!;
+    let real = "";
+    run.mockImplementation((command, args, cwd) => {
+      if (command === "pnpm" && args[0] === "install") {
+        real = join(cwd, "node_modules/.pnpm/better-sqlite3");
+        execFileSync("mkdir", ["-p", real]);
+        execFileSync("ln", [
+          "-s",
+          real,
+          join(cwd, "node_modules/better-sqlite3"),
+        ]);
+      }
+      return original(command, args, cwd);
+    });
+    await installWorkstationRelease(current, release, options());
+    const npm = run.mock.calls.find(([command]) => command === "npm");
+    expect(npm?.[1][1]).toMatch(/node_modules\/\.pnpm\/better-sqlite3$/);
   });
 
   it("does not overwrite an existing candidate directory", async () => {

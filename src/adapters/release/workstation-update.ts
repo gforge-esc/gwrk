@@ -2,7 +2,6 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { constants } from "node:fs";
 import {
@@ -12,6 +11,7 @@ import {
   mkdir,
   mkdtemp,
   readFile,
+  readdir,
   realpath,
   rename,
   rm,
@@ -30,8 +30,11 @@ import {
   type ReleaseManifest,
   validateReleaseManifest,
 } from "../../domain/release-packaging.js";
+import type { StepReporter } from "../../utils/progress.js";
 import { gwrkHome } from "../config/paths.js";
 import { readReleaseInventory, sha256 } from "./inventory.js";
+import { acquireUpdateLock } from "./update-lock.js";
+import { UpdateCancelledError, runStep } from "./update-process.js";
 
 const REPO = "gforge-esc/gwrk";
 const API = `https://api.github.com/repos/${REPO}`;
@@ -123,16 +126,19 @@ export async function updateNotice(
   return undefined;
 }
 
-type Run = (command: string, args: string[], cwd: string) => string;
+type Run = (
+  command: string,
+  args: string[],
+  cwd: string,
+) => string | Promise<string>;
 
-function subprocess(node: string): Run {
+function subprocess(node: string, signal: AbortSignal): Run {
   return (command, args, cwd) =>
-    execFileSync(command, args, {
+    runStep(command, args, {
       cwd,
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "pipe"],
-      timeout: 180_000,
-      maxBuffer: 8 * 1024 * 1024,
+      signal,
+      timeoutMs: 180_000,
+      maxOutput: 8 * 1024 * 1024,
       env: {
         ...process.env,
         PATH: `${dirname(node)}${delimiter}${process.env.PATH ?? ""}`,
@@ -296,11 +302,15 @@ async function managedLaunchers(
   return { canonical, active, actualCli, releases };
 }
 
-function validateArchive(archive: string, run: Run, cwd: string): void {
-  const names = run("tar", ["-tzf", archive], cwd)
+async function validateArchive(
+  archive: string,
+  run: Run,
+  cwd: string,
+): Promise<void> {
+  const names = (await run("tar", ["-tzf", archive], cwd))
     .replace(/\n$/, "")
     .split("\n");
-  const types = run("tar", ["-tvzf", archive], cwd)
+  const types = (await run("tar", ["-tvzf", archive], cwd))
     .replace(/\n$/, "")
     .split("\n");
   const seen = new Set<string>();
@@ -353,17 +363,21 @@ async function verifyContents(
   }
 }
 
-function packageManager(run: Run, cwd: string): [string, string[]] {
+async function packageManager(
+  run: Run,
+  cwd: string,
+): Promise<[string, string[]]> {
   try {
-    if (run("pnpm", ["--version"], cwd).trim() === PNPM_VERSION)
+    if ((await run("pnpm", ["--version"], cwd)).trim() === PNPM_VERSION)
       return ["pnpm", []];
   } catch {
     // Try the pinned package manager below.
   }
   try {
     if (
-      run("corepack", [`pnpm@${PNPM_VERSION}`, "--version"], cwd).trim() ===
-      PNPM_VERSION
+      (
+        await run("corepack", [`pnpm@${PNPM_VERSION}`, "--version"], cwd)
+      ).trim() === PNPM_VERSION
     ) {
       return ["corepack", [`pnpm@${PNPM_VERSION}`]];
     }
@@ -373,19 +387,19 @@ function packageManager(run: Run, cwd: string): [string, string[]] {
   return ["npx", ["--yes", `pnpm@${PNPM_VERSION}`]];
 }
 
-function smokeTest(
+async function smokeTest(
   root: string,
   manifest: ReleaseManifest,
   node: string,
   run: Run,
-): void {
+): Promise<void> {
   if (
-    run(node, [join(root, "dist/cli.js"), "--version"], root).trim() !==
+    (await run(node, [join(root, "dist/cli.js"), "--version"], root)).trim() !==
     manifest.version
   ) {
     throw new Error("Installed CLI version does not match the release.");
   }
-  run(
+  await run(
     node,
     [
       "--input-type=module",
@@ -404,6 +418,8 @@ interface UpdateOptions {
   repair?: boolean;
   download?: (url: string, timeout: number, limit: number) => Promise<Buffer>;
   run?: Run;
+  /** Shows each step while it runs. */
+  step?: StepReporter;
 }
 
 type ManagedLaunchers = Awaited<ReturnType<typeof managedLaunchers>>;
@@ -453,107 +469,142 @@ async function publishWorkstationRelease(
     home: string;
     releases: string;
     node: string;
-    run: Run;
+    run?: Run;
+    step?: StepReporter;
     download: (url: string, timeout: number, limit: number) => Promise<Buffer>;
     recheck: () => Promise<void>;
     activate: (cli: string) => Promise<void>;
   },
 ): Promise<void> {
-  const { home, releases, node, run, download, recheck, activate } = input;
-  const lock = join(home, ".workstation-update.lock");
-  try {
-    await mkdir(lock, { mode: 0o700 });
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "EEXIST")
-      throw new Error(
-        `Another update may be running. Check ${lock} before retrying.`,
-      );
-    throw error;
-  }
+  const { home, releases, node, download, recheck, activate } = input;
+  const step: StepReporter = input.step ?? ((_label, job) => job());
+  const unlock = await acquireUpdateLock(
+    join(home, ".workstation-update.lock"),
+  );
+  const cancel = new AbortController();
+  const onSignal = () => cancel.abort();
+  const signals = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
+  for (const name of signals) process.on(name, onSignal);
+  const run = input.run ?? subprocess(node, cancel.signal);
+  const checkCancelled = () => {
+    if (cancel.signal.aborted) throw new UpdateCancelledError();
+  };
+  const cancelled = new Promise<never>((_resolve, reject) => {
+    cancel.signal.addEventListener(
+      "abort",
+      () => reject(new UpdateCancelledError()),
+      { once: true },
+    );
+  });
+  cancelled.catch(() => {});
   let staging: string | undefined;
   try {
     await recheck();
+    // This process has the lock, so any staging folder is from a dead update.
+    for (const name of await readdir(releases))
+      if (/^\.update-[A-Za-z0-9]{6}$/.test(name))
+        await rm(join(releases, name), { recursive: true, force: true });
     staging = await mkdtemp(join(releases, ".update-"));
     const base = `${DOWNLOAD}/${release.tag}`;
     const [archiveBytes, checksumBytes, manifestBytes, commitBytes] =
-      await Promise.all([
-        download(`${base}/${release.archiveName}`, 60_000, ARCHIVE_LIMIT),
-        download(
-          `${base}/${release.archiveName}.sha256`,
-          10_000,
-          METADATA_LIMIT,
-        ),
-        download(`${base}/release-manifest.json`, 10_000, METADATA_LIMIT),
-        download(`${API}/commits/${release.tag}`, 10_000, METADATA_LIMIT),
-      ]);
-    const result = validateReleaseManifest(
-      JSON.parse(manifestBytes.toString("utf8")),
-    );
-    if (!result.ok) throw new Error("Invalid release manifest.");
-    const manifest = result.value;
-    const commit = JSON.parse(commitBytes.toString("utf8"));
-    const archive = join(staging, release.archiveName);
-    await writeFile(archive, archiveBytes, { flag: "wx", mode: 0o600 });
-    const digest = await sha256(archive);
-    if (
-      manifest.version !== release.version ||
-      commit.sha !== manifest.commitSha ||
-      manifest.tarballSha256 !== digest ||
-      checksumBytes.toString("utf8") !== `${digest}  ${release.archiveName}\n`
-    ) {
-      throw new Error("Release archive checksum or provenance mismatch.");
-    }
-    const candidate = join(staging, "release");
-    await mkdir(candidate);
-    validateArchive(archive, run, staging);
-    run(
-      "tar",
-      [
-        "-xzf",
-        archive,
-        "--no-same-owner",
-        "--no-same-permissions",
-        "--strip-components=1",
-        "-C",
-        candidate,
-      ],
-      staging,
-    );
-    await verifyContents(candidate, manifest);
-    const [manager, prefix] = packageManager(run, candidate);
-    run(
-      manager,
-      [...prefix, "install", "--prod", "--frozen-lockfile", "--ignore-scripts"],
-      candidate,
-    );
-    // Run only the pinned native dependency's install script on the launcher runtime.
-    run(
-      "npm",
-      [
-        "--prefix",
-        join(candidate, "node_modules/better-sqlite3"),
-        "run",
-        "install",
-      ],
-      candidate,
-    );
-    await verifyContents(candidate, manifest);
-    await chmod(join(candidate, "dist/cli.js"), 0o755);
-    await writeFile(join(candidate, "release-manifest.json"), manifestBytes, {
-      flag: "wx",
+      await step(`Downloading gwrk ${release.version}`, () =>
+        Promise.race([
+          cancelled,
+          Promise.all([
+            download(`${base}/${release.archiveName}`, 60_000, ARCHIVE_LIMIT),
+            download(
+              `${base}/${release.archiveName}.sha256`,
+              10_000,
+              METADATA_LIMIT,
+            ),
+            download(`${base}/release-manifest.json`, 10_000, METADATA_LIMIT),
+            download(`${API}/commits/${release.tag}`, 10_000, METADATA_LIMIT),
+          ]),
+        ]),
+      );
+    const root = staging;
+    const candidate = join(root, "release");
+    const manifest = await step("Verifying the release", async () => {
+      const result = validateReleaseManifest(
+        JSON.parse(manifestBytes.toString("utf8")),
+      );
+      if (!result.ok) throw new Error("Invalid release manifest.");
+      const commit = JSON.parse(commitBytes.toString("utf8"));
+      const archive = join(root, release.archiveName);
+      await writeFile(archive, archiveBytes, { flag: "wx", mode: 0o600 });
+      const digest = await sha256(archive);
+      if (
+        result.value.version !== release.version ||
+        commit.sha !== result.value.commitSha ||
+        result.value.tarballSha256 !== digest ||
+        checksumBytes.toString("utf8") !== `${digest}  ${release.archiveName}\n`
+      ) {
+        throw new Error("Release archive checksum or provenance mismatch.");
+      }
+      await mkdir(candidate);
+      await validateArchive(archive, run, root);
+      await run(
+        "tar",
+        [
+          "-xzf",
+          archive,
+          "--no-same-owner",
+          "--no-same-permissions",
+          "--strip-components=1",
+          "-C",
+          candidate,
+        ],
+        root,
+      );
+      await verifyContents(candidate, result.value);
+      return result.value;
     });
-    smokeTest(candidate, manifest, node, run);
-    // Preserve any existing version directory, including an interrupted installation.
-    const versionPath = join(releases, release.version);
-    const target = (await lstat(versionPath).catch(() => undefined))
-      ? join(releases, `${release.version}-update-${randomUUID()}`)
-      : versionPath;
-    await rename(candidate, target);
-    smokeTest(target, manifest, node, run);
+    await step("Installing dependencies", async () => {
+      const [manager, prefix] = await packageManager(run, candidate);
+      checkCancelled();
+      await run(
+        manager,
+        [
+          ...prefix,
+          "install",
+          "--prod",
+          "--frozen-lockfile",
+          "--ignore-scripts",
+        ],
+        candidate,
+      );
+    });
+    // Run only the pinned native dependency's install script on the launcher runtime.
+    await step("Setting up SQLite (can take a minute)", async () => {
+      const sqlite = join(candidate, "node_modules/better-sqlite3");
+      // Through pnpm's symlink the prebuilt download cannot start, and the
+      // script compiles SQLite from source instead.
+      const real = await realpath(sqlite).catch(() => sqlite);
+      await run("npm", ["--prefix", real, "run", "install"], candidate);
+    });
+    const target = await step("Checking the new release", async () => {
+      await verifyContents(candidate, manifest);
+      await chmod(join(candidate, "dist/cli.js"), 0o755);
+      await writeFile(join(candidate, "release-manifest.json"), manifestBytes, {
+        flag: "wx",
+      });
+      await smokeTest(candidate, manifest, node, run);
+      checkCancelled();
+      // Preserve any existing version directory, including an interrupted installation.
+      const versionPath = join(releases, release.version);
+      const path = (await lstat(versionPath).catch(() => undefined))
+        ? join(releases, `${release.version}-update-${randomUUID()}`)
+        : versionPath;
+      await rename(candidate, path);
+      await smokeTest(path, manifest, node, run);
+      return path;
+    });
+    checkCancelled();
     await activate(join(target, "dist/cli.js"));
   } finally {
     if (staging) await rm(staging, { recursive: true, force: true });
-    await rm(lock, { recursive: true, force: true });
+    await unlock();
+    for (const name of signals) process.off(name, onSignal);
   }
 }
 
@@ -588,7 +639,8 @@ export async function installWorkstationRelease(
     home,
     releases: launchers.releases,
     node,
-    run: options.run ?? subprocess(node),
+    run: options.run,
+    step: options.step,
     download: options.download ?? fetchBytes,
     recheck: async () => {
       await managedLaunchers(
@@ -695,7 +747,8 @@ export async function bootstrapWorkstationRelease(
     home,
     releases,
     node,
-    run: options.run ?? subprocess(node),
+    run: options.run,
+    step: options.step,
     download: options.download ?? fetchBytes,
     recheck,
     activate: async (nextCli) => {
