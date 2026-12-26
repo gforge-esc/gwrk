@@ -74,6 +74,19 @@ describe("explicit Vitest result artifact", () => {
     expect(result.executionError,result.output).toBeUndefined();expect(result).toMatchObject({passed:1,failed:0,testsRun:1});
   },20000);
 
+  it("returns each failing test's file, name and message",()=>{
+    const command=actualRunner('describe("kit",()=>test("adds",()=>expect(1).toBe(2)));test("fine",()=>{});');
+    const result=executeTestCommand(command,{cwd:root,timeout:15000},format);
+    expect(result.failures).toEqual([{file:"good.test.js",name:"kit adds",message:expect.stringContaining("expected 1 to be 2")}]);
+  },20000);
+
+  it("names a test file that failed to load",()=>{
+    const command=actualRunner('test("fine",()=>{});',true);
+    const result=executeTestCommand(command,{cwd:root,timeout:15000},format);
+    expect(result.executionError).toContain("suite-load failures");
+    expect(result.failures).toEqual([{file:"broken.test.js",message:expect.stringContaining("Failed Suites")}]);
+  },20000);
+
   it("denies a late asynchronous reporter error even when an assertion already failed", () => {
     const command = actualRunner('test("failed assertion",()=>expect(false).toBe(true));');
     const reporter = join(root,"throwing-reporter.mjs");

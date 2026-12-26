@@ -11,6 +11,7 @@ import {
   mkdtempSync,
   openSync,
   readSync,
+  realpathSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -19,6 +20,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { stripVTControlCharacters } from "node:util";
 import { z } from "zod";
+import type { TestFailure } from "../application/ship/index.js";
 import { GATE_TIMEOUT_EXIT_CODE, testStallMs } from "../utils/gate-limit.js";
 import { getTestCommand } from "../utils/toolchain-mapper.js";
 import { type ProjectProfile, detectProfile } from "./profile-detector.js";
@@ -40,6 +42,8 @@ export interface TestRunResult {
   interruption?: TestInterruption;
   /** Completed Vitest suite-load failures, separate from executed assertions. */
   failedSuites?: number;
+  /** Failing tests by name, when the runner reports them. */
+  failures?: TestFailure[];
 }
 
 export interface TestInterruption {
@@ -286,7 +290,12 @@ const vitestReportSchema = z.object({
       startTime: z.number().finite(),
       endTime: z.number().finite(),
       assertionResults: z.array(
-        z.object({ status: z.enum(["passed", "failed", "skipped", "todo"]) }),
+        z.object({
+          status: z.enum(["passed", "failed", "skipped", "todo"]),
+          // Shown to people and agents only, so a missing value is not an error.
+          fullName: z.string().optional().catch(undefined),
+          failureMessages: z.array(z.string()).optional().catch(undefined),
+        }),
       ),
     }),
   ),
@@ -318,13 +327,17 @@ function readOwnedJson(file: string): unknown {
   return data;
 }
 
-function readVitestArtifact(file: string): {
+function readVitestArtifact(
+  file: string,
+  cwd: string,
+): {
   testsRun: number;
   passed: number;
   failed: number;
   failedSuites: number;
   success: boolean;
   fileCount: number;
+  failures?: TestFailure[];
 } {
   const data = readOwnedJson(file);
   const report = vitestReportSchema.parse(data);
@@ -335,24 +348,38 @@ function readVitestArtifact(file: string): {
   let failedSuites = 0;
   let failedFiles = 0;
   const names = new Set<string>();
+  const failures: TestFailure[] = [];
+  const root = realpathSync(cwd);
   for (const file of report.testResults) {
     if (names.has(file.name) || file.endTime < file.startTime)
       throw new Error();
     names.add(file.name);
     let assertionFailures = 0;
+    const relative = path.relative(root, file.name);
     for (const assertion of file.assertionResults) {
       if (assertion.status === "passed") passed++;
       else if (assertion.status === "failed") {
         failed++;
         assertionFailures++;
+        failures.push({
+          file: relative,
+          name: assertion.fullName ?? "(unnamed test)",
+          message: stripVTControlCharacters(
+            assertion.failureMessages?.join("\n") ?? "",
+          ),
+        });
       } else if (assertion.status === "skipped") skipped++;
       else todo++;
     }
     if (file.status === "failed") {
       failedFiles++;
-      if (file.assertionResults.length === 0 && file.message.trim())
+      if (file.assertionResults.length === 0 && file.message.trim()) {
         failedSuites++;
-      else if (file.message || assertionFailures === 0) throw new Error();
+        failures.push({
+          file: relative,
+          message: stripVTControlCharacters(file.message),
+        });
+      } else if (file.message || assertionFailures === 0) throw new Error();
     } else if (file.message || assertionFailures > 0) throw new Error();
   }
   if (
@@ -378,6 +405,7 @@ function readVitestArtifact(file: string): {
     failedSuites,
     success: report.success,
     fileCount: report.testResults.length,
+    ...(failures.length ? { failures } : {}),
   };
 }
 
@@ -801,6 +829,7 @@ function executeCapturedTestCommand(
   }
 
   if (artifact) {
+    let failures: TestFailure[] | undefined;
     const interrupted =
       processError &&
       (processError.status == null ||
@@ -811,7 +840,10 @@ function executeCapturedTestCommand(
       executionError = `Test runner interrupted before validated Vitest completion${end.code ? ` (${end.code})` : ""}: ${describeEnd(end)}`;
     else {
       try {
-        const result = readVitestArtifact(artifact.report);
+        const result = readVitestArtifact(
+          artifact.report,
+          options.cwd?.toString() ?? process.cwd(),
+        );
         const completion = completionSchema.parse(
           readOwnedJson(artifact.completion),
         );
@@ -827,6 +859,7 @@ function executeCapturedTestCommand(
           result.failedSuites > 0 &&
           purpose?.purpose !== "initial-baseline"
         ) {
+          failures = result.failures;
           executionError =
             "Test runner has suite-load failures; verification requires executable tests";
         } else {
@@ -856,6 +889,7 @@ function executeCapturedTestCommand(
       command,
       output: `${output}\n${executionError}\nCommand: ${command}`.trim(),
       executionError,
+      ...(failures ? { failures } : {}),
     };
   }
 

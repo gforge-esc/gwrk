@@ -45,6 +45,8 @@ export interface ShipState {
   /** how long the repo-wide suite took at the baseline */
   fullSuiteMs?: number;
   testExecutionFailure?: string;
+  /** The stage whose NO-GO sent the run to DIAGNOSE. */
+  noGoStage?: string;
   prNumber?: number;
   prUrl?: string;
   gateResult?: "PASS" | "FAIL";
