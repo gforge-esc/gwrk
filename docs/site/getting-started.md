@@ -229,6 +229,8 @@ Run one phase at a time in an isolated git worktree with an iteration cap. Keep 
 gwrk ship 001 1 --worktree --max-iterations 2
 ```
 
+On macOS, `define`, `gate`, `harvest`, `ship`, `tasks` and `test` stop the Mac from going to sleep when idle until they finish. The screen can still turn off. Closing the lid still puts the Mac to sleep. If a time limit fires after a sleep, gwrk runs that step once more.
+
 Check evidence before human merge review:
 
 | Evidence | Command or location |

@@ -22,6 +22,11 @@ import { stripVTControlCharacters } from "node:util";
 import { z } from "zod";
 import type { TestFailure } from "../application/ship/index.js";
 import { GATE_TIMEOUT_EXIT_CODE, testStallMs } from "../utils/gate-limit.js";
+import {
+  describeSleep,
+  logSleepRerun,
+  sleptSince,
+} from "../utils/mac-sleep.js";
 import { getTestCommand } from "../utils/toolchain-mapper.js";
 import { type ProjectProfile, detectProfile } from "./profile-detector.js";
 
@@ -53,6 +58,8 @@ export interface TestInterruption {
   limitMs?: number;
   signal: string | null;
   exitStatus: number | null;
+  /** How long the Mac slept during a run that stalled or hit its limit. */
+  sleptMs?: number;
   /** Vitest files that started and did not finish. A blocked worker cannot send
    * its last updates, so the stuck test is `test` or a later one in the file. */
   stuck?: { file: string; test?: string }[];
@@ -493,14 +500,20 @@ const stopRun = (kind) => {
   process.exit(request.stopExitCode);
 };
 if (request.limitMs) setTimeout(() => stopRun("timeout"), request.limitMs).unref();
+const tickMs = Math.min(1000, request.stallMs);
+let lastTick = Date.now();
 if (request.stallMs) setInterval(() => {
+  // A late tick means this process was suspended, as in a sleep. That time does not count.
+  const gap = Date.now() - lastTick;
+  lastTick += gap;
+  if (gap > 3 * tickMs && lastProgress !== undefined) lastProgress = Math.min(lastTick, lastProgress + gap);
   if (lastProgress === undefined || endCount > 0) return;
   const configs = context?.projects.flatMap((project) => [project.config?.testTimeout, project.config?.hookTimeout]) ?? [];
   const active = [...files.values()].filter((item) => item.started && !item.ended).map(pendingTest);
   const own = [...configs, ...[...running.values(), ...active].map(ownTimeout)]
     .filter((ms) => Number.isFinite(ms) && ms > 0 && ms < 2147483647).map((ms) => ms + request.stallGraceMs);
   if (Date.now() - lastProgress > Math.max(request.stallMs, ...own)) stopRun("stalled");
-}, Math.min(1000, request.stallMs)).unref();
+}, tickMs).unref();
 
 try {
   const requireProject = createRequire(join(process.cwd(), "package.json"));
@@ -567,8 +580,21 @@ try {
 }
 `;
 
-/** Each explicit producer owns an isolated, single-use result artifact. */
+/** Run a test command. If it stops because the Mac slept, run it once more. */
 export function executeTestCommand(
+  command: string,
+  options: ExecSyncOptions,
+  purpose?: TestExecutionPurpose,
+): TestRunResult {
+  const first = executeTestCommandOnce(command, options, purpose);
+  const sleptMs = first.interruption?.sleptMs;
+  if (!sleptMs) return first;
+  logSleepRerun(sleptMs);
+  return executeTestCommandOnce(command, options, purpose);
+}
+
+/** Each explicit producer owns an isolated, single-use result artifact. */
+function executeTestCommandOnce(
   command: string,
   options: ExecSyncOptions,
   purpose?: TestExecutionPurpose,
@@ -764,7 +790,7 @@ function describeInterruption(
   const stuck = (interruption.stuck ?? []).map(({ file, test }) =>
     test ? `${file}, at or after "${test}"` : file,
   );
-  return `${what}: ${describeEnd(interruption)}${stuck.length ? `. Unfinished: ${stuck.join("; ")}` : ""}`;
+  return `${what}: ${describeEnd(interruption)}${stuck.length ? `. Unfinished: ${stuck.join("; ")}` : ""}${interruption.sleptMs ? `. ${describeSleep(interruption.sleptMs)}` : ""}`;
 }
 
 /** Capture process failure separately from completed assertion results. */
@@ -814,6 +840,8 @@ function executeCapturedTestCommand(
   };
   const interruption = processError && findInterruption(end, artifact?.stop);
   if (interruption) {
+    if (interruption.kind !== "killed")
+      interruption.sleptMs = sleptSince(started);
     executionError = describeInterruption(interruption, purpose?.stallMs);
     return {
       testsRun: 0,

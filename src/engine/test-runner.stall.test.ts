@@ -89,6 +89,18 @@ describe("stalled Vitest runs", () => {
     expect(result.passed).toBe(12);
   });
 
+  it("does not count time when the whole run was suspended, as in a sleep", () => {
+    // Suspends the process that watches for stalls, then lets it continue.
+    write(
+      "nap.test.js",
+      `import { spawn } from "node:child_process";
+test("nap", () => new Promise((r) => spawn("sh", ["-c", "kill -STOP " + process.ppid + "; sleep 6; kill -CONT " + process.ppid]).on("exit", r)));
+`,
+    );
+    const result = run(60_000, 2_000);
+    expect(result.interruption).toBeUndefined();
+  });
+
   it("reports the overall limit with elapsed time and cleans up", () => {
     write("b.test.js", hang(`gwrk-limit-${path.basename(root)}`));
     const result = run(8_000);

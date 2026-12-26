@@ -45,6 +45,7 @@ import {
 } from "./engine/profile-detector.js";
 import { loadConfig } from "./utils/config.js";
 import { color } from "./utils/format.js";
+import { keepMacAwake } from "./utils/mac-sleep.js";
 import { writeSignal } from "./utils/signal.js";
 
 const { BOLD, DIM, CYAN, MAGENTA, YELLOW, GREEN, RED, RESET } = color;
@@ -352,5 +353,6 @@ if (
     const notice = await updateNotice(pkg.version);
     if (notice) process.stderr.write(`${notice}\n`);
   }
+  keepMacAwake(process.argv.slice(2));
   process.exitCode = await runCli();
 }

@@ -63,6 +63,11 @@ import {
   syncBranch,
 } from "../utils/git.js";
 import {
+  describeSleep,
+  logSleepRerun,
+  sleptSince,
+} from "../utils/mac-sleep.js";
+import {
   assembleDigest,
   generateRunId,
   writeManifest,
@@ -1206,7 +1211,7 @@ export class ShipOrchestrator extends EventEmitter {
    * Runs after IMPLEMENT and before TEST_GATE. If `pnpm build` fails,
    * the iteration retries — preventing broken builds from reaching review.
    */
-  private async stageBuildCheck(): Promise<ShipStageResult> {
+  private async stageBuildCheck(afterSleep = false): Promise<ShipStageResult> {
     logCliOutput("  ▸ BUILD_CHECK");
 
     // Resolve the project's build command from its profile/toolchain (ADR-005
@@ -1219,6 +1224,7 @@ export class ShipOrchestrator extends EventEmitter {
       return { success: true, exitCode: 0, nextStage: ShipStage.TEST_GATE };
     }
 
+    const started = Date.now();
     try {
       execSync(buildCommand, {
         ...this.verificationOptions(),
@@ -1233,10 +1239,16 @@ export class ShipOrchestrator extends EventEmitter {
       const e = err as { code?: string; stdout?: Buffer; stderr?: Buffer };
       const combined =
         `${e.stdout?.toString() ?? ""}\n${e.stderr?.toString() ?? ""}`.trim();
-      if (e.code === "ETIMEDOUT")
+      if (e.code === "ETIMEDOUT") {
+        const sleptMs = sleptSince(started);
+        if (sleptMs && !afterSleep) {
+          logSleepRerun(sleptMs);
+          return this.stageBuildCheck(true);
+        }
         throw new GateTimeoutError(
-          `build stopped at its 60 s limit: ${buildCommand}\n${outputTail(combined)}`,
+          `build stopped at its 60 s limit: ${buildCommand}${sleptMs ? `. ${describeSleep(sleptMs)}` : ""}\n${outputTail(combined)}`,
         );
+      }
       const lastLines =
         combined.split("\n").slice(-15).join("\n") ||
         "(no build output captured)";

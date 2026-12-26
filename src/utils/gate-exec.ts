@@ -21,6 +21,7 @@ import {
   isMaxBufferError,
   runGate,
 } from "./gate-runner.js";
+import { logSleepRerun, sleptSince } from "./mac-sleep.js";
 
 export { GATE_MAX_BUFFER_BYTES } from "./gate-runner.js";
 
@@ -154,6 +155,7 @@ export async function runTaskGate(
 /**
  * Execute an inline gate script under `bash -e`. Shared by `runTaskGate` and by
  * ship's phase-gate path so there is one inline executor. Pass iff exit 0.
+ * A gate that times out because the Mac slept runs once more.
  */
 export function runInlineGate(
   script: string,
@@ -163,7 +165,25 @@ export function runInlineGate(
   env?: NodeJS.ProcessEnv,
   maxBuffer: number = GATE_MAX_BUFFER_BYTES,
 ): TaskGateResult {
+  const run = () =>
+    runInlineGateOnce(script, cwd, timeoutMs, label, env, maxBuffer);
+  const { sleptMs, ...first } = run();
+  if (!sleptMs) return first;
+  logSleepRerun(sleptMs);
+  const { sleptMs: _again, ...second } = run();
+  return second;
+}
+
+function runInlineGateOnce(
+  script: string,
+  cwd: string,
+  timeoutMs: number,
+  label: string | undefined,
+  env: NodeJS.ProcessEnv | undefined,
+  maxBuffer: number,
+): TaskGateResult & { sleptMs?: number } {
   const gatePath = label ?? `(inline) ${script.substring(0, 60)}`;
+  const started = Date.now();
   try {
     const output = String(
       execSync(`set -e\nexec 2>&1\n${script}`, {
@@ -219,11 +239,13 @@ export function runInlineGate(
       `${e.stdout?.toString() ?? ""}\n${e.stderr?.toString() ?? ""}`.trim();
     // Not `signal`: a full buffer sets that too.
     if (e.code === "ETIMEDOUT") {
+      const sleptMs = sleptSince(started);
       return {
+        ...(sleptMs ? { sleptMs } : {}),
         passed: false,
         timedOut: true,
         exitCode: GATE_TIMEOUT_EXIT_CODE,
-        output: [describeGateTimeout(timeoutMs, rawOutput), rawOutput]
+        output: [describeGateTimeout(timeoutMs, rawOutput, sleptMs), rawOutput]
           .filter(Boolean)
           .join("\n"),
         strategy: "inline",
