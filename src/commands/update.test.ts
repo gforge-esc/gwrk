@@ -45,6 +45,11 @@ describe("gwrk update CLI", () => {
     expect(result.stdout).toContain("Updated gwrk");
   });
 
+  it.each([["update"], ["update", "--check"]])("shows the GitHub lookup as a step: %s %s", async (...args) => {
+    const result = await invoke(args.filter(Boolean));
+    expect(result.stderr).toMatch(/✓ Checking GitHub for the latest release \(\d+\.\ds\)/);
+  });
+
   it("shows install steps on stderr and reports a cancelled update", async () => {
     vi.mocked(installWorkstationRelease).mockImplementationOnce(async (_current, _release, options) => {
       await options?.step?.("Downloading", async () => {});

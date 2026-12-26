@@ -14,6 +14,7 @@ import { execFileSync, execSync } from "node:child_process";
 import { EventEmitter } from "node:events";
 import fs from "node:fs";
 import path from "node:path";
+import { stripVTControlCharacters } from "node:util";
 import {
   logCliError,
   logCliOutput,
@@ -26,9 +27,15 @@ import {
 } from "../plugins/review-plugin.js";
 
 import {
+  type TestFailure,
   buildDiagnosisPrompt,
+  describeTestFailures,
   extractFixLines,
   extractOpenTaskErrors,
+  hasTestGateFailure,
+  outputEnd,
+  recordTestGateFailure,
+  stripTestGateFailure,
 } from "../application/ship/index.js";
 import { WorkflowRuntime } from "../plugins/workflow-runtime.js";
 import {
@@ -1080,14 +1087,15 @@ export class ShipOrchestrator extends EventEmitter {
       return { success: true, exitCode: 0, nextStage: ShipStage.BUILD_CHECK };
     }
 
-    // A passing gate cannot clear an unresolved review finding.
+    // A passing task gate cannot clear a review finding or a failed TEST_GATE.
     const tasksToDispatch = [];
     let repairRequired = false;
     for (const task of openTasks) {
       if (
         /^REVIEW(?:\/GATE DIVERGENCE| FINDING| FAIL)\b/m.test(
           task.description ?? "",
-        )
+        ) ||
+        hasTestGateFailure(task.description)
       ) {
         tasksToDispatch.push(task);
         repairRequired = true;
@@ -1265,6 +1273,58 @@ export class ShipOrchestrator extends EventEmitter {
    * at BRANCH_SETUP. Pre-existing RED tests don't block unrelated work.
    */
   private async stageTestGate(): Promise<ShipStageResult> {
+    const result = await this.verifyPhaseTests();
+    if (result.nextStage === ShipStage.CODE_REVIEW)
+      this.updatePhaseTasks((task) => {
+        if (!hasTestGateFailure(task.description)) return false;
+        task.description = stripTestGateFailure(task.description);
+        return true;
+      });
+    return result;
+  }
+
+  /** Change the phase's tasks and save them if any changed. */
+  private updatePhaseTasks(change: (task: Task) => boolean): void {
+    const featureDir = path.join(
+      this.config.cwd,
+      "specs",
+      this.config.featureId,
+    );
+    try {
+      const taskState = loadTaskState(featureDir);
+      const phase = taskState?.phases.find(
+        (p: Phase) => p.id === this.config.phaseId,
+      );
+      if (phase?.tasks.map(change).some(Boolean))
+        saveTaskState(featureDir, taskState);
+    } catch (err: unknown) {
+      warnCli(
+        `    ⚠ Could not update the phase's tasks: ${err instanceof Error ? err.message : err}`,
+      );
+    }
+  }
+
+  /**
+   * Fail TEST_GATE with its cause on the phase's tasks. Without that, the tasks
+   * stay closed, DIAGNOSE has nothing to read and the retry changes no code.
+   */
+  private failTestGate(summary: string, output: string): ShipStageResult {
+    const detail = stripVTControlCharacters(output);
+    logCliOutput(`  ✗ TEST_GATE: ${summary}\n${detail}`);
+    this.updatePhaseTasks((task) => {
+      task.status = "open";
+      task.completedAt = undefined;
+      task.description = recordTestGateFailure(
+        task.description,
+        summary,
+        detail,
+      );
+      return true;
+    });
+    return this.handleNoGo("TEST_GATE");
+  }
+
+  private async verifyPhaseTests(): Promise<ShipStageResult> {
     logCliOutput("  ▸ TEST_GATE");
     this.state.testExecutionFailure = undefined;
 
@@ -1307,21 +1367,21 @@ export class ShipOrchestrator extends EventEmitter {
               nextStage: ShipStage.CODE_REVIEW,
             };
           }
-          logCliOutput(
-            `  ✗ TEST_GATE: Done-When gate failed for ${this.config.phaseId} ('${gate.offendingLine ?? gate.gatePath}')`,
+          return this.failTestGate(
+            `Done-When gate failed for ${this.config.phaseId} ('${gate.offendingLine ?? gate.gatePath}')`,
+            outputEnd(gate.output),
           );
-          return this.handleNoGo("TEST_GATE");
         }
-        logCliOutput(
-          "  ✗ TEST_GATE: phase tests executed 0 tests (none discovered / all cancelled) — not a pass",
+        return this.failTestGate(
+          "phase tests executed 0 tests (none discovered / all cancelled) — not a pass",
+          outputEnd(r.output),
         );
-        return this.handleNoGo("TEST_GATE");
       }
       if (r.failCount > 0) {
-        logCliOutput(
-          `  ✗ TEST_GATE: ${r.failCount} failing test(s) in phase suite (${r.testsRun} ran)`,
+        return this.failTestGate(
+          `${r.failCount} failing test(s) in phase suite (${r.testsRun} ran)`,
+          describeTestFailures(r.failures, r.failCount, r.output),
         );
-        return this.handleNoGo("TEST_GATE");
       }
       logCliOutput(
         `  ✓ tests: ${r.passed} passed, 0 failed (${r.testsRun} ran)`,
@@ -1352,10 +1412,10 @@ export class ShipOrchestrator extends EventEmitter {
         );
         return { success: true, exitCode: 0, nextStage: ShipStage.CODE_REVIEW };
       }
-      logCliOutput(
-        `  ✗ TEST_GATE: Done-When gate failed for ${this.config.phaseId} ('${gate.offendingLine ?? gate.gatePath}')`,
+      return this.failTestGate(
+        `Done-When gate failed for ${this.config.phaseId} ('${gate.offendingLine ?? gate.gatePath}')`,
+        outputEnd(gate.output),
       );
-      return this.handleNoGo("TEST_GATE");
     }
 
     const wholeSuite = await this.runTestSuite(phaseTestFiles);
@@ -1379,32 +1439,10 @@ export class ShipOrchestrator extends EventEmitter {
     }
 
     const regressionCount = failCount - baseline;
-    const lastLines = output.split("\n").slice(-20).join("\n");
-    logCliOutput(
-      `  ✗ TEST_GATE: ${regressionCount} new failure(s) (${failCount} total, baseline ${baseline}):\n${lastLines}`,
+    return this.failTestGate(
+      `${regressionCount} new failure(s) (${failCount} total, baseline ${baseline})`,
+      describeTestFailures(wholeSuite.failures, failCount, output),
     );
-
-    const featureDir = path.join(
-      this.config.cwd,
-      "specs",
-      this.config.featureId,
-    );
-    const taskState = loadTaskState(featureDir);
-    const phase = taskState.phases.find(
-      (p: Phase) => p.id === this.config.phaseId,
-    );
-    if (phase) {
-      for (const task of phase.tasks) {
-        if (task.status === "completed") {
-          task.status = "open";
-          task.completedAt = undefined;
-          task.description =
-            `${task.description || ""}\n\nTEST_GATE REGRESSION (${regressionCount} new):\n${lastLines}`.trim();
-        }
-      }
-      saveTaskState(featureDir, taskState);
-    }
-    return this.handleNoGo("TEST_GATE");
   }
 
   /**
@@ -1443,16 +1481,16 @@ export class ShipOrchestrator extends EventEmitter {
       if (result.executionError) return this.rejectTestExecution(result);
       const { testsRun, passed, failed } = result;
       if (testsRun === 0) {
-        logCliOutput(
-          `  ✗ TEST_GATE: integration target ran 0 tests (\`${cmd}\`) — liveness fail (ADR-005 §10.2.1)`,
+        return this.failTestGate(
+          `integration target ran 0 tests (\`${cmd}\`) — liveness fail (ADR-005 §10.2.1)`,
+          outputEnd(result.output),
         );
-        return this.handleNoGo("TEST_GATE");
       }
       if (failed > 0) {
-        logCliOutput(
-          `  ✗ TEST_GATE: ${failed} failing in integration target \`${cmd}\` (${testsRun} ran)`,
+        return this.failTestGate(
+          `${failed} failing in integration target \`${cmd}\` (${testsRun} ran)`,
+          describeTestFailures(result.failures, failed, result.output),
         );
-        return this.handleNoGo("TEST_GATE");
       }
       logCliOutput(
         `  ✓ integration: ${cmd} — ${passed} passed (${testsRun} ran)`,
@@ -1508,6 +1546,7 @@ export class ShipOrchestrator extends EventEmitter {
     output: string;
     skipped?: boolean;
     executionError?: string;
+    failures?: TestFailure[];
   }> {
     const profile = await detectProfile(this.config.cwd);
 
@@ -1584,6 +1623,7 @@ export class ShipOrchestrator extends EventEmitter {
       passed: result.passed,
       output: result.output,
       executionError: result.executionError,
+      failures: result.failures,
     };
   }
 
@@ -1627,6 +1667,7 @@ export class ShipOrchestrator extends EventEmitter {
       total.passed += rerun.passed;
       total.failed += rerun.failed + (rerun.failedSuites ?? 0);
       total.output += `${rerun.output}\n`;
+      total.failures = [...(total.failures ?? []), ...(rerun.failures ?? [])];
     }
     logCliOutput(
       `  ⚠ the stall did not repeat. Look for a missing time limit in: ${stuck.join(", ")}`,
@@ -1655,8 +1696,20 @@ export class ShipOrchestrator extends EventEmitter {
   private rejectTestExecution(result: {
     executionError?: string;
     output: string;
+    failures?: TestFailure[];
   }): ShipStageResult {
     this.state.testExecutionFailure = result.output;
+    // A test file that cannot load is a code fault. Any other runner error is
+    // not known to be one, so the tasks stay closed and only DIAGNOSE sees it.
+    if (/suite-load failures/.test(result.executionError ?? ""))
+      return this.failTestGate(
+        result.executionError ?? "",
+        describeTestFailures(
+          result.failures,
+          result.failures?.length ?? 0,
+          result.output,
+        ),
+      );
     logCliOutput(`  ✗ TEST_GATE: ${result.executionError}\n${result.output}`);
     return this.handleNoGo("TEST_GATE");
   }
@@ -1687,7 +1740,7 @@ export class ShipOrchestrator extends EventEmitter {
       const sourceFiles: string[] = [];
 
       for (const task of phase.tasks) {
-        const text = `${task.title} ${task.description ?? ""}`;
+        const text = `${task.title} ${stripTestGateFailure(task.description)}`;
         for (const filePath of extractFilePaths(text)) {
           if (filePath.endsWith(testExt)) {
             mentionedTests.push(filePath);
@@ -1791,15 +1844,12 @@ export class ShipOrchestrator extends EventEmitter {
 
     const introduced = whole.failCount - baseline;
     logCliOutput(
-      `  ✗ TEST_GATE: ${introduced} new failure(s) outside this phase's suites (${whole.failCount} repo-wide, baseline ${baseline}).`,
-    );
-    logCliOutput(
       "    The phase's own tests pass. CI runs everything and would fail on these.",
     );
-    const tail = whole.output.split("\n").slice(-20).join("\n");
-    if (tail.trim()) logCliOutput(tail);
-
-    return this.handleNoGo("TEST_GATE");
+    return this.failTestGate(
+      `${introduced} new failure(s) outside this phase's suites (${whole.failCount} repo-wide, baseline ${baseline})${baseline ? ". The list can include failures from before this phase" : ""}`,
+      describeTestFailures(whole.failures, whole.failCount, whole.output),
+    );
   }
 
   private async stageCodeReview(): Promise<ShipStageResult> {
@@ -2813,18 +2863,16 @@ ${marker}`;
         );
       } else {
         // No structured WHERE — pass through with constraint reminder
-        fixes.push(
-          `## ${task.id}: ${task.title}\n` + `**REVIEW FEEDBACK:**\n${desc}`,
-        );
+        fixes.push(`## ${task.id}: ${task.title}\n` + `**FEEDBACK:**\n${desc}`);
       }
     }
 
     return [
       `Phase ${this.config.phaseId} — RETRY (Iteration ${this.state.iteration}/${this.config.maxIterations})`,
       "",
-      "CONSTRAINT: This is a RETRY after code review returned NO-GO.",
+      "CONSTRAINT: This is a RETRY after a gate or code review returned NO-GO.",
       "Do NOT re-implement files from scratch. Only edit the SPECIFIC files",
-      "mentioned in the review feedback below. If the review says a TEST file",
+      "mentioned in the feedback below. If the feedback says a TEST file",
       "is broken, fix the TEST file — do not rewrite the source file.",
       "",
       ...fixes,
@@ -2832,6 +2880,7 @@ ${marker}`;
   }
 
   private handleNoGo(stage: string): ShipStageResult {
+    this.state.noGoStage = stage;
     this.state.iteration++;
     if (this.state.iteration > this.config.maxIterations) {
       // FR-007: Circuit breaker
@@ -2910,7 +2959,9 @@ ${marker}`;
       );
 
     if (errorContext.length === 0) {
-      logCliOutput("    ⏭ no error context to diagnose");
+      logCliOutput(
+        `    ⚠ ${this.state.noGoStage ?? "a gate"} failed but recorded no context for DIAGNOSE. That is a gwrk fault, not evidence about the code. The retry runs without a diagnosis`,
+      );
       return { success: true, exitCode: 0, nextStage: ShipStage.IMPLEMENT };
     }
 

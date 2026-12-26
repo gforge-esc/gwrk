@@ -15,7 +15,7 @@ export function extractOpenTaskErrors(tasks: DiagnosableTask[]): string[] {
   for (const task of tasks) {
     if (task.status === "open" && task.description) {
       const errorMatch = task.description.match(
-        /(?:BUILD_CHECK FAILED|TEST_GATE REGRESSION|POST-FLIGHT GATE FAIL|REVIEW\/GATE DIVERGENCE|REVIEW FINDING|REVIEW FAIL)[\s\S]*$/,
+        /(?:BUILD_CHECK FAILED|TEST_GATE FAILED|TEST_GATE REGRESSION|POST-FLIGHT GATE FAIL|REVIEW\/GATE DIVERGENCE|REVIEW FINDING|REVIEW FAIL)[\s\S]*$/,
       );
       if (errorMatch) {
         errorContext.push(`Task ${task.id}: ${errorMatch[0]}`);
