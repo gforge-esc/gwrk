@@ -52,7 +52,14 @@ Set GWRK_NO_UPDATE_CHECK=1 to disable notices. Explicit checks still work.
           if (opts.check && opts.repair)
             throw new CommandError("Use either --check or --repair.", 2);
           const output = resolveFormat(command);
-          const release = await readLatestRelease();
+          const step = createStepReporter(
+            writeScopedStderr,
+            process.stderr.isTTY === true,
+          );
+          const release = await step(
+            "Checking GitHub for the latest release",
+            () => readLatestRelease(),
+          );
           const available = newerRelease(current, release);
           const repair = Boolean(opts.repair) && current === release.version;
           if (opts.repair && !available && !repair)
@@ -63,10 +70,7 @@ Set GWRK_NO_UPDATE_CHECK=1 to disable notices. Explicit checks still work.
           if (install)
             await installWorkstationRelease(current, release, {
               ...(repair ? { repair: true } : {}),
-              step: createStepReporter(
-                writeScopedStderr,
-                process.stderr.isTTY === true,
-              ),
+              step,
             }).catch((error: Error & { exitCode?: number }) => {
               throw error.exitCode
                 ? new CommandError(error.message, error.exitCode)
