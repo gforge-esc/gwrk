@@ -1,5 +1,16 @@
 # Changelog
 
+## [1.6.0-beta.18](https://github.com/gforge-esc/gwrk/compare/cli-v1.6.0-beta.17...cli-v1.6.0-beta.18) (2026-12-26)
+
+
+### Bug Fixes
+
+* **ship:** keep the Mac awake and rerun a step that a sleep stopped ([1e5a788](https://github.com/gforge-esc/gwrk/commit/1e5a7883296cd078bd6a639544714dd1ae04141e))
+* **ship:** keep the Mac awake and rerun a step that a sleep stopped ([740faa3](https://github.com/gforge-esc/gwrk/commit/740faa3a97a2accd2f383e8387e1b24093def0f0))
+* **ship:** promote sleep handling and test failure context ([b2e3951](https://github.com/gforge-esc/gwrk/commit/b2e3951cc3d05d6d758d4b4a2a018dbae7f9e1cb))
+* **ship:** record why TEST_GATE failed so the retry can fix it ([d365480](https://github.com/gforge-esc/gwrk/commit/d3654807d1545bb2eb50493fd59154fda9f8e0c1))
+* **ship:** record why TEST_GATE failed so the retry can fix it ([b850b88](https://github.com/gforge-esc/gwrk/commit/b850b88831c188c7a3b36c62c237b133b481d72b))
+
 ## [1.6.0-beta.17](https://github.com/gforge-esc/gwrk/compare/cli-v1.6.0-beta.16...cli-v1.6.0-beta.17) (2026-12-25)
 
 
