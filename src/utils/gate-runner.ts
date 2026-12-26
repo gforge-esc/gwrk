@@ -9,6 +9,7 @@ import {
   describeGateTimeout,
   gateTimeoutMs,
 } from "./gate-limit.js";
+import { logSleepRerun, sleptSince } from "./mac-sleep.js";
 
 const execFilePromise = promisify(execFile);
 
@@ -26,12 +27,21 @@ export function isMaxBufferError(error: unknown): boolean {
   );
 }
 
+interface GateOptions {
+  cwd?: string;
+  env?: NodeJS.ProcessEnv;
+  timeoutMs?: number;
+  maxBuffer?: number;
+}
+
 interface GateResult {
   passed: boolean;
   exitCode: number;
   output: string;
   /** the gate was killed at its time limit */
   timedOut?: boolean;
+  /** how long the Mac slept during a gate that timed out */
+  sleptMs?: number;
 }
 
 /**
@@ -45,20 +55,27 @@ interface GateResult {
  *   under `--worktree` the phase's files live in the sandbox, not the process's
  *   cwd. Omitting it inherits `process.cwd()` and false-fails a green phase.
  * @param opts.timeoutMs - Defaults to `gate.timeoutSeconds` of the project at cwd
+ * A gate that times out because the Mac slept runs once more.
  * @returns Promise<GateResult>
  */
 export async function runGate(
   scriptPath: string,
-  opts?: {
-    cwd?: string;
-    env?: NodeJS.ProcessEnv;
-    timeoutMs?: number;
-    maxBuffer?: number;
-  },
+  opts?: GateOptions,
+): Promise<GateResult> {
+  const result = await runGateOnce(scriptPath, opts);
+  if (!result.sleptMs) return result;
+  logSleepRerun(result.sleptMs);
+  return runGateOnce(scriptPath, opts);
+}
+
+async function runGateOnce(
+  scriptPath: string,
+  opts?: GateOptions,
 ): Promise<GateResult> {
   const maxBuffer = opts?.maxBuffer ?? GATE_MAX_BUFFER_BYTES;
   const timeoutMs =
     opts?.timeoutMs ?? gateTimeoutMs(opts?.cwd ?? process.cwd());
+  const started = Date.now();
   try {
     const { stdout, stderr } = await execFilePromise(scriptPath, [], {
       cwd: opts?.cwd,
@@ -93,11 +110,13 @@ export async function runGate(
 
     // A full buffer also kills the child, so rule that out first.
     if (!isMaxBufferError(err) && err.killed && err.signal === "SIGKILL") {
+      const sleptMs = sleptSince(started);
       return {
         passed: false,
         timedOut: true,
+        ...(sleptMs ? { sleptMs } : {}),
         exitCode: GATE_TIMEOUT_EXIT_CODE,
-        output: [describeGateTimeout(timeoutMs, output), output]
+        output: [describeGateTimeout(timeoutMs, output, sleptMs), output]
           .filter(Boolean)
           .join("\n"),
       };
