@@ -22,6 +22,7 @@ import {
   writeScopedStdout,
 } from "../adapters/cli/output-scope.js";
 import { resolveCheckoutShipPolicy } from "../adapters/git/ship-policy.js";
+import { stripTestGateFailure } from "../application/ship/index.js";
 import { getDb, getDbPath } from "../db/index.js";
 import { createProjectRegistry } from "../db/project-registry.js";
 import {
@@ -218,7 +219,9 @@ async function shipPhase(
       const files: string[] = [];
       for (const task of phaseData.tasks) {
         files.push(
-          ...extractFilePaths(`${task.title} ${task.description ?? ""}`),
+          ...extractFilePaths(
+            `${task.title} ${stripTestGateFailure(task.description)}`,
+          ),
         );
       }
 

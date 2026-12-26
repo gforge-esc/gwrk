@@ -9,6 +9,7 @@ import {
   DEFAULT_TEST_STALL_SECONDS,
   loadConfig,
 } from "./config.js";
+import { describeSleep } from "./mac-sleep.js";
 
 /** Exit code for a gate killed at its time limit, as in GNU `timeout`. */
 export const GATE_TIMEOUT_EXIT_CODE = 124;
@@ -30,9 +31,14 @@ export function testStallMs(projectRoot: string): number {
 }
 
 /** One line: the limit, the setting that changes it and the last output seen. */
-export function describeGateTimeout(timeoutMs: number, output: string): string {
+export function describeGateTimeout(
+  timeoutMs: number,
+  output: string,
+  sleptMs?: number,
+): string {
   const last = output.trim().split("\n").at(-1)?.trim();
-  return `TIMEOUT after ${timeoutMs / 1000} s (gate.timeoutSeconds in .gwrkrc.json). Last output: ${last || "(none)"}`;
+  const slept = sleptMs ? ` ${describeSleep(sleptMs)}.` : "";
+  return `TIMEOUT after ${timeoutMs / 1000} s (gate.timeoutSeconds in .gwrkrc.json).${slept} Last output: ${last || "(none)"}`;
 }
 
 /** The end of a gate's output, where the cause of a failure is. */

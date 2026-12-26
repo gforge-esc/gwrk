@@ -5,3 +5,4 @@
 export * from "./stage-diagnose.js";
 export * from "./stage-review.js";
 export * from "./stage-verify.js";
+export * from "./test-gate-context.js";

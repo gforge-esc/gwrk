@@ -95,6 +95,8 @@ gwrk measure compression 001
 
 `gwrk init` makes no model calls and does not prove code conformance. The human owner keeps final pull request merge authority.
 
+On macOS, `define`, `gate`, `harvest`, `ship`, `tasks` and `test` stop the Mac from going to sleep when idle until they finish. The screen can still turn off. Closing the lid still puts the Mac to sleep. If the Mac sleeps and a gate, build or test run then hits its time limit, gwrk runs that step once more.
+
 ## Hosted access
 
 The hosted control plane runs at [https://gwrk.gforge.ai](https://gwrk.gforge.ai).
