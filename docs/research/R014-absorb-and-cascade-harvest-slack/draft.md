@@ -89,20 +89,36 @@ Replace per-phase review prompts with one feature-level report in the pull reque
 | Notification model | Locked | Event-driven push plus ad hoc `gwrk inbox` or `gwrk update` pull |
 | Interaction surface | Open | Decide between Slack 100% vs Slack comms-out plus `gwrk` MCP for Gemini and Claude |
 
+## Hosted server architecture and serverless fit
+
+Production `gwrk server` already runs `cli-v1.6.0-beta.18` on one AWS EC2 `t3a.medium` Linux instance in `us-east-2` ([Issue #312](https://github.com/gforge-esc/gwrk/issues/312), [051-hosted-aws-pilot](../../../specs/051-hosted-aws-pilot/spec.md)). It runs as one `systemd` service (`gwrk-runner.service`) bound to `127.0.0.1:18790` behind Traefik and Google OpenID Connect at `https://gwrk.gforge.ai`. Releases live in `/opt/gwrk`, state and SQLite live in `/var/lib/gwrk` and config lives in `/etc/gwrk`.
+
+Moving the whole server to AWS Lambda does not fit the current architecture. Four constraints block a direct Lambda port.
+
+| Constraint | Current `gwrk server` | AWS Lambda limit | Verdict |
+|---|---|---|---|
+| Ship and suite duration | Up to 90 min ship and 25 min suite (`daybook` has 8,000+ tests) | 15 min hard timeout | Fails |
+| Persistent state | Local SQLite (`better-sqlite3`) with process locks and git worktrees | Ephemeral stateless filesystem | Fails |
+| Slack transport | Outbound persistent Socket Mode WebSocket | No long-lived sockets (requires HTTP Events API) | Fails |
+| Worker toolchains | Persistent `claude`, `codex`, `agy`, `bun` and git mirror caches | Cold starts and package size limits | Fails |
+
+A hybrid split is possible later. Lambda plus API Gateway could host Slack HTTP webhooks, GitHub webhooks and remote MCP endpoints. ECS Fargate or AWS Batch would still run long-lived ship containers. That rewrite requires replacing SQLite with managed Postgres or DynamoDB and migrating off Socket Mode. Keeping the live EC2 host is the fastest path to ship `daybook` from iOS now.
+
 ## Next steps to build off `cli-v1.6.0-beta.18`
 
-Build the first two specs immediately because neither waits on the Slack-versus-MCP decision. Use the first two ships to validate the mobile review loop on real work before locking Step 3.
+Unblock multi-project hosted shipping first ([Issue #312](https://github.com/gforge-esc/gwrk/issues/312)), then ship `054` and `055`. Neither `054` nor `055` waits on the Slack-versus-MCP decision.
 
-| Step | Candidate spec | Scope | Dependency |
+| Step | Work item | Scope | Dependency |
 |---|---|---|---|
-| 1 | `054-feature-implementation-report` | Upgrade `buildPrBody` and Slack `reviewReady` with findings, ADR status, commits, time and GitHub iOS deep links | None |
+| 0 | [Issue #312](https://github.com/gforge-esc/gwrk/issues/312) hosted `daybook` ship | Fix per-project `worktree.setup` in `src/server/dispatch.ts`, verify EC2 host, install Bun 1.4.5, enroll `daybook` and ship one phase from Slack while laptops sleep | None |
+| 1 | `054-feature-implementation-report` | Upgrade `buildPrBody` and Slack `reviewReady` with findings, ADR status, commits, time and GitHub iOS deep links | None (spec drafted) |
 | 2 | `055-uninterrupted-ship-harvest-delivery` | Run all phases stopping only on token budget, quota or error and split harvest Shipping from Delivery | Step 1 |
 | 3 | `056-mobile-interaction-surface` | Pick Slack 100% vs Slack plus `gwrk` MCP, ship deep-linked cards, `gwrk inbox` and plan cascade | Resolve open interaction decision |
-| 4 | `057-hosted-daily-driver-cutover` | Complete [R013 brief](../R013-hosted-gwrk-server/brief.md) hosted `gwrk server` rollout for enrolled personal and work repos in `gforge-esc` Slack | Steps 1 to 3 |
+| 4 | Hosted multi-repo daily driver | Enroll remaining personal and work repos in `gforge-esc` Slack and evaluate hybrid serverless control plane only if EC2 bottlenecks | Steps 0 to 3 |
 
 ### Immediate actions
 
-1. Commit `R014` on `feat/r014-absorb-cascade-research` and merge to `develop`.
-2. Scaffold Step 1 with `gwrk define spec feature-implementation-report --refs docs/research/R014-absorb-and-cascade-harvest-slack/draft.md`.
-3. Scaffold Step 2 with `gwrk define spec uninterrupted-ship-harvest-delivery --refs docs/research/R014-absorb-and-cascade-harvest-slack/draft.md`.
-4. Run Steps 1 and 2 on one real work feature from iOS, then lock Slack-versus-MCP and start Step 3.
+1. Fix the `worktree.setup` project-config bug in `src/server/dispatch.ts` with a two-project test and open a PR to `develop` ([Issue #312](https://github.com/gforge-esc/gwrk/issues/312)).
+2. Run the Phase 1 EC2 check from the personal laptop, release the fix and enroll `daybook` on the hosted server.
+3. Move [specs/054-feature-implementation-report/spec.md](../../../specs/054-feature-implementation-report/spec.md) into `plan.md`, tests and tasks.
+4. Draft `055-uninterrupted-ship-harvest-delivery` and test `054` and `055` on a `daybook` feature from iOS. Then lock Slack-versus-MCP for `056`.
