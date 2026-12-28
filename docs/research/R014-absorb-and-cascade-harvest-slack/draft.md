@@ -91,30 +91,32 @@ Replace per-phase review prompts with one feature-level report in the pull reque
 
 ## Tenant isolation and hosted server architecture
 
-Personal and WiseCode repositories must never share a host, ledger or GitHub credential. Each environment runs its own isolated `gwrk server`.
+Personal and WiseCode repositories must never share a host, ledger or GitHub credential. Personal `gwrk` must also leave the client `skills-connection` VPC (`vpc-06c9b4c1a78f54f66`) so no personal costs or traffic sit inside a client network.
 
 | Environment | Cloud boundary | Allowed repositories | Credentials |
 |---|---|---|---|
-| Personal (`gwrk-pilot-051`) | Personal AWS (`gforge-dev`, `us-east-2`) in a dedicated VPC | `gwrk` and personal projects only | Personal GitHub and AI credentials |
+| Personal (`gwrk`) | New dedicated `gwrk-vpc` in personal AWS (`gforge-dev`, `us-east-2`) | `gwrk` and personal projects only | Personal GitHub and AI credentials |
 | WiseCode sandbox | WiseCode-owned sandbox environment | `daybook` and WiseCode projects only | WiseCode GitHub and Claude credentials |
 
-Production personal `gwrk server` runs `cli-v1.6.0-beta.18` on `i-0e1e1453967c7c1c8` in `us-east-2`. It uses a `t3a.medium` instance with 4 GB RAM at USD 35.26 per month. Since `daybook` will never run there, check peak `gwrk` memory. Then evaluate downsizing to `t3a.small` at USD 21.53 per month. The AWS Lambda port is tabled because long ship runs, SQLite and Socket Mode conflict with Lambda.
+AWS inspection confirmed `i-0e1e1453967c7c1c8` (`gwrk-pilot-051`) sits in `skills-connection` (`vpc-06c9b4c1a78f54f66`) because `051` used the default VPC. Inspection also confirmed `rightsideup-vpc` (`vpc-01fcbda4d2fbd13c5`) has only private subnets and no Internet Gateway. A new dedicated `gwrk-vpc` with one public subnet and Internet Gateway costs USD 0 per month. It avoids touching either existing VPC.
+
+Since `daybook` will never run on personal AWS, migrate `gwrk` into `gwrk-vpc`. Use `t3a.small` (USD 21.53 per month) or `t3a.medium` (USD 35.26 per month) after checking peak `gwrk` memory. Then terminate `i-0e1e1453967c7c1c8` in `skills-connection`. The AWS Lambda port is tabled because long ship runs, SQLite and Socket Mode conflict with Lambda.
 
 ## Next steps to build off `cli-v1.6.0-beta.18`
 
-Keep personal AWS and WiseCode completely separate while shipping the mobile daily driver.
+Move `gwrk` out of the client `skills-connection` VPC first while keeping personal AWS and WiseCode completely separate.
 
 | Step | Work item | Scope | Dependency |
 |---|---|---|---|
-| 0 | Merge [PR #313](https://github.com/gforge-esc/gwrk/pull/313) and re-scope [Issue #312](https://github.com/gforge-esc/gwrk/issues/312) | Ship per-project `worktree.setup` fix (`beta.19`), verify personal AWS VPC isolation and close or split Issue #312 so `daybook` never touches personal AWS | None |
+| 0 | Migrate personal `gwrk` out of `skills-connection` | Create dedicated `gwrk-vpc` (USD 0/mo), migrate `/var/lib/gwrk` volume and `gwrk.gforge.ai` DNS, merge [PR #313](https://github.com/gforge-esc/gwrk/pull/313) and terminate `i-0e1e1453967c7c1c8` | None |
 | 1 | `054-feature-implementation-report` | Upgrade `buildPrBody` and Slack `reviewReady` with findings, ADR status, commits, time and GitHub iOS deep links | None (spec drafted) |
 | 2 | `055-uninterrupted-ship-harvest-delivery` | Run all phases stopping only on token budget, quota or error and split harvest Shipping from Delivery | Step 1 |
-| 3 | WiseCode sandbox runner for `daybook` | Deploy a separate `gwrk server` inside a WiseCode sandbox with Bun 1.4.5 and WiseCode-only credentials | Step 0 (`beta.19`) |
+| 3 | WiseCode sandbox runner for `daybook` | Deploy a separate `gwrk server` inside a WiseCode sandbox with Bun 1.4.5 and WiseCode-only credentials | [PR #313](https://github.com/gforge-esc/gwrk/pull/313) (`beta.19`) |
 | 4 | `056-mobile-interaction-surface` | Pick Slack 100% vs Slack plus `gwrk` MCP after using Steps 1 and 2 on iOS and add deep-linked spec cards plus `gwrk inbox` | Steps 1 and 2 |
 
 ### Immediate actions
 
-1. Merge [PR #313](https://github.com/gforge-esc/gwrk/pull/313) (`fix(dispatch): load worktree.setup from target project config`) and [PR #311](https://github.com/gforge-esc/gwrk/pull/311) (`R014`).
-2. Close or re-scope [Issue #312](https://github.com/gforge-esc/gwrk/issues/312) so `daybook` moves to a dedicated WiseCode sandbox track.
-3. Verify personal AWS VPC isolation and check peak memory on `gwrk-pilot-051` before deciding `t3a.medium` versus `t3a.small`.
+1. Create `gwrk-vpc` in `gforge-dev` (`us-east-2`), migrate `gwrk-pilot-051` out of `skills-connection` and terminate `i-0e1e1453967c7c1c8`.
+2. Merge [PR #313](https://github.com/gforge-esc/gwrk/pull/313) (`fix(dispatch): load worktree.setup from target project config`) and [PR #311](https://github.com/gforge-esc/gwrk/pull/311) (`R014`).
+3. Close or re-scope [Issue #312](https://github.com/gforge-esc/gwrk/issues/312) so `daybook` moves to a dedicated WiseCode sandbox track.
 4. Move [specs/054-feature-implementation-report/spec.md](../../../specs/054-feature-implementation-report/spec.md) into `plan.md` and tasks. Then draft `055`.
