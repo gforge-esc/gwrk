@@ -106,7 +106,8 @@ async function verifyAndClaimClick(
   const revisesCheckout =
     actionId === "revise_spec" ||
     actionId === "revise_plan" ||
-    actionId === "approve_spec";
+    actionId === "approve_spec" ||
+    actionId === "approve_plan";
 
   const input = {
     workspaceId,
@@ -783,6 +784,10 @@ export async function registerSlackActions(app: App, context: CommandContext) {
     try {
       const store = new PlanStore(auth.projectId || defaultProjectId);
       store.handleDefineComplete({ featureId, status: "DEFINED" });
+      await launchDetachedGwrk(
+        ["ship", featureId, "--worktree"],
+        auth.projectRoot,
+      );
     } catch (error) {
       completeReceipt(context, auth.receiptKey, "failed");
       const errorMessage =
@@ -791,7 +796,7 @@ export async function registerSlackActions(app: App, context: CommandContext) {
         channel: actionBody.channel?.id || "",
         user: actionBody.user.id,
         thread_ts: auth.threadTs,
-        text: `:warning: Failed to update plan status: ${errorMessage}`,
+        text: `:warning: Failed to update plan status or start shipping: ${errorMessage}`,
       });
       return;
     }
@@ -800,7 +805,7 @@ export async function registerSlackActions(app: App, context: CommandContext) {
     await postActionConfirmation(client, logger, "approve_plan", {
       channel: actionBody.channel?.id || "",
       thread_ts: auth.threadTs,
-      text: `✅ Approved plan for *${featureId}* (${planPath}). Feature status updated to *DEFINED*. Ready for implementation.`,
+      text: `✅ Approved plan for *${featureId}* (${planPath}). Status updated to *DEFINED*. Started uninterrupted multi-phase shipping.`,
     });
   });
 

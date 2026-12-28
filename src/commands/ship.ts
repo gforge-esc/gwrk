@@ -30,9 +30,11 @@ import {
   recordHistory as dbRecordHistory,
   startRun as dbStartRun,
   ensureCheckoutProjectId,
+  getFeatureRunTelemetry,
   resolveCheckoutProjectId,
 } from "../db/runs.js";
 import type { EnrolledProject } from "../domain/project-registry.js";
+import { evaluateMultiPhaseContinuation } from "../domain/ship-budget.js";
 import {
   isPolyglotSourceFile,
   isPolyglotTestFile,
@@ -638,6 +640,10 @@ Examples:
     .argument("[phase]", "Phase number (omit to ship all phases)")
     .option("--dry-run", "Dry run mode")
     .option("--max-iterations <n>", "Max implement→review cycles", "3")
+    .option(
+      "--max-tokens <n>",
+      "Stop uninterrupted multi-phase ship after exceeding this feature token budget",
+    )
     .option("--ci-timeout <n>", "CI wait timeout in minutes", "30")
     .option(
       "--agent <agent>",
@@ -1111,8 +1117,34 @@ Examples:
                 },
                 selectedModel,
               );
-              if (exitCode !== 0) {
-                finalExitCode = exitCode;
+              const maxTokens = opts.maxTokens
+                ? Number.parseInt(String(opts.maxTokens), 10)
+                : undefined;
+              let tokensUsedSoFar = 0;
+              if (maxTokens && Number.isFinite(maxTokens) && ledger) {
+                try {
+                  const tel = getFeatureRunTelemetry(
+                    feature,
+                    projectId,
+                    undefined,
+                    ledger,
+                  );
+                  tokensUsedSoFar = tel?.totalTokens ?? 0;
+                } catch {
+                  tokensUsedSoFar = 0;
+                }
+              }
+              const continuation = evaluateMultiPhaseContinuation({
+                phaseId: `phase-${p.padStart(2, "0")}`,
+                exitCode,
+                tokensUsedSoFar,
+                maxTokens,
+              });
+              if (continuation.action === "stop") {
+                if (exitCode === 0) {
+                  warnCli(`  ⚠ ${continuation.message}`);
+                }
+                finalExitCode = exitCode !== 0 ? exitCode : 1;
                 break;
               }
             }

@@ -4,6 +4,10 @@
 
 import type { ContextBlock, KnownBlock } from "@slack/types";
 import {
+  type HarvestDeliveryReceipt,
+  buildHarvestDeliveryReceipt,
+} from "../domain/delivery-check.js";
+import {
   type FeatureImplementationReport,
   formatFeatureReportSlackSummary,
 } from "../domain/feature-report.js";
@@ -320,14 +324,19 @@ export const MessageBuilder = {
     return { text, blocks };
   },
 
-  doneDone(featureId: string, report?: CompressionReport): SlackMessage {
-    const text = `🏆 Done Done! ${featureId} is shipped.`;
+  doneDone(
+    featureId: string,
+    report?: CompressionReport,
+    delivery?: HarvestDeliveryReceipt,
+  ): SlackMessage {
+    const receipt = delivery ?? buildHarvestDeliveryReceipt({ featureId });
+    const text = `🚢 Shipped ${featureId} (delivery check pending)`;
     const blocks: KnownBlock[] = [
       {
         type: "header",
         text: {
           type: "plain_text",
-          text: "🏆 Done Done!",
+          text: "🚢 Shipped — Delivery Check Pending",
           emoji: true,
         },
       },
@@ -335,7 +344,14 @@ export const MessageBuilder = {
         type: "section",
         text: {
           type: "mrkdwn",
-          text: `*${featureId}* has been delivered. Its pull request merged.`,
+          text: `*${featureId}* has been shipped. Its pull request merged. Status: *${receipt.shippingStatus}* (delivery: *${receipt.deliveryStatus}*).`,
+        },
+      },
+      {
+        type: "section",
+        text: {
+          type: "mrkdwn",
+          text: `*Next delivery check:* ${receipt.nextCheckPrompt}${receipt.prUrl ? `\n<${receipt.prUrl}|View merged PR on GitHub>` : ""}`,
         },
       },
     ];
