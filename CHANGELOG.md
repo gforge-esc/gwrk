@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.6.0-beta.19](https://github.com/gforge-esc/gwrk/compare/cli-v1.6.0-beta.18...cli-v1.6.0-beta.19) (2026-12-28)
+
+
+### Features
+
+* per-org GitHub tokens, worktree baseline guard, and gwrk-vpc release target ([055b143](https://github.com/gforge-esc/gwrk/commit/055b1434e2bd125e8e85165bd1c3d64f3a0b7f0b))
+
 ## [1.6.0-beta.18](https://github.com/gforge-esc/gwrk/compare/cli-v1.6.0-beta.17...cli-v1.6.0-beta.18) (2026-12-26)
 
 
