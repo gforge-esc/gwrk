@@ -41,7 +41,8 @@ Four operational fixes shipped before this research cascades into feature specs.
 | Slack workspace | `gforge-esc` on Slack mobile and work laptop |
 | Slack accounts | `gonzodbg@gmail.com` and invited work account `dgonzalez@wisecode.ai` |
 | GitHub mobile | GitHub iOS app installed for Universal Link deep links |
-| Agentic host | `gwrk server` serving operations, Slack and potential MCP endpoints |
+| Personal runner host | Personal AWS (`gforge-dev`) in a dedicated VPC for `gwrk` and personal repos only |
+| Work runner host | Separate WiseCode sandbox for `daybook` and WiseCode repos only |
 | Primary AI accounts | Gemini on Google Ultra (highest quota for refinement) and Claude (work validation) |
 
 ## Research questions

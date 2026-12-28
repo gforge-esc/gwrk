@@ -89,36 +89,32 @@ Replace per-phase review prompts with one feature-level report in the pull reque
 | Notification model | Locked | Event-driven push plus ad hoc `gwrk inbox` or `gwrk update` pull |
 | Interaction surface | Open | Decide between Slack 100% vs Slack comms-out plus `gwrk` MCP for Gemini and Claude |
 
-## Hosted server architecture and serverless fit
+## Tenant isolation and hosted server architecture
 
-Production `gwrk server` already runs `cli-v1.6.0-beta.18` on one AWS EC2 `t3a.medium` Linux instance in `us-east-2` ([Issue #312](https://github.com/gforge-esc/gwrk/issues/312), [051-hosted-aws-pilot](../../../specs/051-hosted-aws-pilot/spec.md)). It runs as one `systemd` service (`gwrk-runner.service`) bound to `127.0.0.1:18790` behind Traefik and Google OpenID Connect at `https://gwrk.gforge.ai`. Releases live in `/opt/gwrk`, state and SQLite live in `/var/lib/gwrk` and config lives in `/etc/gwrk`.
+Personal and WiseCode repositories must never share a host, ledger or GitHub credential. Each environment runs its own isolated `gwrk server`.
 
-Moving the whole server to AWS Lambda does not fit the current architecture. Four constraints block a direct Lambda port.
-
-| Constraint | Current `gwrk server` | AWS Lambda limit | Verdict |
+| Environment | Cloud boundary | Allowed repositories | Credentials |
 |---|---|---|---|
-| Ship and suite duration | Up to 90 min ship and 25 min suite (`daybook` has 8,000+ tests) | 15 min hard timeout | Fails |
-| Persistent state | Local SQLite (`better-sqlite3`) with process locks and git worktrees | Ephemeral stateless filesystem | Fails |
-| Slack transport | Outbound persistent Socket Mode WebSocket | No long-lived sockets (requires HTTP Events API) | Fails |
-| Worker toolchains | Persistent `claude`, `codex`, `agy`, `bun` and git mirror caches | Cold starts and package size limits | Fails |
+| Personal (`gwrk-pilot-051`) | Personal AWS (`gforge-dev`, `us-east-2`) in a dedicated VPC | `gwrk` and personal projects only | Personal GitHub and AI credentials |
+| WiseCode sandbox | WiseCode-owned sandbox environment | `daybook` and WiseCode projects only | WiseCode GitHub and Claude credentials |
 
-A hybrid split is possible later. Lambda plus API Gateway could host Slack HTTP webhooks, GitHub webhooks and remote MCP endpoints. ECS Fargate or AWS Batch would still run long-lived ship containers. That rewrite requires replacing SQLite with managed Postgres or DynamoDB and migrating off Socket Mode. Keeping the live EC2 host is the fastest path to ship `daybook` from iOS now.
+Production personal `gwrk server` runs `cli-v1.6.0-beta.18` on `i-0e1e1453967c7c1c8` in `us-east-2`. It uses a `t3a.medium` instance with 4 GB RAM at USD 35.26 per month. Since `daybook` will never run there, check peak `gwrk` memory. Then evaluate downsizing to `t3a.small` at USD 21.53 per month. The AWS Lambda port is tabled because long ship runs, SQLite and Socket Mode conflict with Lambda.
 
 ## Next steps to build off `cli-v1.6.0-beta.18`
 
-Unblock multi-project hosted shipping first ([Issue #312](https://github.com/gforge-esc/gwrk/issues/312)), then ship `054` and `055`. Neither `054` nor `055` waits on the Slack-versus-MCP decision.
+Keep personal AWS and WiseCode completely separate while shipping the mobile daily driver.
 
 | Step | Work item | Scope | Dependency |
 |---|---|---|---|
-| 0 | [Issue #312](https://github.com/gforge-esc/gwrk/issues/312) hosted `daybook` ship | Fix per-project `worktree.setup` in `src/server/dispatch.ts`, verify EC2 host, install Bun 1.4.5, enroll `daybook` and ship one phase from Slack while laptops sleep | None |
+| 0 | Merge [PR #313](https://github.com/gforge-esc/gwrk/pull/313) and re-scope [Issue #312](https://github.com/gforge-esc/gwrk/issues/312) | Ship per-project `worktree.setup` fix (`beta.19`), verify personal AWS VPC isolation and close or split Issue #312 so `daybook` never touches personal AWS | None |
 | 1 | `054-feature-implementation-report` | Upgrade `buildPrBody` and Slack `reviewReady` with findings, ADR status, commits, time and GitHub iOS deep links | None (spec drafted) |
 | 2 | `055-uninterrupted-ship-harvest-delivery` | Run all phases stopping only on token budget, quota or error and split harvest Shipping from Delivery | Step 1 |
-| 3 | `056-mobile-interaction-surface` | Pick Slack 100% vs Slack plus `gwrk` MCP, ship deep-linked cards, `gwrk inbox` and plan cascade | Resolve open interaction decision |
-| 4 | Hosted multi-repo daily driver | Enroll remaining personal and work repos in `gforge-esc` Slack and evaluate hybrid serverless control plane only if EC2 bottlenecks | Steps 0 to 3 |
+| 3 | WiseCode sandbox runner for `daybook` | Deploy a separate `gwrk server` inside a WiseCode sandbox with Bun 1.4.5 and WiseCode-only credentials | Step 0 (`beta.19`) |
+| 4 | `056-mobile-interaction-surface` | Pick Slack 100% vs Slack plus `gwrk` MCP after using Steps 1 and 2 on iOS and add deep-linked spec cards plus `gwrk inbox` | Steps 1 and 2 |
 
 ### Immediate actions
 
-1. Fix the `worktree.setup` project-config bug in `src/server/dispatch.ts` with a two-project test and open a PR to `develop` ([Issue #312](https://github.com/gforge-esc/gwrk/issues/312)).
-2. Run the Phase 1 EC2 check from the personal laptop, release the fix and enroll `daybook` on the hosted server.
-3. Move [specs/054-feature-implementation-report/spec.md](../../../specs/054-feature-implementation-report/spec.md) into `plan.md`, tests and tasks.
-4. Draft `055-uninterrupted-ship-harvest-delivery` and test `054` and `055` on a `daybook` feature from iOS. Then lock Slack-versus-MCP for `056`.
+1. Merge [PR #313](https://github.com/gforge-esc/gwrk/pull/313) (`fix(dispatch): load worktree.setup from target project config`) and [PR #311](https://github.com/gforge-esc/gwrk/pull/311) (`R014`).
+2. Close or re-scope [Issue #312](https://github.com/gforge-esc/gwrk/issues/312) so `daybook` moves to a dedicated WiseCode sandbox track.
+3. Verify personal AWS VPC isolation and check peak memory on `gwrk-pilot-051` before deciding `t3a.medium` versus `t3a.small`.
+4. Move [specs/054-feature-implementation-report/spec.md](../../../specs/054-feature-implementation-report/spec.md) into `plan.md` and tasks. Then draft `055`.
