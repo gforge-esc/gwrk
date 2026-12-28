@@ -600,6 +600,7 @@ export class DispatchQueue {
             projectRoot: input.projectRoot,
             baseBranch: input.trunkBranch,
             branchName: input.branchName,
+            deferSetup: true,
           });
 
           const result = await launchShipProcess(

@@ -7,6 +7,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { logCliError, warnCli } from "../adapters/cli/output-scope.js";
+import { resolveAutoWorktreeSetup } from "../domain/worktree-setup.js";
 import type { AgentBackendId } from "../utils/config.js";
 import type { SandboxInfo } from "./types.js";
 
@@ -30,6 +31,11 @@ interface SandboxOptions {
    * `.gwrkrc` `worktree.setup`. A fresh worktree has only the committed tree.
    */
   setup?: string;
+  /**
+   * When true, the caller (hosted ship worker) runs dependency setup inside its
+   * own supervised subprocess rather than inside createSandbox.
+   */
+  deferSetup?: boolean;
 }
 
 interface DestroyOptions {
@@ -349,18 +355,40 @@ export class SandboxManager {
       createdAt: new Date().toISOString(),
     });
 
-    if (opts.setup) {
-      try {
-        execSync(opts.setup, {
-          cwd: workDir,
-          env: this.hookEnv(sandboxName, workDir, featureId),
-          stdio: "pipe",
-        });
-      } catch (e: unknown) {
-        const err = e instanceof Error ? e : new Error(String(e));
-        logCliError(
-          `worktree setup ("${opts.setup}") failed in ${workDir}: ${err.message}`,
-        );
+    if (!opts.deferSetup) {
+      const hasFile = (name: string) => fs.existsSync(path.join(workDir, name));
+      const decision = resolveAutoWorktreeSetup({
+        configuredSetup: opts.setup,
+        hasPackageJson: hasFile("package.json"),
+        hasNodeModules: hasFile("node_modules"),
+        hasBunLock: hasFile("bun.lock") || hasFile("bun.lockb"),
+        hasPnpmLock: hasFile("pnpm-lock.yaml"),
+        hasNpmLock: hasFile("package-lock.json"),
+        hasYarnLock: hasFile("yarn.lock"),
+      });
+
+      if (decision.status === "missing-setup") {
+        throw new Error(decision.message);
+      }
+
+      if (decision.status === "configured" || decision.status === "auto") {
+        try {
+          execSync(decision.command, {
+            cwd: workDir,
+            env: this.hookEnv(sandboxName, workDir, featureId),
+            stdio: "pipe",
+          });
+        } catch (e: unknown) {
+          const err = e instanceof Error ? e : new Error(String(e));
+          if (decision.status === "auto") {
+            throw new Error(
+              `Automatic worktree setup ("${decision.command}") failed in ${workDir}: ${err.message}. Set "worktree": { "setup": "..." } in .gwrkrc.json if a custom install command is required.`,
+            );
+          }
+          logCliError(
+            `worktree setup ("${decision.command}") failed in ${workDir}: ${err.message}`,
+          );
+        }
       }
     }
 
