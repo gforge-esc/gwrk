@@ -3,18 +3,36 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { execSync } from "node:child_process";
-import { basename } from "node:path";
+import { existsSync } from "node:fs";
+import { basename, join } from "node:path";
+import { resolveAutoWorktreeSetup } from "../domain/worktree-setup.js";
 import { ShipOrchestrator } from "../engine/ship-orchestrator.js";
 import type { ShipProcessMessage, ShipProcessResult } from "./ship-process.js";
 
 async function execute(
   request: ShipProcessMessage,
 ): Promise<ShipProcessResult> {
-  const { setup, verificationEnv, ...config } = request;
+  const { setup, verificationEnv, scopedGitToken, ...config } = request;
   try {
-    if (setup) {
+    const hasFile = (name: string) => existsSync(join(config.cwd, name));
+    const setupDecision = resolveAutoWorktreeSetup({
+      configuredSetup: setup,
+      hasPackageJson: hasFile("package.json"),
+      hasNodeModules: hasFile("node_modules"),
+      hasBunLock: hasFile("bun.lock") || hasFile("bun.lockb"),
+      hasPnpmLock: hasFile("pnpm-lock.yaml"),
+      hasNpmLock: hasFile("package-lock.json"),
+      hasYarnLock: hasFile("yarn.lock"),
+    });
+    if (setupDecision.status === "missing-setup") {
+      return { exitCode: 1, error: setupDecision.message };
+    }
+    if (
+      setupDecision.status === "configured" ||
+      setupDecision.status === "auto"
+    ) {
       try {
-        execSync(setup, {
+        execSync(setupDecision.command, {
           cwd: config.cwd,
           env: {
             ...process.env,
@@ -28,13 +46,19 @@ async function execute(
       } catch {
         return {
           exitCode: 1,
-          error: "Hosted worktree dependency setup failed",
+          error:
+            setupDecision.status === "auto"
+              ? `Automatic worktree setup ("${setupDecision.command}") failed`
+              : "Hosted worktree dependency setup failed",
         };
       }
     }
+    const gitEnv: NodeJS.ProcessEnv = scopedGitToken
+      ? { ...process.env, GH_TOKEN: scopedGitToken }
+      : process.env;
     const ship = new ShipOrchestrator({
       ...config,
-      gitEnv: process.env,
+      gitEnv,
       verificationEnv,
     });
     const exitCode = await ship.run();

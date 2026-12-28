@@ -19,3 +19,6 @@ export * from "./policy-selection.js";
 export * from "./durable-dispatch.js";
 export * from "./durable-harvest.js";
 export * from "./auth-policy.js";
+export * from "./worktree-setup.js";
+export * from "./test-baseline.js";
+export * from "./github-org.js";

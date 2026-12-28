@@ -9,3 +9,4 @@ export * from "./store-port.js";
 export * from "./vcs-port.js";
 export * from "./model-qualification-port.js";
 export * from "./auth-port.js";
+export * from "./git-credential-port.js";

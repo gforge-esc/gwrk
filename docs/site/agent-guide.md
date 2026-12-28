@@ -1,4 +1,4 @@
-# Consumer-Agent Guide (v1.6.0-beta.14)
+# Consumer-Agent Guide (v1.6.0-beta.19)
 
 Work only inside the assigned target project checkout. Verify context and decision records before you change code. Ship one bounded phase in a worktree, then stop at human merge authority. Blocked: none.
 
@@ -67,6 +67,8 @@ gwrk plugin doctor
 ```
 
 5. Confirm that at least one supported agent CLI (`agy`, `claude` or `codex`) is installed and signed in. Do not select the retired `gemini` backend.
+6. Confirm `.gwrkrc.json` defines `worktree.setup` when the project needs custom dependency setup. `gwrk` strips `GH_TOKEN` and `GITHUB_TOKEN` from `worktree.setup` and tests and agent subprocesses.
+7. On hosted runners, confirm `/etc/gwrk/secrets/github-orgs/<org>` exists for the repo owner slug (`gforge-esc` or `dgonzo` or `wisecodeai`). Missing org token files fail closed with no cross-org fallback.
 
 ## Long text inputs
 

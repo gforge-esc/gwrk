@@ -6,7 +6,7 @@ The Release workflow deploys published assets through GitHub OpenID Connect (OID
 |---|---|
 | AWS account | `469351852979` |
 | Region | `us-east-2` |
-| Instance | `i-0e1e1453967c7c1c8` |
+| Instance | `i-0dd947edd9281683f` |
 | GitHub repository | `gforge-esc/gwrk` |
 | GitHub environment | `gwrk-production` |
 | Deployment document | `GwrkDeployRelease`, version `1` |

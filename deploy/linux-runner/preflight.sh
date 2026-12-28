@@ -105,7 +105,12 @@ try {
   if (hostedAuth.value.mode !== "hosted") {
     throw new Error("Hosted auth configuration denied (AUTH_CONFIG_INVALID: mode).");
   }
-  const names = ["pilot-git-credential", "agent-credential"];
+  const names = ["agent-credential"];
+  if (existsSync(join(secretsRoot, "github-orgs"))) {
+    names.push("github-orgs");
+  } else {
+    names.push("pilot-git-credential");
+  }
   if (env.GWRK_SLACK_ENABLED === "1") names.push("slack-bot-token", "slack-app-token");
   const layout = validateRunnerLayout({
     releaseRoot, stateRoot, runtimeRoot, secretsRoot,
@@ -141,12 +146,20 @@ NODE
 cd -- "$GWRK_PILOT_REPO"
 origin=$(git config --get remote.origin.url) || fail "Set the pilot checkout origin."
 [[ "$origin" == "$GWRK_PILOT_REPO_URL" ]] || fail "Pilot checkout origin does not match the approved repository."
-timeout --kill-after=2s 20s git ls-remote --exit-code "$GWRK_PILOT_REPO_URL" HEAD >/dev/null 2>&1 ||
-  fail "Could not read HEAD from the pilot Git repository."
 slug=${GWRK_PILOT_REPO_URL#https://github.com/}
 slug=${slug%.git}
-timeout --kill-after=2s 20s gh api --hostname github.com --method GET --silent "repos/$slug/commits?per_page=1" >/dev/null 2>&1 ||
+pilot_owner=${slug%%/*}
+pilot_owner=${pilot_owner,,}
+if [[ -d "$GWRK_SECRETS_DIR/github-orgs" && ! -L "$GWRK_SECRETS_DIR/github-orgs" ]]; then
+  pilot_gh_token=$(read_org_credential "$pilot_owner") || fail "Missing org credential for $pilot_owner."
+else
+  pilot_gh_token="${GH_TOKEN:-}"
+fi
+GH_TOKEN="$pilot_gh_token" timeout --kill-after=2s 20s git ls-remote --exit-code "$GWRK_PILOT_REPO_URL" HEAD >/dev/null 2>&1 ||
+  fail "Could not read HEAD from the pilot Git repository."
+GH_TOKEN="$pilot_gh_token" timeout --kill-after=2s 20s gh api --hostname github.com --method GET --silent "repos/$slug/commits?per_page=1" >/dev/null 2>&1 ||
   fail "Pilot Git authentication failed. Refresh the scoped credential."
+unset pilot_gh_token
 timeout --kill-after=2s 30s "$probe" "$GWRK_APPROVED_AGENT" >/dev/null 2>&1 ||
   fail "The approved agent failed its bounded headless credential probe."
 printf 'Linux runner preflight passed.\n'

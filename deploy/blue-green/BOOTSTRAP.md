@@ -29,6 +29,7 @@ The installed SSM agent reports version 3.3.4793.0. The instance-profile query r
 | Configuration | `/etc/gwrk/deploy.json` |
 | Common environment | `/etc/gwrk/hosted.env` |
 | Original environment | `/etc/gwrk/published-beta6.env` |
+| Org GitHub tokens | `/etc/gwrk/secrets/github-orgs/<org>` (`0640 root:gwrk`) |
 | Deployment journal | `/var/lib/gwrk-deploy` |
 | Releases | `/opt/gwrk/releases` |
 | Shared ledger | `/var/lib/gwrk/gwrk.db` |

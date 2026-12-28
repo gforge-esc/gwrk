@@ -55,8 +55,11 @@ const inbound = {
   HTTP_COOKIE: "synthetic-http-cookie-canary",
   set_cookie: "synthetic-set-cookie-canary",
 };
-const outbound = {
+const strippedGitTokens = {
   GH_TOKEN: "synthetic-git-canary",
+  GITHUB_TOKEN: "synthetic-github-canary",
+};
+const outbound = {
   SLACK_BOT_TOKEN: "synthetic-slack-bot-canary",
   SLACK_APP_TOKEN: "synthetic-slack-app-canary",
   GWRK_AGENT_CREDENTIAL_FILE: "/synthetic/provider/credential",
@@ -91,6 +94,7 @@ describe("FR-016: actual worker child authentication environment", () => {
       const child = join(root, "child.cjs");
       const observedKeys = [
         ...Object.keys(inbound),
+        ...Object.keys(strippedGitTokens),
         ...Object.keys(outbound),
         ...Object.keys(SAFE_AGENT_ENV),
         "HOME",
@@ -106,6 +110,8 @@ process.stdin.on("end", () => {
 });
 `,
       );
+      for (const [key, value] of Object.entries(strippedGitTokens))
+        vi.stubEnv(key, value);
       for (const [key, value] of Object.entries(outbound))
         vi.stubEnv(key, value);
       for (const [key, value] of Object.entries(inbound)) {
@@ -158,6 +164,10 @@ process.stdin.on("end", () => {
       expect(result.exitCode).toBe(0);
       const observed = JSON.parse(readFileSync(observedFile, "utf8"));
       for (const key of Object.keys(inbound))
+        expect
+          .soft(observed, `${key} must not reach the worker`)
+          .not.toHaveProperty(key);
+      for (const key of Object.keys(strippedGitTokens))
         expect
           .soft(observed, `${key} must not reach the worker`)
           .not.toHaveProperty(key);

@@ -51,24 +51,42 @@ Use the Google sign-in gateway for browser traffic. Keep the runner behind a pri
 
 Keep `/etc/gwrk/secrets` owned by `root:gwrk` with mode `0750`. Write one value per file with mode `0640`.
 
+Use per-org GitHub tokens under `/etc/gwrk/secrets/github-orgs/<org>`. That keeps each organization's credential isolated. When `github-orgs/` exists, `credentials.sh` unsets ambient `GH_TOKEN` and `GITHUB_TOKEN`. It validates every file in that directory. It fails closed if a project's owner file is missing.
+
 | File | Consumer |
 |---|---|
-| `pilot-git-credential` | GitHub CLI and the GitHub HTTPS credential helper |
+| `github-orgs/gforge-esc` | Git and `gh` operations for `gforge-esc/*` repos |
+| `github-orgs/dgonzo` | Git and `gh` operations for `dgonzo/*` personal repos |
+| `github-orgs/wisecodeai` | Git and `gh` operations for `wisecodeai/*` repos |
+| `pilot-git-credential` | Legacy single-repo fallback when `github-orgs/` does not exist |
 | `agent-credential` | Approved agent wrapper through `GWRK_AGENT_CREDENTIAL_FILE` |
 | `slack-bot-token` | Slack Socket Mode when `GWRK_SLACK_ENABLED=1` |
 | `slack-app-token` | Slack Socket Mode when `GWRK_SLACK_ENABLED=1` |
 
-Use a token scoped to the pilot repository.
+Install the per-org directory and tokens as root:
+
+```bash
+install -d -o root -g gwrk -m 0750 /etc/gwrk/secrets/github-orgs
+install -o root -g gwrk -m 0640 "$GFORGE_PAT_SOURCE" /etc/gwrk/secrets/github-orgs/gforge-esc
+install -o root -g gwrk -m 0640 "$DGONZO_PAT_SOURCE" /etc/gwrk/secrets/github-orgs/dgonzo
+# Add wisecodeai only on hosts authorized for WiseCode repos:
+install -o root -g gwrk -m 0640 "$WISECODE_PAT_SOURCE" /etc/gwrk/secrets/github-orgs/wisecodeai
+```
+
+Use a fine-grained PAT scoped to the selected repositories inside that org.
 
 | Permission | Access | Use |
 |---|---|---|
 | Contents | read and write | Push worker branches |
 | Pull requests | read and write | Create and update pull requests |
+| Checks | read | Poll CI status |
 | Issues | read and write when enabled | Project issue tracking |
 
-Install the approved provider CLI and its operator-owned wrapper on the host. The wrapper reads the credential file without printing it. Set `GWRK_AGENT_PROBE` to a root-owned executable that takes the approved plugin ID and runs a headless request with tools disabled. Use the same credential path and provider configuration for the probe and the installed agent wrapper. Preflight bounds the Git ref read, authenticated GitHub API request and headless probe. It rejects Telegram configuration in the service environment.
+`gwrk` strips `GH_TOKEN` and `GITHUB_TOKEN` from `worktree.setup` and tests. It strips them from agent CLI subprocesses too. Only `gwrk`'s own `git` and `gh` calls receive the matching org token.
 
-Revoke a GitHub token or agent credential at its provider. Replace the credential file and restart the service to run preflight again. Revoke Slack credentials in the Slack app settings.
+Install the approved provider CLI and its operator-owned wrapper on the host. The wrapper reads the credential file without printing it. Set `GWRK_AGENT_PROBE` to a root-owned executable that takes the approved plugin ID and runs a headless request with tools disabled. Use the same credential path and provider configuration for the probe and the installed agent wrapper. Preflight validates every org token file. It probes the pilot repository with its matching org token in a subshell. It also bounds the headless probe and rejects Telegram configuration.
+
+Rotate or revoke one org token at GitHub without affecting other orgs. Replace that single file in `/etc/gwrk/secrets/github-orgs/<org>` and restart the service to run preflight again. Revoke Slack credentials in the Slack app settings.
 
 ## Hosted checkout Git configuration
 
