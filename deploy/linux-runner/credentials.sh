@@ -306,19 +306,55 @@ validate_origin_auth_files() {
   _validate_origin_auth_contents both
 }
 
+read_org_credential() {
+  local org="$1" path value
+  [[ "$org" =~ ^[a-z0-9]([a-z0-9-]{0,37}[a-z0-9])?$ ]] ||
+    fail "Invalid GitHub organization name: $org"
+  path="${GWRK_SECRETS_DIR:?Set GWRK_SECRETS_DIR.}/github-orgs/$org"
+  [[ -f "$path" && ! -L "$path" && -r "$path" ]] || fail "Missing or unreadable org credential: github-orgs/$org"
+  [[ "$(stat -c '%a:%u:%g' -- "$path")" == "640:0:$(id -g)" ]] ||
+    fail "Credential must have mode 0640 and owner root:$(id -gn): github-orgs/$org"
+  value=$(< "$path")
+  [[ -n "$value" && "$value" != *[[:space:]]* ]] || fail "Credential must be one nonempty value: github-orgs/$org"
+  case "${value,,}" in
+    *placeholder*|*changeme*|*replace*|*example.invalid*) fail "Replace the sample credential: github-orgs/$org" ;;
+  esac
+  printf '%s' "$value"
+}
+
+validate_org_credentials() {
+  local org_dir="${GWRK_SECRETS_DIR:?Set GWRK_SECRETS_DIR.}/github-orgs"
+  [[ -d "$org_dir" && ! -L "$org_dir" ]] || return 1
+  local found=0 entry name
+  for entry in "$org_dir"/*; do
+    [[ -e "$entry" || -L "$entry" ]] || continue
+    found=1
+    name=$(basename -- "$entry")
+    read_org_credential "$name" >/dev/null || return 1
+  done
+  [[ "$found" -eq 1 ]] || fail "Add at least one org token file under github-orgs/."
+  return 0
+}
+
 load_runner_credentials() {
   [[ -z "${TELEGRAM_BOT_TOKEN+x}${TELEGRAM_CHAT_ID+x}" ]] ||
     fail "Remove Telegram variables from the hosted service."
-  local git_token
-  git_token=$(read_credential pilot-git-credential) || return 1
   read_credential agent-credential >/dev/null || return 1
-  export GH_TOKEN="$git_token"
   export GWRK_AGENT_CREDENTIAL_FILE="$GWRK_SECRETS_DIR/agent-credential"
   export GH_PROMPT_DISABLED=1 GIT_TERMINAL_PROMPT=0
   export GIT_CONFIG_COUNT=2
   export GIT_CONFIG_KEY_0=credential.helper GIT_CONFIG_VALUE_0=
   export GIT_CONFIG_KEY_1=credential.https://github.com.helper
   export GIT_CONFIG_VALUE_1='!gh auth git-credential'
+
+  if [[ -d "$GWRK_SECRETS_DIR/github-orgs" && ! -L "$GWRK_SECRETS_DIR/github-orgs" ]]; then
+    validate_org_credentials || return 1
+    unset GH_TOKEN GITHUB_TOKEN
+  else
+    local git_token
+    git_token=$(read_credential pilot-git-credential) || return 1
+    export GH_TOKEN="$git_token"
+  fi
 
   case "${GWRK_SLACK_ENABLED:-0}" in
     0) unset SLACK_BOT_TOKEN SLACK_APP_TOKEN SLACK_WEBHOOK_URL ;;
