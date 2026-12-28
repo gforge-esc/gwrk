@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.6.0-beta.20](https://github.com/gforge-esc/gwrk/compare/cli-v1.6.0-beta.19...cli-v1.6.0-beta.20) (2026-12-28)
+
+
+### Features
+
+* feature implementation report, uninterrupted multi-phase ship, and harvest delivery split ([7788018](https://github.com/gforge-esc/gwrk/commit/7788018ba96cd309752796e546f784855face535))
+
 ## [1.6.0-beta.19](https://github.com/gforge-esc/gwrk/compare/cli-v1.6.0-beta.18...cli-v1.6.0-beta.19) (2026-12-28)
 
 
