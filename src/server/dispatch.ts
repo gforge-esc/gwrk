@@ -4,7 +4,8 @@
 
 import { execFileSync } from "node:child_process";
 import * as crypto from "node:crypto";
-import { resolve } from "node:path";
+import { existsSync } from "node:fs";
+import { join, resolve } from "node:path";
 import type Database from "better-sqlite3";
 import { logCliError } from "../adapters/cli/output-scope.js";
 import { repositoryGitEnv } from "../adapters/git/process-env.js";
@@ -43,7 +44,11 @@ import type {
   WorkerExecutionPort,
 } from "../ports/operations-port.js";
 import type { ProjectRegistryPort } from "../ports/store-port.js";
-import type { AgentBackendId, GwrkConfig } from "../utils/config.js";
+import {
+  type AgentBackendId,
+  type GwrkConfig,
+  loadConfig,
+} from "../utils/config.js";
 import { resolveProjectId } from "../utils/project-id.js";
 import { pillarBackend } from "../utils/resolve-agent.js";
 import type { SystemMonitor } from "./monitor.js";
@@ -379,6 +384,16 @@ export class DispatchQueue {
     return new SandboxManager(targetRoot, () => repositoryGitEnv(targetRoot));
   }
 
+  private resolveProjectWorktreeSetup(targetRoot: string): string | undefined {
+    if (existsSync(join(targetRoot, ".gwrkrc.json"))) {
+      return loadConfig(targetRoot).worktree?.setup;
+    }
+    if (resolve(targetRoot) === resolve(this.projectRoot)) {
+      return this.config.worktree?.setup;
+    }
+    return undefined;
+  }
+
   private createDefaultWorkerPort(
     injectedGithub?: GitHubHarvestPort,
   ): WorkerExecutionPort {
@@ -596,7 +611,7 @@ export class DispatchQueue {
               ciTimeout: 30,
               wholeSuiteTimeoutMs: hostedWholeSuiteTimeoutMs,
               cwd: worktreeDir,
-              setup: this.config.worktree?.setup,
+              setup: this.resolveProjectWorktreeSetup(input.projectRoot),
               stateRoot: input.projectRoot,
               branchName: input.branchName,
             },
@@ -1277,7 +1292,7 @@ export class DispatchQueue {
         projectRoot: record.projectRoot,
         baseBranch: record.trunkBranch,
         branchName: shipBranch,
-        setup: this.config.worktree?.setup,
+        setup: this.resolveProjectWorktreeSetup(record.projectRoot),
       });
       record.workDir = worktreeDir;
       record.branchName = shipBranch;
