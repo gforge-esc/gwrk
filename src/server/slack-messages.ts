@@ -3,6 +3,10 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import type { ContextBlock, KnownBlock } from "@slack/types";
+import {
+  type FeatureImplementationReport,
+  formatFeatureReportSlackSummary,
+} from "../domain/feature-report.js";
 import type {
   CompressionReport,
   PulseReport,
@@ -97,6 +101,7 @@ export const MessageBuilder = {
 
   reviewReady(
     dispatch: DispatchRecord & {
+      report?: FeatureImplementationReport;
       projectId?: string;
       projectSlug?: string;
       rootTs?: string;
@@ -127,7 +132,9 @@ export const MessageBuilder = {
         type: "section",
         text: {
           type: "mrkdwn",
-          text: `Phase *${dispatch.phaseId}* is ready for your review. All tests passed.`,
+          text: dispatch.report
+            ? formatFeatureReportSlackSummary(dispatch.report)
+            : `Phase *${dispatch.phaseId}* is ready for your review. All tests passed.`,
         },
       },
     ];
@@ -135,11 +142,16 @@ export const MessageBuilder = {
     blocks.push(...projectContext(dispatch));
 
     if (dispatch.prUrl) {
+      const filesUrl = dispatch.prUrl.endsWith("/files")
+        ? dispatch.prUrl
+        : `${dispatch.prUrl}/files`;
       blocks.push({
         type: "section",
         text: {
           type: "mrkdwn",
-          text: `*Pull Request:* <${dispatch.prUrl}|#${dispatch.prNumber || "PR"}>`,
+          text: dispatch.report
+            ? `*Pull Request:* <${dispatch.prUrl}|#${dispatch.prNumber || "PR"}> · <${filesUrl}|Changed files>`
+            : `*Pull Request:* <${dispatch.prUrl}|#${dispatch.prNumber || "PR"}>`,
         },
       });
     }
@@ -391,7 +403,12 @@ export const MessageBuilder = {
   specReady(
     featureId: string,
     specPath: string,
-    routing?: { projectId?: string; projectSlug?: string; rootTs?: string },
+    routing?: {
+      projectId?: string;
+      projectSlug?: string;
+      rootTs?: string;
+      specUrl?: string;
+    },
   ): SlackMessage {
     const text = `📄 Spec Ready for ${featureId}`;
     const value = JSON.stringify({
@@ -401,6 +418,10 @@ export const MessageBuilder = {
       specPath,
       ...(routing?.rootTs ? { rootTs: routing.rootTs } : {}),
     });
+
+    const reviewTarget = routing?.specUrl
+      ? `<${routing.specUrl}|Review spec on GitHub>`
+      : "in the repository";
 
     return {
       text,
@@ -416,7 +437,7 @@ export const MessageBuilder = {
           type: "section",
           text: {
             type: "mrkdwn",
-            text: `The specification for *${featureId}* is ready for your review at \`${specPath}\`.`,
+            text: `The specification for *${featureId}* is ready for your review ${reviewTarget}.`,
           },
         },
         ...projectContext(routing),
@@ -446,7 +467,12 @@ export const MessageBuilder = {
     featureId: string,
     planPath: string,
     phaseCount: number,
-    routing?: { projectId?: string; projectSlug?: string; rootTs?: string },
+    routing?: {
+      projectId?: string;
+      projectSlug?: string;
+      rootTs?: string;
+      planUrl?: string;
+    },
   ): SlackMessage {
     const text = `🗺️ Plan Ready for ${featureId} (${phaseCount} phases)`;
     const value = JSON.stringify({
@@ -456,6 +482,10 @@ export const MessageBuilder = {
       planPath,
       ...(routing?.rootTs ? { rootTs: routing.rootTs } : {}),
     });
+
+    const reviewTarget = routing?.planUrl
+      ? `<${routing.planUrl}|Review plan on GitHub>`
+      : "in the repository";
 
     const blocks: KnownBlock[] = [
       {
@@ -469,7 +499,7 @@ export const MessageBuilder = {
         type: "section",
         text: {
           type: "mrkdwn",
-          text: `The build plan for *${featureId}* is ready with *${phaseCount}* phases. Review it at \`${planPath}\`.`,
+          text: `The build plan for *${featureId}* is ready with *${phaseCount}* phases. ${reviewTarget}.`,
         },
       },
       ...projectContext(routing),
