@@ -248,11 +248,12 @@ describe("MessageBuilder", () => {
       },
     };
     const msg = MessageBuilder.doneDone("003-slack", report as any);
-    expect(msg.text).toContain("Done Done");
+    expect(msg.text).toContain("Shipped");
     expect(msg.text).toContain("003-slack");
     expect(JSON.stringify(msg.blocks)).toContain(
-      "*003-slack* has been delivered. Its pull request merged.",
+      "*003-slack* has been shipped. Its pull request merged. Status: *SHIPPED* (delivery: *PENDING_DELIVERY_CHECK*).",
     );
+    expect(JSON.stringify(msg.blocks)).toContain("Next delivery check:");
     expect(JSON.stringify(msg.blocks)).toContain("2.5x");
     expect(JSON.stringify(msg.blocks)).toContain("2.0h"); // 120 min = 2h
   });
