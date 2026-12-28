@@ -13,6 +13,7 @@ import { filterWorkerAuthEnvironment } from "../domain/worker-auth-environment.j
 export type ShipProcessRequest = ShipRunConfig & { setup?: string };
 export type ShipProcessMessage = ShipProcessRequest & {
   verificationEnv: NodeJS.ProcessEnv;
+  scopedGitToken?: string;
 };
 export type ShipProcessResult = {
   exitCode: number;
@@ -58,7 +59,9 @@ export async function launchShipProcess(
   request: ShipProcessRequest,
   options: { env?: NodeJS.ProcessEnv; entry?: string; timeoutMs?: number } = {},
 ): Promise<ShipProcessResult> {
-  const workerEnv = filterWorkerAuthEnvironment(options.env ?? process.env);
+  const sourceEnv = options.env ?? process.env;
+  const scopedGitToken = sourceEnv.GH_TOKEN;
+  const workerEnv = filterWorkerAuthEnvironment(sourceEnv);
   const home = mkdtempSync(join(tmpdir(), "gwrk-ship-verification-"));
   const verificationEnv = Object.fromEntries(
     verificationToolchainKeys.map((key) => [key, workerEnv[key]]),
@@ -121,7 +124,11 @@ export async function launchShipProcess(
           ),
         );
     });
-    const message: ShipProcessMessage = { ...request, verificationEnv };
+    const message: ShipProcessMessage = {
+      ...request,
+      verificationEnv,
+      ...(scopedGitToken ? { scopedGitToken } : {}),
+    };
     child.send(message, (error) => {
       if (!error) return;
       failure ??= error;

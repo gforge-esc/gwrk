@@ -121,21 +121,24 @@ it.skipIf(process.platform === "win32").each(["timeout", "reported failure"])(
   },
 );
 
-it("keeps repository credentials in the worker and isolates verification", async () => {
+it("strips GitHub tokens from worker and verification envs while passing scopedGitToken for git", async () => {
   const { entry, request } = fixture(`
     const { existsSync, writeFileSync } = require('node:fs');
     const { join } = require('node:path');
-    process.on('message', ({ verificationEnv: env }) => {
-      const filtered = !process.env.GWRK_AUTH_TEST && !process.env.GITHUB_WEBHOOK_SECRET;
-      const outbound = process.env.GH_TOKEN === 'outbound-fixture';
+    process.on('message', ({ verificationEnv: env, scopedGitToken }) => {
+      const filtered = !process.env.GWRK_AUTH_TEST &&
+        !process.env.GITHUB_WEBHOOK_SECRET &&
+        !process.env.GH_TOKEN &&
+        !process.env.GITHUB_TOKEN;
+      const scoped = scopedGitToken === 'outbound-fixture';
       const isolated = env.HOME !== process.env.HOME &&
         existsSync(env.HOME) && env.GWRK_HOME === join(env.HOME, '.gwrk') &&
         env.CI === 'true' && env.VITEST_MAX_FORKS === '2' &&
         !env.GWRK_RUNTIME_DIR && !env.GWRK_DB_PATH &&
-        !env.GWRK_AGENT_CREDENTIAL_FILE && !env.GH_TOKEN &&
+        !env.GWRK_AGENT_CREDENTIAL_FILE && !env.GH_TOKEN && !env.GITHUB_TOKEN &&
         !env.GIT_CONFIG_COUNT && !env.SLACK_BOT_TOKEN;
       writeFileSync('verification-home', env.HOME);
-      process.send({ exitCode: filtered && outbound && isolated ? 0 : 1 }, () => process.disconnect());
+      process.send({ exitCode: filtered && scoped && isolated ? 0 : 1 }, () => process.disconnect());
     });
   `);
   await expect(
@@ -145,6 +148,7 @@ it("keeps repository credentials in the worker and isolates verification", async
       env: {
         ...process.env,
         GH_TOKEN: "outbound-fixture",
+        GITHUB_TOKEN: "outbound-github-fixture",
         GWRK_AUTH_TEST: "inbound-fixture",
         GWRK_RUNTIME_DIR: "/hosted-runtime",
         GWRK_DB_PATH: "/hosted-data/live.db",

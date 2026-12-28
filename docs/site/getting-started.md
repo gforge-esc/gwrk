@@ -1,8 +1,8 @@
-# Human Consumer Guide (v1.6.0-beta.14)
+# Human Consumer Guide (v1.6.0-beta.19)
 
 Install gwrk from a verified release archive and initialize your own repository. Then ship one bounded phase at a time. The human owner keeps final merge authority. Blocked: none.
 
-> Release note: install `cli-v1.6.0-beta.14` or later. `cli-v1.6.0-beta.1` predates architecture context setup, hosted Google authentication, the embedded portal and the Linux release manifest.
+> Release note: install `cli-v1.6.0-beta.19` or later for per-org GitHub token isolation, per-project `worktree.setup`, automatic worktree package installation, and baseline failure diagnostics.
 
 ## Runtime support
 
@@ -163,7 +163,8 @@ runuser -u gwrk -- env GWRK_HOME=/var/lib/gwrk GWRK_RUNTIME_DIR=/run/gwrk \
 ```
 
 1. Prepare a credential-free checkout of the target repository on the server, such as `/var/lib/gwrk/repos/my-project`. Runner secrets live under `/etc/gwrk/secrets`.
-2. Enroll the project and bind roles. Google login alone grants no project access.
+2. Provision per-org GitHub tokens under `/etc/gwrk/secrets/github-orgs/<org>`. Use mode `0640` and owner `root:gwrk`. Use lowercase owner slugs such as `gforge-esc` or `dgonzo` or `wisecodeai`. Do not share one global PAT across orgs. When `github-orgs/` exists, the runner unsets ambient `GH_TOKEN` and fails closed on missing files. It also strips `GH_TOKEN` from `worktree.setup` and tests and agent CLIs.
+3. Enroll the project and bind roles. Google login alone grants no project access.
 
 ```bash
 : "${GOOGLE_SUB:?Set GOOGLE_SUB to the approved Google account subject}"
@@ -205,6 +206,17 @@ gwrk status \
 ```
 
 The [HTTP API Reference](api-reference.md) shows `curl` requests that read the key from standard input.
+
+### Work-laptop spoke and agent onboarding walkthrough
+
+Use this walkthrough to set up a work laptop and point local agents at it.
+
+1. Update or install the CLI: `gwrk update` (verify `gwrk --version` reports `1.6.0-beta.19` or later).
+2. Confirm `.gwrkrc.json` sets `worktree.setup` when using a custom package manager. When unset, `gwrk` detects `bun.lock` or `pnpm-lock.yaml` or `package-lock.json` or `yarn.lock`.
+3. Configure your work laptop as a spoke with `gwrk init --remote` inside the target repo. Spokes run `define` and `ship --worktree` without running `gwrk server`.
+4. Confirm the hosted runner has `/etc/gwrk/secrets/github-orgs/<org>` for the repo owner. Do this before triggering hosted Slack ships.
+5. Verify local readiness with `gwrk define adr --check` and `gwrk plugin doctor`. Run `gwrk ship <feature> --dry-run` too.
+6. Point your work laptop agent at [Consumer-Agent Guide](agent-guide.md).
 
 ## 7. Define, dry-run, ship, review and harvest
 

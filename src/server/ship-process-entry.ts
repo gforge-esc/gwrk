@@ -12,7 +12,7 @@ import type { ShipProcessMessage, ShipProcessResult } from "./ship-process.js";
 async function execute(
   request: ShipProcessMessage,
 ): Promise<ShipProcessResult> {
-  const { setup, verificationEnv, ...config } = request;
+  const { setup, verificationEnv, scopedGitToken, ...config } = request;
   try {
     const hasFile = (name: string) => existsSync(join(config.cwd, name));
     const setupDecision = resolveAutoWorktreeSetup({
@@ -53,9 +53,12 @@ async function execute(
         };
       }
     }
+    const gitEnv: NodeJS.ProcessEnv = scopedGitToken
+      ? { ...process.env, GH_TOKEN: scopedGitToken }
+      : process.env;
     const ship = new ShipOrchestrator({
       ...config,
-      gitEnv: process.env,
+      gitEnv,
       verificationEnv,
     });
     const exitCode = await ship.run();

@@ -39,3 +39,17 @@
 - **Closed Route Policy:** Every hosted route declares its policy in a closed table (`src/domain/auth-policy.ts`). Unclassified routes return HTTP 404 and disallowed methods return HTTP 405.
 - **Origin-First Logout:** Public `/oauth2/sign_out` is denied so browser logout revokes the origin session digest before clearing proxy cookies.
 - **Browser Mutation CSRF:** Browser mutations require a matching same-origin `Origin` header and a header-only Cross-Site Request Forgery (CSRF) token bound to the verified Google session digest.
+
+## 5. Per-Org GitHub Credential Isolation (`GitCredentialPort`)
+
+Hosted runners store one fine-grained token file per GitHub owner under `/etc/gwrk/secrets/github-orgs/<org>` (`0640 root:gwrk`).
+
+| Layer | Responsibility | Source |
+|---|---|---|
+| Domain parsing | Validate lowercase GitHub owner and repo slug | `src/domain/github-org.ts` |
+| Port | Declare fail-closed `GitCredentialPort.resolveOrgToken(owner)` | `src/ports/git-credential-port.ts` |
+| Adapter | Read `<GWRK_SECRETS_DIR>/github-orgs/<org>` without symlinks or cross-org fallback | `src/adapters/git/org-token.ts` |
+| Git and `gh` env | Inject resolved org `GH_TOKEN` only into cloned subprocess `gitEnv` | `src/adapters/git/process-env.ts` |
+| Worker isolation | Strip `GH_TOKEN` and `GITHUB_TOKEN` from `worktree.setup`, tests, and agent CLIs | `src/domain/worker-auth-environment.ts` |
+
+When `github-orgs/` exists, `credentials.sh` unsets ambient `GH_TOKEN` and `GITHUB_TOKEN` before launching `gwrk server`. Missing org files fail closed instead of borrowing another organization's token.

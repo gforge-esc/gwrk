@@ -14,6 +14,9 @@ const blockedKeys = [
   "OAUTH2_PROXY_",
   "GWRK_API_KEY",
   "GITHUB_WEBHOOK_SECRET",
+  "GH_TOKEN",
+  "GITHUB_TOKEN",
+  "gh_token",
   "gwrk_server_api_key",
   "AUTHORIZATION",
   "Http_Authorization",
@@ -25,8 +28,6 @@ const outbound = Object.freeze({
   HOME: "/synthetic/native/home",
   DBUS_SESSION_BUS_ADDRESS: "unix:path=/synthetic/provider/bus",
   XDG_RUNTIME_DIR: "/synthetic/provider/runtime",
-  GH_TOKEN: "synthetic-git-canary",
-  GITHUB_TOKEN: "synthetic-github-canary",
   SLACK_BOT_TOKEN: "synthetic-slack-bot-canary",
   SLACK_APP_TOKEN: "synthetic-slack-app-canary",
   GWRK_AGENT_CREDENTIAL_FILE: "/synthetic/provider/credential",
@@ -88,7 +89,7 @@ describe("pure worker authentication environment filter", () => {
     "github_webhook_secret",
     "GitHub_Webhook_Secret",
   ])(
-    "strips inbound webhook HMAC key %s after explicit overrides while retaining outbound Git keys",
+    "strips inbound webhook HMAC key %s and GitHub tokens after explicit overrides",
     (key) => {
       const inherited = Object.freeze({
         GH_TOKEN: "synthetic-outbound-gh",
@@ -98,11 +99,10 @@ describe("pure worker authentication environment filter", () => {
       const explicit = Object.freeze({ [key]: "synthetic-explicit-webhook" });
       const merged = Object.freeze({ ...inherited, ...explicit });
       const filtered = filterWorkerAuthEnvironment(merged);
-      expect(filtered).toEqual({
-        GH_TOKEN: inherited.GH_TOKEN,
-        GITHUB_TOKEN: inherited.GITHUB_TOKEN,
-      });
+      expect(filtered).toEqual({});
       expect(filtered).not.toHaveProperty("GITHUB_WEBHOOK_SECRET");
+      expect(filtered).not.toHaveProperty("GH_TOKEN");
+      expect(filtered).not.toHaveProperty("GITHUB_TOKEN");
       expect(filtered).not.toHaveProperty(key);
       expect(inherited.GITHUB_WEBHOOK_SECRET).toBe("synthetic-inbound-webhook");
       expect(explicit[key]).toBe("synthetic-explicit-webhook");

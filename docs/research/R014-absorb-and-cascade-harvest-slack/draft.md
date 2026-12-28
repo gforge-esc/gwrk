@@ -91,16 +91,20 @@ Replace per-phase review prompts with one feature-level report in the pull reque
 
 ## Tenant isolation and hosted server architecture
 
-Personal and WiseCode repositories must never share a host, ledger or GitHub credential. Personal `gwrk` must also leave the client `skills-connection` VPC (`vpc-06c9b4c1a78f54f66`) so no personal costs or traffic sit inside a client network.
+Personal `gwrk` moved out of the client `skills-connection` VPC (`vpc-06c9b4c1a78f54f66`) into dedicated `gwrk-vpc` (`i-0dd947edd9281683f`, `t3a.small`). GitHub authentication uses fail-closed per-org tokens under `/etc/gwrk/secrets/github-orgs/<org>` via `GitCredentialPort`. Those files cover `gforge-esc` and `dgonzo` and `wisecodeai`. Ambient `GH_TOKEN` and `GITHUB_TOKEN` are stripped from `worktree.setup` and tests and agent CLIs.
+
+| Org token file | GitHub owner | Scope |
+|---|---|---|
+| `/etc/gwrk/secrets/github-orgs/gforge-esc` | `gforge-esc` | `gwrk` and org repos |
+| `/etc/gwrk/secrets/github-orgs/dgonzo` | `dgonzo` | Personal repos |
+| `/etc/gwrk/secrets/github-orgs/wisecodeai` | `wisecodeai` | WiseCode `daybook` repos (only on authorized hosts) |
 
 | Environment | Cloud boundary | Allowed repositories | Credentials |
 |---|---|---|---|
-| Personal (`gwrk`) | New dedicated `gwrk-vpc` in personal AWS (`gforge-dev`, `us-east-2`) | `gwrk` and personal projects only | Personal GitHub and AI credentials |
-| WiseCode sandbox | WiseCode-owned sandbox environment | `daybook` and WiseCode projects only | WiseCode GitHub and Claude credentials |
+| Personal (`gwrk`) | Dedicated `gwrk-vpc` (`i-0dd947edd9281683f`, `t3a.small`, `us-east-2`) | `gwrk` and personal projects | `github-orgs/gforge-esc` and `github-orgs/dgonzo` |
+| WiseCode (`daybook`) | Authorized host sized for Bun `1.4.5` and 8,000+ tests | `wisecodeai/daybook` | `github-orgs/wisecodeai` |
 
-AWS inspection confirmed `i-0e1e1453967c7c1c8` (`gwrk-pilot-051`) sits in `skills-connection` (`vpc-06c9b4c1a78f54f66`) because `051` used the default VPC. Inspection also confirmed `rightsideup-vpc` (`vpc-01fcbda4d2fbd13c5`) has only private subnets and no Internet Gateway. A new dedicated `gwrk-vpc` with one public subnet and Internet Gateway costs USD 0 per month. It avoids touching either existing VPC.
-
-Since `daybook` will never run on personal AWS, migrate `gwrk` into `gwrk-vpc`. Use `t3a.small` (USD 21.53 per month) or `t3a.medium` (USD 35.26 per month) after checking peak `gwrk` memory. Then terminate `i-0e1e1453967c7c1c8` in `skills-connection`. The AWS Lambda port is tabled because long ship runs, SQLite and Socket Mode conflict with Lambda.
+The AWS Lambda port stays tabled because long ship runs, SQLite, and Socket Mode conflict with Lambda.
 
 ## Next steps to build off `cli-v1.6.0-beta.18`
 
