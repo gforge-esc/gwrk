@@ -37,6 +37,7 @@ import {
   recordTestGateFailure,
   stripTestGateFailure,
 } from "../application/ship/index.js";
+import { analyzeTestBaseline } from "../domain/test-baseline.js";
 import { WorkflowRuntime } from "../plugins/workflow-runtime.js";
 import {
   type TaskDispatch,
@@ -1799,6 +1800,15 @@ export class ShipOrchestrator extends EventEmitter {
     const { failCount } = scoped;
     this.state.testBaseline = failCount;
     logCliOutput(`  ✓ baseline: ${failCount} pre-existing failure(s)`);
+    if (failCount > 0) {
+      this.logBaselineDiagnostics(
+        analyzeTestBaseline({
+          failCount,
+          failures: scoped.failures,
+          output: scoped.output,
+        }),
+      );
+    }
 
     // A second, whole-repo baseline. TEST_GATE compares against it to catch a
     // break this phase caused outside its own scope. With no scope the run
@@ -1820,6 +1830,28 @@ export class ShipOrchestrator extends EventEmitter {
     logCliOutput(
       `  ✓ baseline: ${this.state.fullSuiteBaseline} pre-existing failure(s) repo-wide`,
     );
+    if (!whole.skipped && whole.failCount > 0) {
+      this.logBaselineDiagnostics(
+        analyzeTestBaseline({
+          failCount: whole.failCount,
+          failures: whole.failures,
+          output: whole.output,
+        }),
+      );
+    }
+  }
+
+  private logBaselineDiagnostics(
+    analysis: ReturnType<typeof analyzeTestBaseline>,
+  ): void {
+    if (analysis.sampleFiles.length > 0) {
+      logCliOutput(
+        `    failing files (first ${analysis.sampleFiles.length}): ${analysis.sampleFiles.join(", ")}`,
+      );
+    }
+    for (const warning of analysis.warnings) {
+      logCliOutput(`  ⚠ ${warning}`);
+    }
   }
 
   /**

@@ -167,6 +167,61 @@ describe("SandboxManager (Git Worktree)", () => {
     );
   });
 
+  it("Issue #305: auto-installs packages from bun.lock when worktree.setup is unset", async () => {
+    (fs.existsSync as Mock).mockImplementation((target: string) => {
+      return target.endsWith("/package.json") || target.endsWith("/bun.lock");
+    });
+
+    const workDir = await sandboxManager.createSandbox({
+      featureId: "001-daybook",
+      phaseId: "phase-01",
+      taskId: "ship",
+      backend: "claude",
+      projectRoot: "/test/root",
+    });
+
+    expect(execSync).toHaveBeenCalledWith(
+      "bun install --frozen-lockfile",
+      expect.objectContaining({ cwd: workDir }),
+    );
+  });
+
+  it("Issue #305: fails fast when package.json lacks node_modules, lockfile, and worktree.setup", async () => {
+    (fs.existsSync as Mock).mockImplementation((target: string) => {
+      return target.endsWith("/package.json");
+    });
+
+    await expect(
+      sandboxManager.createSandbox({
+        featureId: "001-missing-setup",
+        phaseId: "phase-01",
+        taskId: "ship",
+        backend: "claude",
+        projectRoot: "/test/root",
+      }),
+    ).rejects.toThrow(/worktree.*setup/i);
+  });
+
+  it("Issue #305: defers setup when hosted worker owns dependency installation", async () => {
+    (fs.existsSync as Mock).mockImplementation((target: string) => {
+      return target.endsWith("/package.json") || target.endsWith("/bun.lock");
+    });
+
+    await sandboxManager.createSandbox({
+      featureId: "001-daybook",
+      phaseId: "phase-01",
+      taskId: "ship",
+      backend: "claude",
+      projectRoot: "/test/root",
+      deferSetup: true,
+    });
+
+    expect(execSync).not.toHaveBeenCalledWith(
+      "bun install --frozen-lockfile",
+      expect.any(Object),
+    );
+  });
+
   it("does not fall back to HEAD when an explicit source fails", async () => {
     (fs.existsSync as Mock).mockReturnValue(false);
     (execSync as Mock).mockImplementation((command: string) => {
