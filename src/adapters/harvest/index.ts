@@ -11,6 +11,8 @@ import {
   listRuns,
   recordRun,
 } from "../../db/runs.js";
+import { buildHarvestDeliveryReceipt } from "../../domain/delivery-check.js";
+import type { FeatureImplementationReport } from "../../domain/feature-report.js";
 import type { CompressionReport, EffortForecast } from "../../domain/types.js";
 import {
   computeCompression,
@@ -292,8 +294,35 @@ export function createHarvestExecutionAdapter(
       runStore.recordCompression(report, projectId);
       onCompressionReport?.(report);
 
+      let featureReport: FeatureImplementationReport | undefined;
+      try {
+        const reportPath = path.join(
+          featureDir,
+          ".gwrk",
+          "runs",
+          "feature-report.json",
+        );
+        if (fs.existsSync(reportPath)) {
+          const parsed = JSON.parse(
+            fs.readFileSync(reportPath, "utf-8"),
+          ) as FeatureImplementationReport;
+          if (parsed.schemaVersion === 1) featureReport = parsed;
+        }
+      } catch {
+        featureReport = undefined;
+      }
+      const deliveryReceipt = buildHarvestDeliveryReceipt({
+        featureId,
+        prUrl: featureReport?.deepLinks?.prUrl,
+        notableFindings: featureReport?.notableFindings,
+      });
+
       const { MessageBuilder } = await import("../../server/slack-messages.js");
-      const message = MessageBuilder.doneDone(featureId, report);
+      const message = MessageBuilder.doneDone(
+        featureId,
+        report,
+        deliveryReceipt,
+      );
       return {
         linkedRunId,
         forecastMissing: false,

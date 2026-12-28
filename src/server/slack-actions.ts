@@ -2,12 +2,18 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import fs from "node:fs";
+import path from "node:path";
 import type { App, BlockAction, ButtonAction } from "@slack/bolt";
 import type { ActionsBlock } from "@slack/types";
 import { scopedFeatureDirectory } from "../adapters/filesystem/scoped-feature.js";
 import type { ProjectRoutingService } from "../application/project-routing/index.js";
 import { findOpenPr } from "../db/runs.js";
 import type { DispatchReceipt } from "../domain/durable-dispatch.js";
+import {
+  type FeatureImplementationReport,
+  formatFeatureReportSlackSummary,
+} from "../domain/feature-report.js";
 import { normalizeGitRemoteSlug } from "../domain/project-id.js";
 import {
   type DeliveryRecipient,
@@ -100,7 +106,8 @@ async function verifyAndClaimClick(
   const revisesCheckout =
     actionId === "revise_spec" ||
     actionId === "revise_plan" ||
-    actionId === "approve_spec";
+    actionId === "approve_spec" ||
+    actionId === "approve_plan";
 
   const input = {
     workspaceId,
@@ -777,6 +784,10 @@ export async function registerSlackActions(app: App, context: CommandContext) {
     try {
       const store = new PlanStore(auth.projectId || defaultProjectId);
       store.handleDefineComplete({ featureId, status: "DEFINED" });
+      await launchDetachedGwrk(
+        ["ship", featureId, "--worktree"],
+        auth.projectRoot,
+      );
     } catch (error) {
       completeReceipt(context, auth.receiptKey, "failed");
       const errorMessage =
@@ -785,7 +796,7 @@ export async function registerSlackActions(app: App, context: CommandContext) {
         channel: actionBody.channel?.id || "",
         user: actionBody.user.id,
         thread_ts: auth.threadTs,
-        text: `:warning: Failed to update plan status: ${errorMessage}`,
+        text: `:warning: Failed to update plan status or start shipping: ${errorMessage}`,
       });
       return;
     }
@@ -794,7 +805,7 @@ export async function registerSlackActions(app: App, context: CommandContext) {
     await postActionConfirmation(client, logger, "approve_plan", {
       channel: actionBody.channel?.id || "",
       thread_ts: auth.threadTs,
-      text: `✅ Approved plan for *${featureId}* (${planPath}). Feature status updated to *DEFINED*. Ready for implementation.`,
+      text: `✅ Approved plan for *${featureId}* (${planPath}). Status updated to *DEFINED*. Started uninterrupted multi-phase shipping.`,
     });
   });
 
@@ -930,11 +941,38 @@ export async function registerSlackActions(app: App, context: CommandContext) {
       return;
     }
 
+    const featureDir = scopedFeatureDirectory(auth.projectRoot, featureId);
+    const reportPath = featureDir
+      ? path.join(featureDir, ".gwrk", "runs", "feature-report.json")
+      : null;
+    let reportSummary: string | null = null;
+    try {
+      if (reportPath && fs.existsSync(reportPath)) {
+        const parsed = JSON.parse(
+          fs.readFileSync(reportPath, "utf-8"),
+        ) as FeatureImplementationReport;
+        if (parsed.schemaVersion === 1 && parsed.deepLinks) {
+          reportSummary = formatFeatureReportSlackSummary(parsed);
+        }
+      }
+    } catch {
+      reportSummary = null;
+    }
+
+    if (reportSummary) {
+      await postActionConfirmation(client, logger, "view_review", {
+        channel: actionBody.channel?.id || "",
+        thread_ts: auth.threadTs,
+        text: reportSummary,
+      });
+      return;
+    }
+
     await client.chat.postEphemeral({
       channel: actionBody.channel?.id || "",
       user: actionBody.user.id,
       thread_ts: auth.threadTs,
-      text: `🔍 View full review here: <${reviewUrl}|${featureId} Review>`,
+      text: `🔍 View full review here (no feature-report.json recorded yet): <${reviewUrl}|${featureId} Review>`,
     });
   });
 

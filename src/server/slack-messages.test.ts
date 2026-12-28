@@ -248,12 +248,71 @@ describe("MessageBuilder", () => {
       },
     };
     const msg = MessageBuilder.doneDone("003-slack", report as any);
-    expect(msg.text).toContain("Done Done");
+    expect(msg.text).toContain("Shipped");
     expect(msg.text).toContain("003-slack");
     expect(JSON.stringify(msg.blocks)).toContain(
-      "*003-slack* has been delivered. Its pull request merged.",
+      "*003-slack* has been shipped. Its pull request merged. Status: *SHIPPED* (delivery: *PENDING_DELIVERY_CHECK*).",
     );
+    expect(JSON.stringify(msg.blocks)).toContain("Next delivery check:");
     expect(JSON.stringify(msg.blocks)).toContain("2.5x");
     expect(JSON.stringify(msg.blocks)).toContain("2.0h"); // 120 min = 2h
+  });
+
+  it("renders feature report stats and GitHub iOS deep links with zero local paths (054 TR-004)", () => {
+    const report = {
+      schemaVersion: 1 as const,
+      generatedAt: "2026-12-28T21:00:00.000Z",
+      featureId: "054-feature-implementation-report",
+      verdict: "GO",
+      gateSummary: "2/2 phases passed",
+      notableFindings: ["Encoded slash branches in GitHub links."],
+      adrStatus: {
+        maintained: [
+          { id: "ADR-011", status: "Decided", constraint: "Inward deps." },
+        ],
+        challenged: [],
+      },
+      executionLedger: {
+        totalCommits: 4,
+        phasesCompleted: ["phase-01", "phase-02"],
+        approximateDuration: "18m",
+      },
+      deepLinks: {
+        repoUrl: "https://github.com/gforge-esc/gwrk",
+        prUrl: "https://github.com/gforge-esc/gwrk/pull/320",
+        prFilesUrl: "https://github.com/gforge-esc/gwrk/pull/320/files",
+        specUrl:
+          "https://github.com/gforge-esc/gwrk/blob/develop/specs/054-feature-implementation-report/spec.md",
+        planUrl:
+          "https://github.com/gforge-esc/gwrk/blob/develop/specs/054-feature-implementation-report/plan.md",
+      },
+    };
+    const msg = MessageBuilder.reviewReady({
+      ...mockDispatch,
+      featureId: report.featureId,
+      prNumber: 320,
+      prUrl: report.deepLinks.prUrl,
+      report,
+    });
+    const rendered = JSON.stringify(msg.blocks);
+    expect(rendered).toContain(
+      "https://github.com/gforge-esc/gwrk/pull/320/files",
+    );
+    expect(rendered).toContain("18m");
+    expect(rendered).toContain("1 maintained");
+    expect(rendered).not.toContain("/Users/");
+
+    const specCard = MessageBuilder.specReady(
+      report.featureId,
+      "specs/054-feature-implementation-report/spec.md",
+      { specUrl: report.deepLinks.specUrl },
+    );
+    const specText = JSON.stringify(
+      specCard.blocks.filter((b) => b.type !== "actions"),
+    );
+    expect(specText).toContain(report.deepLinks.specUrl);
+    expect(specText).not.toContain(
+      "specs/054-feature-implementation-report/spec.md`",
+    );
   });
 });

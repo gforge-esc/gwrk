@@ -1520,6 +1520,17 @@ describe("slack-actions (FR-007, US-004, US-005)", () => {
               featureId: actionValue.featureId,
               status: "DEFINED",
             });
+          expect
+            .soft(mockSpawn)
+            .toHaveBeenCalledExactlyOnceWith(
+              "gwrk",
+              ["ship", actionValue.featureId, "--worktree"],
+              {
+                cwd: realpathSync(project.localRoot),
+                detached: true,
+                stdio: "ignore",
+              },
+            );
         } else {
           expect.soft(enqueue).toHaveBeenCalledExactlyOnceWith({
             featureId: actionValue.featureId,
@@ -1532,7 +1543,7 @@ describe("slack-actions (FR-007, US-004, US-005)", () => {
               mockHandleDefineComplete.mock.calls.length +
               enqueue.mock.calls.length,
           )
-          .toBe(1);
+          .toBe(actionId === "approve_plan" ? 2 : 1);
         expect
           .soft(complete.mock.calls.map(([key, outcome]) => [key, outcome]))
           .toEqual([[receiptKey, "executed"]]);
