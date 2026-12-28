@@ -11,7 +11,7 @@ import tempfile
 import time
 
 REPO = 'gforge-esc/gwrk'
-INSTANCE = 'i-0e1e1453967c7c1c8'
+INSTANCE = 'i-0dd947edd9281683f'
 REGION = 'us-east-2'
 DOCUMENT = 'GwrkDeployRelease'
 TAG = r'cli-v(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)(?:-(?:alpha|beta|rc)\.(?:0|[1-9][0-9]*))?'

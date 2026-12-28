@@ -122,7 +122,7 @@ class DeploymentPolicyTests(unittest.TestCase):
         self.assertEqual(sum(args[0] == 'send-command' for args in sent), 1)
         serialized = json.dumps(sent[0])
         self.assertIn('GwrkDeployRelease', serialized)
-        self.assertIn('i-0e1e1453967c7c1c8', serialized)
+        self.assertIn('i-0dd947edd9281683f', serialized)
         self.assertNotIn('AWS-RunShellScript', serialized)
 
 if __name__ == '__main__':
