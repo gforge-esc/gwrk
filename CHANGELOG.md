@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.6.0-beta.21](https://github.com/gforge-esc/gwrk/compare/cli-v1.6.0-beta.20...cli-v1.6.0-beta.21) (2026-12-29)
+
+
+### Bug Fixes
+
+* per-org PAT setup docs and DEPLOYMENT.md release checklist ([d4e06da](https://github.com/gforge-esc/gwrk/commit/d4e06da48628533dd36a0f95ed8a07d818f163cb))
+
 ## [1.6.0-beta.20](https://github.com/gforge-esc/gwrk/compare/cli-v1.6.0-beta.19...cli-v1.6.0-beta.20) (2026-12-28)
 
 
