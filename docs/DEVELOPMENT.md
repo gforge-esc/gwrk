@@ -140,4 +140,4 @@ External plugins live in `~/.gwrk/plugins/` (global) or `.gwrk/plugins/` (projec
 6. The production deployment job gates the Latest marker. The promotion job marks the deployed release as Latest for workstation updates.
 7. Merge `main` back into `develop` and remove any `release-as` value in the same pull request.
 
-[release-1.6.0-beta.3-notes.md](operations/release-1.6.0-beta.3-notes.md) records the current release path.
+See [DEPLOYMENT.md](../DEPLOYMENT.md) for the release checklist. [release-1.6.0-beta.3-notes.md](operations/release-1.6.0-beta.3-notes.md) records the historical release path.
