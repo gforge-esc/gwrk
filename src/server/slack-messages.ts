@@ -29,6 +29,22 @@ export interface SlackMessage {
   text: string;
 }
 
+const ANSI_CSI_REGEX = new RegExp(
+  `${String.fromCharCode(27)}\\[[0-9;]*[A-Za-z]`,
+  "g",
+);
+
+function formatSlackErrorSnippet(
+  error: string | undefined,
+  maxChars = 2400,
+): string {
+  const cleaned = (error || "Unknown error")
+    .replace(ANSI_CSI_REGEX, "")
+    .replace(/```/g, "'''");
+  if (cleaned.length <= maxChars) return cleaned;
+  return `...(truncated)\n${cleaned.slice(-maxChars)}`;
+}
+
 function projectContext(project?: {
   projectId?: string;
   projectSlug?: string;
@@ -229,7 +245,7 @@ export const MessageBuilder = {
           type: "section",
           text: {
             type: "mrkdwn",
-            text: `*Error:*\n\`\`\`${error || "Unknown error"}\`\`\``,
+            text: `*Error:*\n\`\`\`${formatSlackErrorSnippet(error)}\`\`\``,
           },
         },
         ...projectContext(dispatch),
