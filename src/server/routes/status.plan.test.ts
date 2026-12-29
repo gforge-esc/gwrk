@@ -322,9 +322,7 @@ describe("FR-004 / FR-005 / US-002 / US-003 / TR-004 / TR-005 / TR-011: Enriched
           IN_PROGRESS: 1,
           total: 1,
         },
-        activePhases: [
-          expect.objectContaining({ id: "002-active/phase-01" }),
-        ],
+        activePhases: [expect.objectContaining({ id: "002-active/phase-01" })],
         statusInversions: [
           {
             phaseId: "002-active/phase-02",

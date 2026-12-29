@@ -105,7 +105,7 @@ describe("FR-013 / US-008 / TR-012 / TC-004: Hexagonal boundaries for Feature 05
       .getTypeAtLocation(decl)
       .getProperty("syncPlanFromTrunk");
     expect(syncProp).toBeDefined();
-    expect(Boolean(syncProp && (syncProp.flags & ts.SymbolFlags.Optional))).toBe(
+    expect(Boolean(syncProp && syncProp.flags & ts.SymbolFlags.Optional)).toBe(
       true,
     );
   });

@@ -75,11 +75,10 @@ function setupCheckoutAndBareRemote(baseDir: string, trunkBranch = "main") {
     cwd: checkoutDir,
     env: gitTestEnv(checkoutDir),
   });
-  execFileSync(
-    "git",
-    ["-c", "commit.gpgsign=false", "commit", "-qm", "seed"],
-    { cwd: checkoutDir, env: gitTestEnv(checkoutDir) },
-  );
+  execFileSync("git", ["-c", "commit.gpgsign=false", "commit", "-qm", "seed"], {
+    cwd: checkoutDir,
+    env: gitTestEnv(checkoutDir),
+  });
   execFileSync("git", ["push", "-q", "-u", "origin", trunkBranch], {
     cwd: checkoutDir,
     env: gitTestEnv(checkoutDir, insteadOf),

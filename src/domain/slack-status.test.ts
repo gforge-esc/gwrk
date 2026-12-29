@@ -167,7 +167,9 @@ const loadSlackStatus = (): Promise<SlackStatusModule> => {
   return import(specifier) as Promise<SlackStatusModule>;
 };
 
-function makeSnapshot(overrides?: Partial<SlackStatusSnapshot>): SlackStatusSnapshot {
+function makeSnapshot(
+  overrides?: Partial<SlackStatusSnapshot>,
+): SlackStatusSnapshot {
   const readyQueue: PlanPhaseSummary[] = Array.from({ length: 8 }, (_, i) => ({
     id: `0${60 + i}-ready-feature/phase-01`,
     featureId: `0${60 + i}-ready-feature`,
@@ -253,10 +255,19 @@ describe("FR-007 / TR-007: Pure Slack status formatting and block caps", () => {
     expect(mod.SLACK_MRKDWN_HARD_LIMIT).toBe(3000);
     expect(mod.SLACK_MRKDWN_TARGET_LIMIT).toBe(2900);
 
-    for (const sub of ["status", "next", "waves", "critical", "verify", "sync"]) {
+    for (const sub of [
+      "status",
+      "next",
+      "waves",
+      "critical",
+      "verify",
+      "sync",
+    ]) {
       expect(mod.SlackPlanSubcommandSchema.safeParse(sub).success).toBe(true);
     }
-    expect(mod.SlackPlanSubcommandSchema.safeParse("delete").success).toBe(false);
+    expect(mod.SlackPlanSubcommandSchema.safeParse("delete").success).toBe(
+      false,
+    );
 
     expect(
       mod.PlanStatusSummarySchema.safeParse({
@@ -375,19 +386,23 @@ describe("FR-009 / TR-009: Pure Slack plan formatters and 3000-char bounds", () 
     const mod = await loadSlackStatus();
     const manyLines = Array.from(
       { length: 120 },
-      (_, i) => `• 0${100 + i}-very-long-feature-slug-name/phase-01 — ${"x".repeat(40)}`,
+      (_, i) =>
+        `• 0${100 + i}-very-long-feature-slug-name/phase-01 — ${"x".repeat(40)}`,
     );
     const clamped = mod.clampMrkdwnLines("*Header*", manyLines);
     expect(clamped.length).toBeLessThan(3000);
     expect(clamped.length).toBeLessThanOrEqual(2900);
     expect(clamped).toMatch(/and \d+ more/i);
 
-    const hugePhases: PlanPhaseSummary[] = Array.from({ length: 80 }, (_, i) => ({
-      id: `0${100 + i}-large-feature-slug/phase-01`,
-      featureId: `0${100 + i}-large-feature-slug`,
-      name: `Phase implementation title with detail number ${i + 1} ${"y".repeat(35)}`,
-      spEstimate: (i % 5) + 1,
-    }));
+    const hugePhases: PlanPhaseSummary[] = Array.from(
+      { length: 80 },
+      (_, i) => ({
+        id: `0${100 + i}-large-feature-slug/phase-01`,
+        featureId: `0${100 + i}-large-feature-slug`,
+        name: `Phase implementation title with detail number ${i + 1} ${"y".repeat(35)}`,
+        spEstimate: (i % 5) + 1,
+      }),
+    );
     const hugeSummary: PlanStatusSummary = {
       lifecycleCounts: {
         SHIPPED: 120,
@@ -411,9 +426,12 @@ describe("FR-009 / TR-009: Pure Slack plan formatters and 3000-char bounds", () 
     const allBlocks = [
       ...mod.formatSlackPlanStatusBlocks(hugeSummary, { metadataOnly: false }),
       ...mod.formatSlackPlanNextBlocks(hugePhases, { metadataOnly: false }),
-      ...mod.formatSlackPlanWavesBlocks([hugePhases.slice(0, 40), hugePhases.slice(40)], {
-        metadataOnly: false,
-      }),
+      ...mod.formatSlackPlanWavesBlocks(
+        [hugePhases.slice(0, 40), hugePhases.slice(40)],
+        {
+          metadataOnly: false,
+        },
+      ),
       ...mod.formatSlackPlanCriticalBlocks(
         {
           path: hugePhases,
@@ -440,7 +458,9 @@ describe("FR-009 / TR-009: Pure Slack plan formatters and 3000-char bounds", () 
           skipped: [],
           phasesInserted: 80,
           pruned: hugePhases.slice(0, 20).map((p) => `ghost-${p.featureId}`),
-          reconciled: hugePhases.slice(0, 20).map((p) => `${p.featureId}: PLANNED -> DEFINED`),
+          reconciled: hugePhases
+            .slice(0, 20)
+            .map((p) => `${p.featureId}: PLANNED -> DEFINED`),
         },
         { metadataOnly: false },
       ),

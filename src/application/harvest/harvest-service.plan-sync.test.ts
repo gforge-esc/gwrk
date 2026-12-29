@@ -209,7 +209,9 @@ describe("FR-003 / US-002 / TR-003: Post-harvest PlanStore sync via HarvestExecu
     expect(closedHarness.syncPlanFromTrunk).not.toHaveBeenCalled();
 
     const failedHarness = createTestHarness();
-    vi.mocked(failedHarness.executor.verifyGatesAtCheckout).mockResolvedValueOnce({
+    vi.mocked(
+      failedHarness.executor.verifyGatesAtCheckout,
+    ).mockResolvedValueOnce({
       passed: 0,
       failed: 1,
       total: 1,

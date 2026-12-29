@@ -78,11 +78,10 @@ function setupRepoWithBareRemote(
   };
 
   const canonicalCheckout = realpathSync(checkoutDir);
-  execFileSync(
-    "git",
-    ["init", "--quiet", `--initial-branch=${trunkBranch}`],
-    { cwd: canonicalCheckout, env: gitTestEnv(canonicalCheckout) },
-  );
+  execFileSync("git", ["init", "--quiet", `--initial-branch=${trunkBranch}`], {
+    cwd: canonicalCheckout,
+    env: gitTestEnv(canonicalCheckout),
+  });
   execFileSync("git", ["remote", "add", "origin", remoteUrl], {
     cwd: canonicalCheckout,
     env: gitTestEnv(canonicalCheckout),
@@ -92,11 +91,10 @@ function setupRepoWithBareRemote(
     cwd: canonicalCheckout,
     env: gitTestEnv(canonicalCheckout),
   });
-  execFileSync(
-    "git",
-    ["-c", "commit.gpgsign=false", "commit", "-qm", "seed"],
-    { cwd: canonicalCheckout, env: gitTestEnv(canonicalCheckout) },
-  );
+  execFileSync("git", ["-c", "commit.gpgsign=false", "commit", "-qm", "seed"], {
+    cwd: canonicalCheckout,
+    env: gitTestEnv(canonicalCheckout),
+  });
   execFileSync("git", ["push", "-q", "-u", "origin", trunkBranch], {
     cwd: canonicalCheckout,
     env: gitTestEnv(canonicalCheckout, insteadOfEnv),

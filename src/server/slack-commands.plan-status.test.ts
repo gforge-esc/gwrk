@@ -77,11 +77,10 @@ function initCommittedRepo(dir: string, repoSlug: string): string {
   );
   writeFileSync(join(root, "README.md"), `# ${repoSlug}\n`);
   execFileSync("git", ["add", "README.md"], { cwd: root, env });
-  execFileSync(
-    "git",
-    ["-c", "commit.gpgsign=false", "commit", "-qm", "seed"],
-    { cwd: root, env },
-  );
+  execFileSync("git", ["-c", "commit.gpgsign=false", "commit", "-qm", "seed"], {
+    cwd: root,
+    env,
+  });
   return root;
 }
 
@@ -150,7 +149,9 @@ function buildBaseContext(
   } as CommandContext;
 }
 
-function getSectionTexts(blocks: Array<{ type: string; text?: { text?: string } }>): string[] {
+function getSectionTexts(
+  blocks: Array<{ type: string; text?: { text?: string } }>,
+): string[] {
   return blocks
     .filter((b) => b.type === "section" && typeof b.text?.text === "string")
     .map((b) => b.text!.text!);
@@ -236,9 +237,16 @@ describe("FR-004 / FR-006 / FR-007: Ontology-aligned Slack /gwrk status", () => 
       role: "viewer",
     });
     const routingService = createProjectRoutingService({ registry });
-    const ctx = buildBaseContext(repo, projectId, routingService, db, undefined, {
-      userId: SYNTHETIC_USER_VIEWER,
-    });
+    const ctx = buildBaseContext(
+      repo,
+      projectId,
+      routingService,
+      db,
+      undefined,
+      {
+        userId: SYNTHETIC_USER_VIEWER,
+      },
+    );
 
     try {
       expect(new PlanStore(projectId, db).isEmpty()).toBe(true);
@@ -677,7 +685,10 @@ describe("FR-009 / FR-011 / FR-012 / US-006 / US-007 / TR-009: Slack /gwrk plan 
       });
       const cycleWaves = await handleSlashCommand("plan waves", viewerCtx);
       expect(JSON.stringify(cycleWaves.blocks)).toMatch(/cycle/i);
-      const cycleCritical = await handleSlashCommand("plan critical", viewerCtx);
+      const cycleCritical = await handleSlashCommand(
+        "plan critical",
+        viewerCtx,
+      );
       expect(JSON.stringify(cycleCritical.blocks)).toMatch(/cycle/i);
     } finally {
       db.close();
