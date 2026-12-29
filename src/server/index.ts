@@ -19,7 +19,10 @@ import {
 } from "../adapters/cli/output-scope.js";
 import { gwrkRuntimeDir, usesHostedRuntime } from "../adapters/config/paths.js";
 import { createGitVcsAdapter } from "../adapters/git/index.js";
-import { repositoryGitEnv } from "../adapters/git/process-env.js";
+import {
+  localRepositoryGitEnv,
+  repositoryGitEnv,
+} from "../adapters/git/process-env.js";
 import { createGitHubHarvestAdapter } from "../adapters/github/index.js";
 import { createHarvestExecutionAdapter } from "../adapters/harvest/index.js";
 import { createSlackNotificationAdapter } from "../adapters/notifications/index.js";
@@ -250,12 +253,20 @@ export class ScopedSandboxManager extends SandboxManager {
       (existsSync(join(this.root, "HEAD")) &&
         existsSync(join(this.root, "objects")));
     if (!hasGitRepo) return;
-    execFileSync("git", ["worktree", "prune"], {
-      cwd: this.root,
-      ...this.gitOptions(),
-      stdio: ["ignore", "pipe", "pipe"],
-      timeout: 5_000,
-    });
+    try {
+      execFileSync("git", ["worktree", "prune"], {
+        cwd: this.root,
+        ...(this.scopedGitEnv
+          ? this.gitOptions()
+          : { env: localRepositoryGitEnv(this.root) }),
+        stdio: ["ignore", "pipe", "pipe"],
+        timeout: 5_000,
+      });
+    } catch (err) {
+      warnCli(
+        `Failed to prune git worktrees in ${this.root}: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
   }
 
   private listOwnSandboxes(): SandboxInfo[] {

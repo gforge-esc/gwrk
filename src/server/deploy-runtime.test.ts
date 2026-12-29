@@ -107,3 +107,29 @@ it("waits for old transport shutdown before restoring a timed-out drain", async 
   expect(restart).toHaveBeenCalledOnce();
   expect(release).not.toHaveBeenCalled();
 });
+
+it("rolls back state and newly acquired ownership when promote start throws", async () => {
+  const release = vi.fn();
+  const start = vi
+    .fn()
+    .mockRejectedValueOnce(new Error("missing org token"))
+    .mockResolvedValueOnce(undefined);
+  const runtime = new DeployRuntime({
+    acquire: () => ({ release }),
+    start,
+    pause: vi.fn(),
+    version: "fixture",
+  });
+  expect(await runtime.command({ action: "promote" })).toMatchObject({
+    ok: false,
+    state: "standby",
+    ownsEffects: false,
+    error: "missing org token",
+  });
+  expect(release).toHaveBeenCalledOnce();
+  expect(await runtime.command({ action: "promote" })).toMatchObject({
+    ok: true,
+    state: "active",
+    ownsEffects: true,
+  });
+});
