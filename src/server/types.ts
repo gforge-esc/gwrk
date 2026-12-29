@@ -13,6 +13,13 @@ import type {
   HarvestStageStatus,
 } from "../domain/durable-harvest.js";
 import type { DeliveryRecipient } from "../domain/project-registry.js";
+import type {
+  HarvestCursorSummary,
+  PlanLifecycleCounts,
+  PlanPhaseSummary,
+  PlanStatusInversion,
+  PlanStatusSummary,
+} from "../domain/slack-status.js";
 import type { CompressionReport, PulseReport } from "../domain/types.js";
 import type { SlackDeliveryStatus } from "../ports/notification-port.js";
 import type { DurableOperationsStatus } from "../ports/operations-port.js";
@@ -24,9 +31,14 @@ export type {
   DispatchReceipt,
   DurableDispatchOperation,
   DurableOperationsStatus,
+  HarvestCursorSummary,
   HarvestOperationStatus,
   HarvestStageName,
   HarvestStageStatus,
+  PlanLifecycleCounts,
+  PlanPhaseSummary,
+  PlanStatusInversion,
+  PlanStatusSummary,
 };
 
 export interface HarvestPendingStage {
@@ -189,6 +201,8 @@ export interface SystemStatus {
   };
   sandboxes: SandboxInfo[];
   operations?: DurableOperationsStatus;
+  harvestCursor?: HarvestCursorSummary;
+  plan?: PlanStatusSummary;
 }
 
 export interface NotifyPayload {
