@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { execFileSync } from "node:child_process";
 import {
   chmodSync,
   mkdirSync,
@@ -12,8 +13,9 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { createOrgTokenResolver, hasOrgSecretsDir } from "./org-token.js";
+import { localRepositoryGitEnv } from "./process-env.js";
 
 const tempDirs: string[] = [];
 function makeSecretsDir(): string {
@@ -23,6 +25,7 @@ function makeSecretsDir(): string {
 }
 
 afterEach(() => {
+  vi.unstubAllEnvs();
   for (const dir of tempDirs.splice(0)) {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -72,5 +75,26 @@ describe("createOrgTokenResolver", () => {
     expect(() => resolver.resolveOrgToken("sampleorg")).toThrow(
       /placeholder|sample/i,
     );
+  });
+
+  it("localRepositoryGitEnv strips GitHub tokens without requiring an org token file", () => {
+    const secretsDir = makeSecretsDir();
+    mkdirSync(join(secretsDir, "github-orgs"), { mode: 0o750 });
+    const repoDir = makeSecretsDir();
+    execFileSync("git", ["init"], { cwd: repoDir, stdio: "ignore" });
+    execFileSync(
+      "git",
+      ["remote", "add", "origin", "https://github.com/pilot-test/probe.git"],
+      { cwd: repoDir, stdio: "ignore" },
+    );
+    vi.stubEnv("GWRK_SECRETS_DIR", secretsDir);
+    vi.stubEnv("GH_TOKEN", "ambient-gh-token");
+    vi.stubEnv("GITHUB_TOKEN", "ambient-github-token");
+    vi.stubEnv("GH_REPO", "pilot-test/probe");
+
+    const env = localRepositoryGitEnv(repoDir);
+    expect(env).not.toHaveProperty("GH_TOKEN");
+    expect(env).not.toHaveProperty("GITHUB_TOKEN");
+    expect(env).not.toHaveProperty("GH_REPO");
   });
 });
