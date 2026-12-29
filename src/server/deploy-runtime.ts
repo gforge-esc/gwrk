@@ -65,9 +65,20 @@ export class DeployRuntime {
     try {
       if (input.action === "promote" || input.action === "resume") {
         if (this.state === "active") return this.status();
+        const priorState = this.state;
+        const acquired = !this.ownership;
         this.ownership ??= this.deps.acquire();
         this.state = "promoting";
-        await this.deps.start(true);
+        try {
+          await this.deps.start(true);
+        } catch (error) {
+          this.state = priorState;
+          if (acquired) {
+            this.ownership?.release();
+            this.ownership = undefined;
+          }
+          throw error;
+        }
         this.state = "active";
         return this.status();
       }
