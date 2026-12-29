@@ -151,6 +151,29 @@ describe("MessageBuilder", () => {
     expect(JSON.stringify(msg.blocks)).toContain("Build failed");
   });
 
+  it("should strip ANSI codes, escape backticks, and cap oversized phaseFail errors under 3000 chars", () => {
+    const ansi = (code: string) => `${String.fromCharCode(27)}[${code}m`;
+    const noise =
+      `${ansi("32")}✓ test line ${"x".repeat(80)}${ansi("39")}\n`.repeat(120);
+    const error = `${noise}\`\`\`fence\`\`\`\nFAIL final summary assertion`;
+    expect(error.length).toBeGreaterThan(10000);
+
+    const msg = MessageBuilder.phaseFail(mockDispatch, error);
+    const errorBlock = msg.blocks.find(
+      (b) =>
+        b.type === "section" &&
+        "text" in b &&
+        b.text?.text?.includes("*Error:*"),
+    ) as { text: { text: string } } | undefined;
+
+    expect(errorBlock).toBeDefined();
+    expect(errorBlock?.text.text.length).toBeLessThan(3000);
+    expect(errorBlock?.text.text).toContain("...(truncated)\n");
+    expect(errorBlock?.text.text).toContain("FAIL final summary assertion");
+    expect(errorBlock?.text.text).not.toContain(String.fromCharCode(27));
+    expect(errorBlock?.text.text).toContain("'''fence'''");
+  });
+
   it("should build ciResult message", () => {
     const msg = MessageBuilder.ciResult(mockDispatch, {
       passed: true,

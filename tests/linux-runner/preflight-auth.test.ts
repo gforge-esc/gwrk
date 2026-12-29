@@ -661,4 +661,49 @@ printf 'provider-probe\\n' >> "$TRACE"`,
       );
     });
   });
+
+  describe("optional github-webhook-secret loading", () => {
+    it("exports GITHUB_WEBHOOK_SECRET when github-webhook-secret exists with mode 0640 and leaves it unset when absent", () => {
+      const absent = execute(
+        'source "$FIXTURE_SCRIPTS/credentials.sh"; load_runner_credentials; printf "SET=%s" "${GITHUB_WEBHOOK_SECRET+yes}"',
+        { GITHUB_WEBHOOK_SECRET: "stale-inherited-value" },
+      );
+      expect(absent.status, absent.stderr).toBe(0);
+      expect(absent.stdout).toBe("SET=");
+
+      const secretValue = "whsec_live_fixture_value_0123456789abcdef";
+      writeFileSync(
+        join(secrets, "github-webhook-secret"),
+        `${secretValue}\n`,
+        {
+          mode: 0o640,
+        },
+      );
+      const present = execute(
+        'source "$FIXTURE_SCRIPTS/credentials.sh"; load_runner_credentials; printf "%s" "${GITHUB_WEBHOOK_SECRET:-}"',
+      );
+      expect(present.status, present.stderr).toBe(0);
+      expect(present.stdout).toBe(secretValue);
+    });
+
+    it("passes preflight with valid github-webhook-secret and rejects placeholder or bad mode", () => {
+      const secretPath = join(secrets, "github-webhook-secret");
+      writeFileSync(secretPath, "whsec_valid_fixture_value_0123456789\n", {
+        mode: 0o640,
+      });
+      const ok = preflight();
+      expect(ok.status, ok.stderr).toBe(0);
+
+      writeFileSync(secretPath, "changeme-placeholder-secret\n", {
+        mode: 0o640,
+      });
+      expect(preflight().status).toBe(1);
+
+      writeFileSync(secretPath, "whsec_valid_fixture_value_0123456789\n", {
+        mode: 0o644,
+      });
+      chmodSync(secretPath, 0o644);
+      expect(preflight().status).toBe(1);
+    });
+  });
 });

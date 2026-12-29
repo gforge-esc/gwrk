@@ -356,6 +356,14 @@ load_runner_credentials() {
     export GH_TOKEN="$git_token"
   fi
 
+  if [[ -f "$GWRK_SECRETS_DIR/github-webhook-secret" && ! -L "$GWRK_SECRETS_DIR/github-webhook-secret" ]]; then
+    local webhook_secret
+    webhook_secret=$(read_credential github-webhook-secret) || return 1
+    export GITHUB_WEBHOOK_SECRET="$webhook_secret"
+  else
+    unset GITHUB_WEBHOOK_SECRET
+  fi
+
   case "${GWRK_SLACK_ENABLED:-0}" in
     0) unset SLACK_BOT_TOKEN SLACK_APP_TOKEN SLACK_WEBHOOK_URL ;;
     1)

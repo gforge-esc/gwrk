@@ -4,7 +4,10 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as slackClient from "../utils/slack-client.js";
-import { ensureSlackChannel } from "./slack-channel.js";
+import {
+  ensureSlackChannel,
+  postSlackMessageWithSignal,
+} from "./slack-channel.js";
 
 vi.mock("../utils/slack-client.js", () => ({
   loadSlackConfig: vi.fn(),
@@ -212,5 +215,26 @@ describe("ensureSlackChannel", () => {
     const channelId = await ensureSlackChannel("existing");
     expect(channelId).toBe("CEXIST");
     // No error thrown — already_in_channel is non-fatal
+  });
+});
+
+describe("postSlackMessageWithSignal", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it("includes Slack's error code when chat.postMessage rejects a message", async () => {
+    globalFetch.mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({ ok: false, error: "invalid_blocks" }),
+    });
+
+    await expect(
+      postSlackMessageWithSignal(
+        "xoxb-test",
+        { channel: "C123", text: "hi" },
+        new AbortController().signal,
+      ),
+    ).rejects.toThrow("Slack rejected the message: invalid_blocks.");
   });
 });
