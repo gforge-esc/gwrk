@@ -161,22 +161,26 @@ describe("FR-004 / FR-006 / FR-007: Ontology-aligned Slack /gwrk status", () => 
   it("FR-006: resolves verifiedCheckoutRoot for bare status without failing on missing checkout", async () => {
     const tmp = mkdtempSync(join(tmpdir(), "gwrk-slack-status-checkout-"));
     tempDirs.push(tmp);
+    const repo = initCommittedRepo(join(tmp, "deleted-checkout"), "org/alpha");
+    const projectId = resolveProjectId(repo);
     const db = openDatabase({ dbPath: join(tmp, "gwrk.db") });
     const registry = createSqliteProjectRegistryAdapter({ db });
     registry.enrollProject({
       ...SYNTHETIC_PROJECT_ALPHA,
-      projectId: "proj-missing-checkout",
-      localRoot: join(tmp, "deleted-checkout"),
+      projectId,
+      legacyProjectIds: [],
+      localRoot: repo,
       mirrorPath: null,
     });
+    rmSync(repo, { recursive: true, force: true });
     registry.setRoleBinding({
-      projectId: "proj-missing-checkout",
+      projectId,
       principalType: "slack_user",
       principalId: `${SYNTHETIC_WORKSPACE_ID}:${SYNTHETIC_USER_VIEWER}`,
       role: "viewer",
     });
 
-    const store = new PlanStore("proj-missing-checkout", db);
+    const store = new PlanStore(projectId, db);
     store.addFeature({
       id: "010-db-only",
       name: "010-db-only",
@@ -196,7 +200,7 @@ describe("FR-004 / FR-006 / FR-007: Ontology-aligned Slack /gwrk status", () => 
     const routingService = createProjectRoutingService({ registry });
     const ctx = buildBaseContext(
       tmp,
-      "proj-missing-checkout",
+      projectId,
       routingService,
       db,
       undefined,
@@ -228,6 +232,7 @@ describe("FR-004 / FR-006 / FR-007: Ontology-aligned Slack /gwrk status", () => 
     registry.enrollProject({
       ...SYNTHETIC_PROJECT_ALPHA,
       projectId,
+      legacyProjectIds: [],
       localRoot: repo,
     });
     registry.setRoleBinding({
@@ -272,6 +277,7 @@ describe("FR-004 / FR-006 / FR-007: Ontology-aligned Slack /gwrk status", () => 
     registry.enrollProject({
       ...SYNTHETIC_PROJECT_ALPHA,
       projectId,
+      legacyProjectIds: [],
       localRoot: repo,
     });
     registry.setRoleBinding({
@@ -471,6 +477,7 @@ describe("FR-008 / US-005 / TR-008: metadata-only privacy redaction in Slack han
       slug: "private-slug",
       repoSlug: "org/canary-private-repo",
       notificationPolicy: "metadata-only",
+      legacyProjectIds: [],
       localRoot: repo,
     });
     registry.setRoleBinding({
@@ -570,6 +577,7 @@ describe("FR-009 / FR-011 / FR-012 / US-006 / US-007 / TR-009: Slack /gwrk plan 
     registry.enrollProject({
       ...SYNTHETIC_PROJECT_ALPHA,
       projectId,
+      legacyProjectIds: [],
       localRoot: repo,
     });
     registry.setRoleBinding({
@@ -708,6 +716,7 @@ describe("FR-009 / FR-011 / FR-012 / US-006 / US-007 / TR-009: Slack /gwrk plan 
     registry.enrollProject({
       ...SYNTHETIC_PROJECT_ALPHA,
       projectId,
+      legacyProjectIds: [],
       localRoot: repo,
     });
     registry.setRoleBinding({
@@ -792,11 +801,13 @@ describe("FR-009 / FR-011 / FR-012 / US-006 / US-007 / TR-009: Slack /gwrk plan 
     registry.enrollProject({
       ...SYNTHETIC_PROJECT_ALPHA,
       projectId: alphaId,
+      legacyProjectIds: [],
       localRoot: alphaRepo,
     });
     registry.enrollProject({
       ...SYNTHETIC_PROJECT_BETA,
       projectId: betaId,
+      legacyProjectIds: [],
       localRoot: betaRepo,
       slack: {
         workspaceId: SYNTHETIC_WORKSPACE_ID,
@@ -874,7 +885,12 @@ describe("FR-009 / FR-011 / FR-012 / US-006 / US-007 / TR-009: Slack /gwrk plan 
       for (const cmd of ["status", "plan", "plan next"]) {
         const res = await handleSlashCommand(cmd, alphaCtx);
         const serialized = JSON.stringify(res.blocks);
-        expect(serialized).toContain("001-shared/phase-01");
+        if (cmd === "plan") {
+          expect(serialized).toContain("DEFINED 1");
+          expect(serialized).toContain("IN_PROGRESS 0");
+        } else {
+          expect(serialized).toContain("001-shared/phase-01");
+        }
         expect(serialized).not.toContain("Beta Private Phase");
         expect(serialized).not.toContain("909");
       }

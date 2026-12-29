@@ -6,6 +6,7 @@ import { spawn } from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import type { KnownBlock } from "@slack/types";
+import type Database from "better-sqlite3";
 import {
   scopedFeatureDirectory,
   scopedFeaturePath,
@@ -13,7 +14,7 @@ import {
 } from "../adapters/filesystem/scoped-feature.js";
 import { verifyEnrolledCheckout } from "../adapters/git/project-id.js";
 import type { ProjectRoutingService } from "../application/project-routing/index.js";
-import { findOpenPr } from "../db/runs.js";
+import { findOpenPr, listOpenPrs } from "../db/runs.js";
 import { normalizeGitRemoteSlug } from "../domain/project-id.js";
 import type {
   DeliveryRecipient,
@@ -24,6 +25,22 @@ import {
   parseProjectSelector,
   requiredAccessForSlackCommand,
 } from "../domain/slack-routing.js";
+import {
+  type PlanPhaseSummary,
+  type PlanStatusSummary,
+  type SlackPendingProposalItem,
+  formatSlackPlanCriticalBlocks,
+  formatSlackPlanNextBlocks,
+  formatSlackPlanStatusBlocks,
+  formatSlackPlanSyncBlocks,
+  formatSlackPlanVerifyBlocks,
+  formatSlackPlanWavesBlocks,
+  formatSlackStatusBlocks,
+} from "../domain/slack-status.js";
+import { DriftDetector } from "../engine/drift-detector.js";
+import { PlanSolver } from "../engine/plan-solver.js";
+import { PlanStore } from "../engine/plan-store.js";
+import type { OperationsStorePort } from "../ports/operations-port.js";
 import type { VcsProjectPort } from "../ports/vcs-port.js";
 import { resolveProjectId } from "../utils/project-id.js";
 import {
@@ -33,6 +50,12 @@ import {
 } from "./dispatch.js";
 import type { GitManager } from "./git-manager.js";
 import type { SystemMonitor } from "./monitor.js";
+import {
+  collectProjectPlanSummary,
+  hydratePlanStoreIfEmpty,
+  readShortTrunkSha,
+  syncPlanStoreFromCheckout,
+} from "./plan-sync.js";
 import { launchDetachedGwrk } from "./slack-launch.js";
 import type { DispatchRecord } from "./types.js";
 
@@ -63,6 +86,9 @@ export interface CommandContext {
   recipient?: DeliveryRecipient;
   routingService?: ProjectRoutingService;
   vcs?: VcsProjectPort;
+  db?: Database.Database;
+  operationsStore?: Pick<OperationsStorePort, "getOperationsStatus"> &
+    Partial<Pick<OperationsStorePort, "getHarvestCursor">>;
 }
 
 export function supportsMultiProjectDispatch(
@@ -469,87 +495,308 @@ const handlers: Record<string, SlashCommandHandler> = {
         }
       }
     } else {
-      // No feature ID — show Plan DAG + active dispatches + pending PRs
+      const metadataOnly =
+        context.enrolledProject?.notificationPolicy === "metadata-only";
+      const checkout = context.routingService
+        ? context.verifiedCheckoutRoot
+        : context.projectRoot;
 
-      // 1. Plan DAG summary
+      let planSummary: PlanStatusSummary | null = null;
+      let pendingProposals: SlackPendingProposalItem[] = [];
       try {
-        const { PlanStore } = await import("../engine/plan-store.js");
-        const store = new PlanStore(projectId);
-        if (!store.isEmpty()) {
-          const planStatus = store.getPlanStatus();
-
-          const statusEmoji: Record<string, string> = {
-            SHIPPED: "✅",
-            IN_PROGRESS: "🔄",
-            DEFINED: "📐",
-            READY: "🟢",
-            BLOCKED: "🔴",
-            PLANNED: "⬜",
-          };
-
-          let dagText = "*📊 Build Plan:*";
-          for (const f of planStatus.features) {
-            const emoji = statusEmoji[f.status] || "⬜";
-            const phaseCount = f.phases?.length || 0;
-            const shippedCount =
-              f.phases?.filter((p) => p.status === "SHIPPED").length || 0;
-            dagText += `\n${emoji} *${f.id}* — ${f.status} (${shippedCount}/${phaseCount} phases)`;
-          }
-
-          blocks.push({
-            type: "section",
-            text: { type: "mrkdwn", text: dagText },
-          });
+        const summary = await collectProjectPlanSummary(
+          projectId,
+          checkout,
+          context.db,
+        );
+        if (summary) {
+          planSummary = summary;
         }
+        const store = new PlanStore(projectId, context.db);
+        pendingProposals = store
+          .listProposals()
+          .filter((p) => p.status === "PENDING")
+          .map((p) => ({
+            id: p.id,
+            targetPhaseId: p.target_phase_id,
+            proposalType: p.proposal_type,
+            detail: p.detail ?? null,
+          }));
       } catch {
-        // Plan DB not initialized — skip
+        // Plan DB not available — render without plan section details
       }
 
-      // 2. Pending PRs (awaiting bless)
+      let openPrs: Array<{
+        featureId: string;
+        phaseId: string | null;
+        prNumber: number;
+        prUrl: string | null;
+      }> = [];
       try {
-        // Find features with PRs that haven't been merged
-        const { getStats } = await import("../db/runs.js");
-        const stats = getStats(projectId);
-        if (stats.length > 0) {
-          let statsText = "*📈 Run History:*";
-          for (const s of stats.slice(0, 5)) {
-            const rate =
-              s.total_runs > 0
-                ? Math.round((s.success_runs / s.total_runs) * 100)
-                : 0;
-            statsText += `\n• ${s.workflow || s.command}: ${s.total_runs} runs (${rate}% pass)`;
-          }
-          blocks.push({
-            type: "section",
-            text: { type: "mrkdwn", text: statsText },
-          });
-        }
+        openPrs = listOpenPrs(projectId, context.db).map((pr) => ({
+          featureId: pr.feature_id,
+          phaseId: pr.phase_id,
+          prNumber: pr.pr_number,
+          prUrl: pr.pr_url,
+        }));
       } catch {
-        // DB not available — skip
+        // Runs DB not available — omit open PRs
       }
 
-      // 3. Active dispatches
-      const activeDispatches = ownsQueue
-        ? (hasMultiProjectQueue
-            ? context.queue.getQueue(projectId)
-            : context.queue.getQueue()
-          ).active
-        : [];
-      if (activeDispatches.length > 0) {
-        let text = `*🔧 Active Dispatches:* ${activeDispatches.length}`;
-        for (const d of activeDispatches as DispatchRecord[]) {
-          text += `\n• ${d.featureId} (${d.phaseId}): ${d.status}`;
+      let opsStatus:
+        | ReturnType<OperationsStorePort["getOperationsStatus"]>
+        | undefined;
+      let harvestCursor: ReturnType<
+        NonNullable<OperationsStorePort["getHarvestCursor"]>
+      > | null = null;
+      if (context.operationsStore) {
+        try {
+          opsStatus = context.operationsStore.getOperationsStatus(projectId);
+        } catch {
+          // Operations store unavailable
         }
-        blocks.push({
-          type: "section",
-          text: { type: "mrkdwn", text },
-        });
+        try {
+          harvestCursor =
+            context.operationsStore.getHarvestCursor?.(projectId) ?? null;
+        } catch {
+          // Harvest cursor unavailable
+        }
       }
+
+      const queueSnapshot = ownsQueue
+        ? hasMultiProjectQueue
+          ? context.queue.getQueue(projectId)
+          : context.queue.getQueue()
+        : undefined;
+      const activeDispatches = (queueSnapshot?.active ?? []).map(
+        (d: DispatchRecord) => ({
+          featureId: d.featureId,
+          phaseId: d.phaseId,
+          status: d.status,
+        }),
+      );
+      const queuedCount = queueSnapshot
+        ? queueSnapshot.queued.length || (opsStatus?.queue.queuedCount ?? 0)
+        : (opsStatus?.queue.queuedCount ?? 0);
+      const paused = queueSnapshot?.paused ?? false;
+
+      const trunkSha =
+        !metadataOnly && checkout ? readShortTrunkSha(checkout) : undefined;
+
+      const statusBlocks = formatSlackStatusBlocks(
+        {
+          resources: {
+            cpuPercent: resources.cpuPercent,
+            memPercent: resources.memPercent,
+          },
+          project: {
+            slug: context.projectSlug,
+            repoSlug: context.enrolledProject?.repoSlug ?? null,
+            trunkSha,
+          },
+          judgment: {
+            openPrs,
+            pendingProposals,
+            unresolvedGateFailures:
+              opsStatus?.harvest.unresolvedGateFailures ?? null,
+          },
+          plan: planSummary,
+          agentAndSignals: {
+            activeDispatches,
+            queuedCount,
+            paused,
+            lastHarvestAt:
+              opsStatus?.harvest.lastCompletedAt ??
+              harvestCursor?.lastTerminalAt ??
+              null,
+            lastPolledAt: harvestCursor?.lastPolledAt ?? null,
+            outboxPendingCount: opsStatus?.delivery.pendingCount ?? null,
+            outboxUncertainCount: opsStatus?.delivery.uncertainCount ?? null,
+          },
+        },
+        { metadataOnly },
+      );
+
+      return {
+        response_type: "ephemeral",
+        blocks: statusBlocks,
+      };
     }
 
     return {
       response_type: "ephemeral",
       blocks,
+    };
+  },
+
+  plan: async (args, context) => {
+    const sub = args[0] || "status";
+    const validSubs = new Set([
+      "status",
+      "next",
+      "waves",
+      "critical",
+      "verify",
+      "sync",
+    ]);
+    if (!validSubs.has(sub)) {
+      return ephemeralWarning(
+        `:warning: Unknown plan subcommand \`${sub}\`. Use: \`status\`, \`next\`, \`waves\`, \`critical\`, \`verify\`, or \`sync\`.`,
+      );
+    }
+
+    const projectId =
+      context.projectId ?? resolveProjectId(context.projectRoot);
+    const metadataOnly =
+      context.enrolledProject?.notificationPolicy === "metadata-only";
+    const checkout = context.routingService
+      ? context.verifiedCheckoutRoot
+      : context.projectRoot;
+
+    if (sub === "sync") {
+      if (!checkout) {
+        return ephemeralWarning(
+          ":warning: The project checkout is unavailable.",
+        );
+      }
+      const specsDir = scopedSpecsDirectory(checkout);
+      if (!specsDir) {
+        return ephemeralWarning(
+          ":warning: No `specs/` directory found in the enrolled checkout.",
+        );
+      }
+      try {
+        const sync = syncPlanStoreFromCheckout(projectId, checkout, context.db);
+        if (!sync) {
+          return ephemeralWarning(
+            ":warning: No `specs/` directory found in the enrolled checkout.",
+          );
+        }
+        return {
+          response_type: "ephemeral",
+          blocks: formatSlackPlanSyncBlocks(sync, { metadataOnly }),
+        };
+      } catch (error) {
+        const errorMessage =
+          error instanceof Error ? error.message : String(error);
+        return ephemeralWarning(`:warning: Error: ${errorMessage}`);
+      }
+    }
+
+    const store = hydratePlanStoreIfEmpty(projectId, checkout, context.db);
+    if (store.isEmpty()) {
+      return ephemeralWarning(
+        ":information_source: Build Plan is empty. Run `/gwrk plan sync` or `gwrk plan init` to initialize from `specs/`.",
+      );
+    }
+
+    const toPhaseSummary = (p: {
+      id: string;
+      feature_id: string;
+      name: string;
+      sp_estimate: number;
+    }): PlanPhaseSummary => ({
+      id: p.id,
+      featureId: p.feature_id,
+      name: p.name,
+      spEstimate: p.sp_estimate,
+    });
+
+    if (sub === "status") {
+      const summary = await collectProjectPlanSummary(
+        projectId,
+        checkout,
+        context.db,
+      );
+      if (!summary) {
+        return ephemeralWarning(
+          ":information_source: Build Plan is empty. Run `/gwrk plan sync` or `gwrk plan init` to initialize from `specs/`.",
+        );
+      }
+      return {
+        response_type: "ephemeral",
+        blocks: formatSlackPlanStatusBlocks(summary, { metadataOnly }),
+      };
+    }
+
+    const planStatus = store.getPlanStatus();
+    const allPhases = planStatus.features.flatMap((f) => f.phases);
+    const solver = new PlanSolver(
+      planStatus.features,
+      allPhases,
+      planStatus.edges,
+    );
+
+    if (sub === "next") {
+      const readyQueue = solver.getReadyQueue().map(toPhaseSummary);
+      return {
+        response_type: "ephemeral",
+        blocks: formatSlackPlanNextBlocks(readyQueue, { metadataOnly }),
+      };
+    }
+
+    if (sub === "waves") {
+      try {
+        const waves = solver
+          .getRemainingWaves()
+          .map((wave) => wave.map(toPhaseSummary));
+        return {
+          response_type: "ephemeral",
+          blocks: formatSlackPlanWavesBlocks(waves, { metadataOnly }),
+        };
+      } catch (error) {
+        const message = metadataOnly
+          ? "Dependency cycle detected in Build Plan."
+          : error instanceof Error
+            ? error.message
+            : String(error);
+        return ephemeralWarning(`:warning: ${message}`);
+      }
+    }
+
+    if (sub === "critical") {
+      try {
+        const cpm = solver.getCriticalPath();
+        return {
+          response_type: "ephemeral",
+          blocks: formatSlackPlanCriticalBlocks(
+            {
+              path: cpm.path.map(toPhaseSummary),
+              warnings: cpm.warnings,
+            },
+            { metadataOnly },
+          ),
+        };
+      } catch (error) {
+        const message = metadataOnly
+          ? "Dependency cycle detected in Build Plan."
+          : error instanceof Error
+            ? error.message
+            : String(error);
+        return ephemeralWarning(`:warning: ${message}`);
+      }
+    }
+
+    // sub === "verify"
+    const statusInversions = solver.getStatusInversions();
+    const checkoutVerified = Boolean(checkout);
+    const drift =
+      checkout && scopedSpecsDirectory(checkout)
+        ? new DriftDetector({
+            features: planStatus.features,
+            phases: allPhases,
+          }).verify(checkout)
+        : [];
+    return {
+      response_type: "ephemeral",
+      blocks: formatSlackPlanVerifyBlocks(
+        {
+          checkoutVerified,
+          drift,
+          statusInversions,
+        },
+        { metadataOnly },
+      ),
     };
   },
 
@@ -1492,6 +1739,7 @@ export async function handleSlashCommand(
               "",
               "*Observe*",
               "  `/gwrk status [feature]` — system + feature status",
+              "  `/gwrk plan [status|next|waves|critical|verify|sync]` — build plan status, ready queue, waves, critical path, drift, and sync",
               "  `/gwrk pulse` — git velocity dashboard",
               "  `/gwrk effort <feature>` — effort estimation",
               "  `/gwrk logs [feature]` — latest run logs",
@@ -1601,7 +1849,10 @@ export async function handleSlashCommand(
       ? subcommand === "dispatch" || subcommand === "ship"
       : featureCommands.has(subcommand));
   const checkout =
-    needsCheckout || needsFeatureThread || (subcommand === "status" && args[0])
+    needsCheckout ||
+    needsFeatureThread ||
+    subcommand === "status" ||
+    subcommand === "plan"
       ? resolveSlackCheckout(
           decision.project,
           (subcommand === "dispatch" || subcommand === "ship") &&
