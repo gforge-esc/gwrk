@@ -572,6 +572,67 @@ export function findOpenPr(
   return row ?? null;
 }
 
+export interface OpenPrSummary {
+  feature_id: string;
+  phase_id: string | null;
+  pr_number: number;
+  pr_url: string | null;
+}
+
+/**
+ * List active unmerged phase PRs for the authorized project scope.
+ * Deduplicates by (feature_id, phase_id) keeping the newest run per phase,
+ * and excludes phases whose newest run is merged or closed.
+ */
+export function listOpenPrs(
+  projectId: string,
+  db?: Database.Database,
+): OpenPrSummary[] {
+  const conn = db ?? getDb();
+  const { ids, placeholders } = projectScope(conn, projectId);
+  const rows = conn
+    .prepare(
+      `SELECT feature_id, phase_id, pr_number, pr_url, status
+       FROM runs
+       WHERE project_id IN (${placeholders})
+         AND (pr_number IS NOT NULL OR status IN ('merged', 'closed'))
+       ORDER BY id DESC`,
+    )
+    .all(...ids) as Array<{
+    feature_id: string;
+    phase_id: string | null;
+    pr_number: number | null;
+    pr_url: string | null;
+    status: string | null;
+  }>;
+
+  const seen = new Set<string>();
+  const openPrs: OpenPrSummary[] = [];
+
+  for (const row of rows) {
+    const key = `${row.feature_id}\0${row.phase_id ?? ""}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+
+    const normalizedStatus = row.status?.toLowerCase();
+    if (normalizedStatus === "merged" || normalizedStatus === "closed") {
+      continue;
+    }
+    if (row.pr_number === null) {
+      continue;
+    }
+
+    openPrs.push({
+      feature_id: row.feature_id,
+      phase_id: row.phase_id,
+      pr_number: row.pr_number,
+      pr_url: row.pr_url,
+    });
+  }
+
+  return openPrs;
+}
+
 export interface ProjectRecord {
   id: string;
   name: string;

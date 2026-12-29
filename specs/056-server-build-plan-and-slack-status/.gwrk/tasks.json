@@ -1,0 +1,200 @@
+{
+  "featureId": "056-server-build-plan-and-slack-status",
+  "createdAt": "2026-12-29T18:14:04.224Z",
+  "generatedFrom": {
+    "plan": {
+      "hash": "ad2261331d6c3cd002b0b381f3376bc7678b305a4ba884e44111ff158f69b866",
+      "modifiedAt": "2026-12-29T18:05:55.373Z"
+    }
+  },
+  "phases": [
+    {
+      "id": "phase-01",
+      "title": "Pure Domain Formatting, Slack Plan RBAC, and Harvest Sync Port",
+      "tasks": [
+        {
+          "id": "T001",
+          "title": "Create slack-status.ts",
+          "description": "NEW src/domain/slack-status.ts. Pure schemas, `clampMrkdwnLines`, ontology-ordered `/gwrk status` formatter, `/gwrk plan` subcommand formatters, and `metadata-only` redaction with zero `@slack/types`, filesystem, DB, or ambient clock imports. Tests: src/domain/slack-status.test.ts",
+          "status": "completed",
+          "gateScript": "pnpm build\npnpm exec vitest run src/domain/slack-status.test.ts src/domain/slack-routing.test.ts src/architecture.test.ts",
+          "sp": 2
+        },
+        {
+          "id": "T002",
+          "title": "Modify slack-routing.ts",
+          "description": "MODIFY src/domain/slack-routing.ts. Register `plan` access classification in `requiredAccessForSlackCommand` with `read` for bare and read subcommands, `operate` for `sync`, and fail-closed `maintain` for unknown subargs. Tests: src/domain/slack-routing.test.ts",
+          "status": "completed",
+          "gateScript": "pnpm build\npnpm exec vitest run src/domain/slack-status.test.ts src/domain/slack-routing.test.ts src/architecture.test.ts",
+          "sp": 1
+        },
+        {
+          "id": "T003",
+          "title": "Modify index.ts",
+          "description": "MODIFY src/domain/index.ts. Export pure Slack status and plan formatting symbols from the domain barrel",
+          "status": "completed",
+          "gateScript": "pnpm build\npnpm exec vitest run src/domain/slack-status.test.ts src/domain/slack-routing.test.ts src/architecture.test.ts",
+          "sp": 1
+        },
+        {
+          "id": "T004",
+          "title": "Modify operations-port.ts",
+          "description": "MODIFY src/ports/operations-port.ts. Add optional `syncPlanFromTrunk` method signature to `HarvestExecutionPort`",
+          "status": "completed",
+          "gateScript": "pnpm build\npnpm exec vitest run src/domain/slack-status.test.ts src/domain/slack-routing.test.ts src/architecture.test.ts",
+          "sp": 1
+        }
+      ],
+      "sp_estimate": 5,
+      "testTargets": [
+        "src/domain/slack-status.test.ts",
+        "src/domain/slack-status.test.ts",
+        "src/domain/slack-status.test.ts",
+        "src/domain/slack-routing.test.ts",
+        "src/architecture.test.ts"
+      ]
+    },
+    {
+      "id": "phase-02",
+      "title": "Plan Sync Helper, Trunk Push Webhook, Enroll, and Harvest Auto-Sync",
+      "tasks": [
+        {
+          "id": "T005",
+          "title": "Create plan-sync.ts",
+          "description": "NEW src/server/plan-sync.ts. Implement `hydratePlanStoreIfEmpty`, `syncPlanStoreFromCheckout`, `collectProjectPlanSummary`, and `readShortTrunkSha` using `PlanStore`, `PlanSolver`, `scanReadiness`, and `scopedSpecsDirectory`",
+          "status": "completed",
+          "gateScript": "pnpm build\npnpm exec vitest run src/server/github.test.ts src/commands/project-enroll.test.ts src/application/harvest/harvest-service.test.ts src/adapters/harvest/harvest-execution.test.ts src/architecture.test.ts",
+          "sp": 2,
+          "completedAt": "2026-12-29T18:55:24.342Z"
+        },
+        {
+          "id": "T006",
+          "title": "Modify github.ts",
+          "description": "MODIFY src/server/github.ts. Handle HMAC-verified `push` events for enrolled `trunkBranch`, run `syncTrunkForHarvest` with scoped `gitEnv`, hydrate `PlanStore.initFromSpecs`, track async work in `inFlight` and `trackWork`, ignore non-trunk/deleted/unenrolled/unverified/no-specs pushes, and keep `issues` out of `PlanStore`. Tests: src/server/github.test.ts",
+          "status": "completed",
+          "gateScript": "pnpm build\npnpm exec vitest run src/server/github.test.ts src/commands/project-enroll.test.ts src/application/harvest/harvest-service.test.ts src/adapters/harvest/harvest-execution.test.ts src/architecture.test.ts",
+          "sp": 1,
+          "completedAt": "2026-12-29T18:55:24.342Z"
+        },
+        {
+          "id": "T007",
+          "title": "Modify project-enroll.ts",
+          "description": "MODIFY src/commands/project-enroll.ts. Hydrate `PlanStore` after `registry.enrollProject` when verified checkout has `specs/`, with injectable `db` for test isolation and unchanged `ADR-004` output. Tests: src/commands/project-enroll.test.ts",
+          "status": "completed",
+          "gateScript": "pnpm build\npnpm exec vitest run src/server/github.test.ts src/commands/project-enroll.test.ts src/application/harvest/harvest-service.test.ts src/adapters/harvest/harvest-execution.test.ts src/architecture.test.ts",
+          "sp": 1,
+          "completedAt": "2026-12-29T18:55:24.342Z"
+        },
+        {
+          "id": "T008",
+          "title": "Modify index.ts",
+          "description": "MODIFY src/application/harvest/index.ts. Invoke optional `executor.syncPlanFromTrunk` after successful merged harvest stages while swallowing non-fatal sync errors and skipping `closed_unmerged` or `gate_failed`",
+          "status": "completed",
+          "gateScript": "pnpm build\npnpm exec vitest run src/server/github.test.ts src/commands/project-enroll.test.ts src/application/harvest/harvest-service.test.ts src/adapters/harvest/harvest-execution.test.ts src/architecture.test.ts",
+          "sp": 1,
+          "completedAt": "2026-12-29T18:55:24.342Z"
+        },
+        {
+          "id": "T009",
+          "title": "Modify index.ts",
+          "description": "MODIFY src/adapters/harvest/index.ts. Implement `syncPlanFromTrunk` on `createHarvestExecutionAdapter` using `syncTrunkForHarvest` and `PlanStore.initFromSpecs` when `specs/` exists",
+          "status": "completed",
+          "gateScript": "pnpm build\npnpm exec vitest run src/server/github.test.ts src/commands/project-enroll.test.ts src/application/harvest/harvest-service.test.ts src/adapters/harvest/harvest-execution.test.ts src/architecture.test.ts",
+          "sp": 1,
+          "completedAt": "2026-12-29T18:55:24.342Z"
+        }
+      ],
+      "sp_estimate": 6,
+      "testTargets": [
+        "src/server/github.test.ts",
+        "src/commands/project-enroll.test.ts",
+        "src/application/harvest/harvest-service.test.ts",
+        "src/adapters/harvest/harvest-execution.test.ts",
+        "src/server/github.test.ts"
+      ]
+    },
+    {
+      "id": "phase-03",
+      "title": "Enriched HTTP `/api/status`, Open-PR Query, and Server Wiring",
+      "tasks": [
+        {
+          "id": "T010",
+          "title": "Modify types.ts",
+          "description": "MODIFY src/server/types.ts. Add `PlanLifecycleCounts`, `PlanPhaseSummary`, `PlanStatusInversion`, `PlanStatusSummary`, `HarvestCursorSummary`, and optional `plan` and `harvestCursor` fields on `SystemStatus`",
+          "status": "completed",
+          "gateScript": "pnpm build\npnpm exec vitest run src/server/routes/status.test.ts src/server/index.test.ts src/architecture.test.ts",
+          "sp": 1,
+          "completedAt": "2026-12-29T19:21:00.000Z"
+        },
+        {
+          "id": "T011",
+          "title": "Modify runs.ts",
+          "description": "MODIFY src/db/runs.ts. Add project-scoped `listOpenPrs(projectId, db?)` returning active unmerged phase PRs for the authorized project scope",
+          "status": "completed",
+          "gateScript": "pnpm build\npnpm exec vitest run src/server/routes/status.test.ts src/server/index.test.ts src/architecture.test.ts",
+          "sp": 1,
+          "completedAt": "2026-12-29T19:21:00.000Z"
+        },
+        {
+          "id": "T012",
+          "title": "Modify status.ts",
+          "description": "MODIFY src/server/routes/status.ts. Accept optional `db`, `verifiedCheckoutRoot`, and `getHarvestCursor`; lazily hydrate empty `PlanStore`; populate project-scoped `plan` summary and `harvestCursor` with cycle-safe fallback while preserving legacy fields and `401`/`403`/`404` checks. Tests: src/server/routes/status.test.ts",
+          "status": "completed",
+          "gateScript": "pnpm build\npnpm exec vitest run src/server/routes/status.test.ts src/server/index.test.ts src/architecture.test.ts",
+          "sp": 1,
+          "completedAt": "2026-12-29T19:21:00.000Z"
+        },
+        {
+          "id": "T013",
+          "title": "Modify index.ts",
+          "description": "MODIFY src/server/index.ts. Pass `sharedDb` to `statusRoutes` and pass `db: sharedDb` and `operationsStore` to `startSlackApp`. Tests: src/server/index.test.ts",
+          "status": "completed",
+          "gateScript": "pnpm build\npnpm exec vitest run src/server/routes/status.test.ts src/server/index.test.ts src/architecture.test.ts",
+          "sp": 1,
+          "completedAt": "2026-12-29T19:21:00.000Z"
+        }
+      ],
+      "sp_estimate": 4,
+      "testTargets": [
+        "src/server/routes/status.test.ts",
+        "src/server/routes/status.test.ts",
+        "src/server/routes/status.test.ts",
+        "src/server/index.test.ts"
+      ]
+    },
+    {
+      "id": "phase-04",
+      "title": "Ontology-Aligned Slack `/gwrk status`, `/gwrk plan`, `/gwrk help`, and Full Gates",
+      "tasks": [
+        {
+          "id": "T014",
+          "title": "Modify slack.ts",
+          "description": "MODIFY src/server/slack.ts. Accept optional `db` and `operationsStore` in `startSlackApp` dependencies and inject them into slash command `baseContext`. Tests: src/server/slack-commands.test.ts",
+          "status": "completed",
+          "gateScript": "pnpm build\npnpm lint\npnpm exec vitest run src/domain/slack-status.test.ts src/domain/slack-routing.test.ts src/server/github.test.ts src/commands/project-enroll.test.ts src/application/harvest/harvest-service.test.ts src/adapters/harvest/harvest-execution.test.ts src/server/routes/status.test.ts src/server/index.test.ts src/server/slack-commands.test.ts src/server/slack.test.ts src/architecture.test.ts\nnode dist/cli.js define adr --check",
+          "sp": 1,
+          "completedAt": "2026-12-29T19:48:00.000Z"
+        },
+        {
+          "id": "T015",
+          "title": "Modify slack-commands.ts",
+          "description": "MODIFY src/server/slack-commands.ts. Add optional `db` and `operationsStore` to `CommandContext`; resolve `verifiedCheckoutRoot` non-fatally for bare `status` and `plan`; rebuild bare `/gwrk status` using `collectProjectPlanSummary`, `listOpenPrs`, `operationsStore`, and `formatSlackStatusBlocks`; add `/gwrk plan [status|next|waves|critical|verify|sync]` handler; update `/gwrk help`. Tests: src/server/slack-commands.test.ts",
+          "status": "completed",
+          "gateScript": "pnpm build\npnpm lint\npnpm exec vitest run src/domain/slack-status.test.ts src/domain/slack-routing.test.ts src/server/github.test.ts src/commands/project-enroll.test.ts src/application/harvest/harvest-service.test.ts src/adapters/harvest/harvest-execution.test.ts src/server/routes/status.test.ts src/server/index.test.ts src/server/slack-commands.test.ts src/server/slack.test.ts src/architecture.test.ts\nnode dist/cli.js define adr --check",
+          "sp": 1,
+          "completedAt": "2026-12-29T19:48:00.000Z"
+        }
+      ],
+      "sp_estimate": 2,
+      "testTargets": [
+        "src/server/slack-commands.test.ts",
+        "src/server/slack-commands.test.ts",
+        "src/server/slack-commands.test.ts",
+        "src/server/slack-commands.test.ts",
+        "src/server/slack-commands.test.ts",
+        "src/server/slack-commands.test.ts",
+        "src/architecture.test.ts"
+      ]
+    }
+  ]
+}

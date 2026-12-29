@@ -3,13 +3,16 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import path from "node:path";
+import type Database from "better-sqlite3";
 import type { FastifyInstance, FastifyRequest } from "fastify";
+import { verifyEnrolledCheckout } from "../../adapters/git/project-id.js";
 import {
   type RouteDenialCode,
   evaluateHttpProjectAccess,
 } from "../../domain/slack-routing.js";
 import type {
   ClockPort,
+  HarvestCursor,
   OperationsStorePort,
 } from "../../ports/operations-port.js";
 import type { ProjectRegistryPort } from "../../ports/store-port.js";
@@ -17,14 +20,23 @@ import type { DispatchQueue } from "../dispatch.js";
 import type { LifecycleMonitor } from "../lifecycle.js";
 import type { SystemMonitor } from "../monitor.js";
 import type { NetworkMonitor } from "../network.js";
+import { collectProjectPlanSummary } from "../plan-sync.js";
 import type { SandboxManager } from "../sandbox.js";
-import type { SandboxInfo, SystemStatus } from "../types.js";
+import type {
+  HarvestCursorSummary,
+  SandboxInfo,
+  SystemStatus,
+} from "../types.js";
 
 const startTime = Date.now();
 
 export interface StatusRoutesOptions {
   registry?: ProjectRegistryPort;
-  operationsStore?: Pick<OperationsStorePort, "getOperationsStatus">;
+  operationsStore?: Pick<OperationsStorePort, "getOperationsStatus"> &
+    Partial<Pick<OperationsStorePort, "getHarvestCursor">>;
+  getHarvestCursor?: (projectId: string) => HarvestCursor | null;
+  db?: Database.Database;
+  verifiedCheckoutRoot?: string;
   clock?: ClockPort;
   transport?: "trusted_local" | "hosted";
   localDefaultProjectId?: string;
@@ -61,7 +73,11 @@ export async function getStatusData(
   options?: {
     projectId?: string;
     projectRoots?: readonly string[];
-    operationsStore?: Pick<OperationsStorePort, "getOperationsStatus">;
+    operationsStore?: Pick<OperationsStorePort, "getOperationsStatus"> &
+      Partial<Pick<OperationsStorePort, "getHarvestCursor">>;
+    getHarvestCursor?: (projectId: string) => HarvestCursor | null;
+    db?: Database.Database;
+    verifiedCheckoutRoot?: string;
     clock?: ClockPort;
   },
 ): Promise<SystemStatus> {
@@ -123,6 +139,29 @@ export async function getStatusData(
       ? options.operationsStore.getOperationsStatus(projectId)
       : undefined;
 
+  const rawCursor = projectId
+    ? (options?.getHarvestCursor?.(projectId) ??
+      options?.operationsStore?.getHarvestCursor?.(projectId) ??
+      null)
+    : null;
+  const harvestCursor: HarvestCursorSummary | undefined = rawCursor
+    ? {
+        lastPolledAt: rawCursor.lastPolledAt,
+        lastTerminalAt: rawCursor.lastTerminalAt,
+        lastPrNumber: rawCursor.lastPrNumber,
+        lastError: rawCursor.lastError,
+      }
+    : undefined;
+
+  const plan =
+    projectId && options?.db
+      ? await collectProjectPlanSummary(
+          projectId,
+          options.verifiedCheckoutRoot,
+          options.db,
+        )
+      : undefined;
+
   return {
     ...(projectId ? { projectId } : {}),
     server: {
@@ -149,6 +188,8 @@ export async function getStatusData(
     },
     sandboxes,
     ...(operations ? { operations } : {}),
+    ...(harvestCursor ? { harvestCursor } : {}),
+    ...(plan ? { plan } : {}),
   };
 }
 
@@ -199,6 +240,10 @@ export async function statusRoutes(
           decision.project.localRoot,
         ].filter((root): root is string => Boolean(root));
 
+        const verifiedCheckoutRoot =
+          verifyEnrolledCheckout(decision.project, "mirrorPath") ??
+          verifyEnrolledCheckout(decision.project, "localRoot");
+
         return getStatusData(
           monitor,
           queue,
@@ -210,6 +255,9 @@ export async function statusRoutes(
             projectId: decision.project.projectId,
             projectRoots,
             operationsStore: options.operationsStore,
+            getHarvestCursor: options.getHarvestCursor,
+            db: options.db,
+            verifiedCheckoutRoot,
             clock: options.clock,
           },
         );
@@ -224,10 +272,16 @@ export async function statusRoutes(
         lifecycle,
         network,
         fastify,
-        fallbackProjectId || options?.operationsStore
+        fallbackProjectId ||
+          options?.operationsStore ||
+          options?.db ||
+          options?.getHarvestCursor
           ? {
               ...(fallbackProjectId ? { projectId: fallbackProjectId } : {}),
               operationsStore: options?.operationsStore,
+              getHarvestCursor: options?.getHarvestCursor,
+              db: options?.db,
+              verifiedCheckoutRoot: options?.verifiedCheckoutRoot,
               clock: options?.clock,
             }
           : undefined,

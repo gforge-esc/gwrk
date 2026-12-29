@@ -5,8 +5,10 @@
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import type Database from "better-sqlite3";
 import { Command } from "commander";
 import { usesHostedRuntime } from "../adapters/config/paths.js";
+import { scopedSpecsDirectory } from "../adapters/filesystem/scoped-feature.js";
 import { repositoryGitEnv } from "../adapters/git/process-env.js";
 import {
   discoverVerifiedCheckout,
@@ -30,6 +32,7 @@ import {
   type ProjectRunnerPolicy,
   type ProjectSlackBinding,
 } from "../domain/project-registry.js";
+import { PlanStore } from "../engine/plan-store.js";
 import type { ProjectRegistryPort } from "../ports/store-port.js";
 import type { ProjectReadinessReport } from "../server/types.js";
 import { createOutput, resolveFormat } from "../utils/output.js";
@@ -324,6 +327,7 @@ export function enrollLocalRepository(
   options: ProjectEnrollOptions & {
     cwd?: string;
     registry?: ProjectRegistryPort;
+    db?: Database.Database;
   } = {},
 ): EnrollRepositoryResult {
   const cwd = options.cwd ?? process.cwd();
@@ -409,7 +413,9 @@ export function enrollLocalRepository(
   }
 
   const ownRegistry = !options.registry;
-  const registry = options.registry ?? createSqliteProjectRegistryAdapter();
+  const registry =
+    options.registry ??
+    createSqliteProjectRegistryAdapter(options.db ? { db: options.db } : {});
   try {
     const localOnlyId = computeProjectId({
       ...primaryFacts,
@@ -551,6 +557,26 @@ export function enrollLocalRepository(
 
     const roleBindings = registry.listRoleBindings(enrolled.projectId);
     const readiness = evaluateEnrolledProjectReadiness(enrolled);
+
+    const verifiedCheckout =
+      verifyEnrolledCheckout(enrolled, "mirrorPath") ??
+      verifyEnrolledCheckout(enrolled, "localRoot");
+    if (verifiedCheckout) {
+      const specsDir = scopedSpecsDirectory(verifiedCheckout);
+      if (specsDir) {
+        try {
+          new PlanStore(enrolled.projectId, options.db).initFromSpecs(specsDir);
+        } catch (error) {
+          const message =
+            error instanceof Error ? error.message : String(error);
+          throw new CommandError(
+            `Project enrolled, but Build Plan hydration failed for '${specsDir}': ${message}. Fix the spec artifact and run 'gwrk plan init'.`,
+            1,
+          );
+        }
+      }
+    }
+
     return { project: enrolled, roleBindings, readiness };
   } finally {
     if (ownRegistry) registry.close();

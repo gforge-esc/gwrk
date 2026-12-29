@@ -35,7 +35,7 @@ import {
 } from "../../tests/helpers/synthetic-slack";
 import { resolveProjectId } from "../adapters/git/project-id.js";
 import { createSqliteProjectRegistryAdapter } from "../adapters/sqlite/index";
-import { getStats, listRuns } from "../db/runs.js";
+import { getStats, listOpenPrs, listRuns } from "../db/runs.js";
 import type { GwrkConfig } from "../utils/config";
 import * as slackClient from "../utils/slack-client";
 import type { DispatchQueue } from "./dispatch";
@@ -57,10 +57,18 @@ vi.mock("../adapters/sqlite/index", () => ({
   createSqliteProjectRegistryAdapter: vi.fn(),
 }));
 
-vi.mock("../db/runs.js", () => ({
-  getStats: vi.fn(() => []),
-  listRuns: vi.fn(() => []),
-}));
+vi.mock("../db/runs.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../db/runs.js")>();
+  return {
+    ...actual,
+    getStats: vi.fn(() => []),
+    listRuns: vi.fn(() => []),
+    listOpenPrs: vi.fn(
+      (projectId: string, db?: Parameters<typeof actual.listOpenPrs>[1]) =>
+        db ? actual.listOpenPrs(projectId, db) : [],
+    ),
+  };
+});
 
 vi.mock("@slack/bolt", () => {
   const mockApp = {
@@ -497,7 +505,9 @@ describe("Slack Server Integration", () => {
         expect.objectContaining({ response_type: "ephemeral" }),
       );
     expect(summary.postEphemeral).not.toHaveBeenCalled();
-    expect.soft(getStats).toHaveBeenCalledExactlyOnceWith(beta.projectId);
+    expect
+      .soft(listOpenPrs)
+      .toHaveBeenCalledExactlyOnceWith(beta.projectId, undefined);
     expect(mockDeps.queue.enqueue).not.toHaveBeenCalled();
     expect(mockDeps.queue.getQueue).not.toHaveBeenCalled();
     expect(mockDeps.queue.getDispatch).not.toHaveBeenCalled();
@@ -869,6 +879,8 @@ describe("Slack Server Integration", () => {
       projectRoot: alpha.localRoot,
       config,
       registry,
+      db,
+      operationsStore: store,
     });
     const handler = vi.mocked(getSlackApp()!.command).mock.calls[0][1];
 
@@ -890,7 +902,7 @@ describe("Slack Server Integration", () => {
       const statusBlocks = JSON.stringify(
         statusRespond.mock.calls[0][0].blocks,
       );
-      expect(statusBlocks).toContain(`*Project:* \`${proj.slug}\``);
+      expect(statusBlocks).toContain(`*Project:* ${proj.slug}`);
 
       const dispatchRespond = vi.fn();
       await handler({
@@ -1799,5 +1811,106 @@ describe("Slack Server Integration", () => {
     expect(betaRunningText).not.toContain("phase-02");
 
     releaseBetaWorker();
+  });
+
+  it("TR-012 / FR-013: forwards shared db and operationsStore into slash command execution", async () => {
+    vi.mocked(slackClient.loadSlackConfig).mockReturnValue({
+      botToken: "xoxb-test",
+      appToken: "xapp-test",
+    });
+    const root = mkdtempSync(join(tmpdir(), "gwrk-slack-forward-db-"));
+    onTestFinished(() => rmSync(root, { recursive: true, force: true }));
+    const alpha = initCheckout(
+      SYNTHETIC_PROJECT_ALPHA,
+      join(root, "alpha"),
+      "056-forwarded",
+    );
+
+    const { openDatabase } =
+      await vi.importActual<typeof import("../db/index.js")>("../db/index.js");
+    const sqlite = await vi.importActual<
+      typeof import("../adapters/sqlite/index.js")
+    >("../adapters/sqlite/index.js");
+    const { PlanStore } = await vi.importActual<
+      typeof import("../engine/plan-store.js")
+    >("../engine/plan-store.js");
+
+    const db = openDatabase({ dbPath: join(root, "gwrk.db") });
+    onTestFinished(() => db.close());
+    const registry = sqlite.createSqliteProjectRegistryAdapter({ db });
+    const operationsStore = sqlite.createSqliteOperationsStoreAdapter({ db });
+
+    registry.enrollProject({ ...alpha, legacyProjectIds: [] });
+    for (const role of rolesFor(alpha)) {
+      if (role.projectId === alpha.projectId) registry.setRoleBinding(role);
+    }
+    operationsStore.saveHarvestCursor({
+      projectId: alpha.projectId,
+      lastPolledAt: "2026-12-29T12:34:00.000Z",
+      lastTerminalAt: "2026-12-29T12:00:00.000Z",
+      lastPrNumber: 56,
+      lastError: null,
+    });
+    const planStore = new PlanStore(alpha.projectId, db);
+    planStore.addFeature({
+      id: "056-forwarded",
+      name: "056-forwarded",
+      status: "DEFINED",
+      sp_total: 3,
+    });
+    planStore.addPhase({
+      id: "056-forwarded/phase-01",
+      feature_id: "056-forwarded",
+      name: "Forwarded Phase",
+      status: "PLANNED",
+      health: "CLEAN",
+      sp_estimate: 3,
+      seq: 1,
+    });
+
+    await startSlackApp({
+      ...mockDeps,
+      projectRoot: alpha.localRoot,
+      registry,
+      db,
+      operationsStore,
+    });
+    const handler = vi.mocked(getSlackApp()!.command).mock.calls[0][1];
+
+    const statusRespond = vi.fn();
+    await handler({
+      command: {
+        command: "/gwrk",
+        text: "status",
+        channel_id: SYNTHETIC_CHANNEL_ALPHA,
+        user_id: SYNTHETIC_USER_MAINTAINER,
+        team_id: SYNTHETIC_WORKSPACE_ID,
+      },
+      ack: vi.fn(),
+      respond: statusRespond,
+      client: { chat: { postEphemeral: vi.fn() } },
+    } as Parameters<typeof handler>[0]);
+    expect(statusRespond).toHaveBeenCalledOnce();
+    const statusPayload = JSON.stringify(statusRespond.mock.calls[0][0]);
+    expect(statusPayload).toContain("056-forwarded/phase-01");
+    expect(statusPayload).toContain("2026-12-29T12:34:00.000Z");
+
+    const planRespond = vi.fn();
+    await handler({
+      command: {
+        command: "/gwrk",
+        text: "plan next",
+        channel_id: SYNTHETIC_CHANNEL_ALPHA,
+        user_id: SYNTHETIC_USER_MAINTAINER,
+        team_id: SYNTHETIC_WORKSPACE_ID,
+      },
+      ack: vi.fn(),
+      respond: planRespond,
+      client: { chat: { postEphemeral: vi.fn() } },
+    } as Parameters<typeof handler>[0]);
+    expect(planRespond).toHaveBeenCalledOnce();
+    expect(JSON.stringify(planRespond.mock.calls[0][0])).toContain(
+      "056-forwarded/phase-01",
+    );
   });
 });
