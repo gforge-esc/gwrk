@@ -192,6 +192,32 @@ gwrk auth key create \
 
 Deliver the secret file through an approved secret channel. Never paste a key into a prompt or a commit. Keep it out of command arguments and logs. Rotate with `gwrk auth key rotate <credentialId> --expires-at <iso8601> --secret-out <new-path>`. Revoke with `gwrk auth key revoke <credentialId>`.
 
+### Generate per-org GitHub tokens
+
+Reuse the existing `gforge-esc` token by copying `/etc/gwrk/secrets/pilot-git-credential` to `/etc/gwrk/secrets/github-orgs/gforge-esc` with mode `0640` and owner `root:gwrk`. Creating `github-orgs/` disables the single-repo fallback, so install `gforge-esc` before restarting the runner.
+
+Open GitHub Settings and select Developer settings. Open Personal access tokens and then Fine-grained tokens. Generate separate fine-grained PATs for `dgonzo` and WiseCode.
+
+| File | Resource owner | Repository access | Expiration |
+|---|---|---|---|
+| `github-orgs/dgonzo` | `dgonzo` personal account | Only select repositories | 90 days |
+| `github-orgs/wisecodeai` | Exact WiseCode org slug | Only select repositories | 90 days |
+
+Match the filename to the exact lowercase owner in `git config --get remote.origin.url`. If the WiseCode org requires admin approval for fine-grained PATs, request approval before running preflight. Install the WiseCode token only on hosts authorized for WiseCode repositories.
+
+Set Account permissions to None. Set these repository permissions on each PAT.
+
+| Permission | Access | Use |
+|---|---|---|
+| Contents | read and write | Push branches and delete merged branches |
+| Pull requests | read and write | Open and update and merge PRs |
+| Issues | read and write | Post `gh pr comment` reviews and issues |
+| Checks | read-only | Poll `gh pr checks` CI status |
+| Commit statuses | read-only | Poll legacy statuses in `gh pr checks` |
+| Metadata | read-only | Required for `gh api` calls |
+
+See the [Linux runner README](https://github.com/gforge-esc/gwrk/blob/main/deploy/linux-runner/README.md) for full install commands.
+
 ### Use a hosted credential
 
 Keep the delivered file at mode `0600` and owned by your user. Check hosted readiness without exposing the key:
