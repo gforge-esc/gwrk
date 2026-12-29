@@ -107,6 +107,16 @@ export function requiredAccessForSlackCommand(
     if (!subarg || ["list", "check", "show"].includes(subarg)) return "read";
     return "maintain";
   }
+  if (subcommand === "plan") {
+    if (subarg === "sync") return "operate";
+    if (
+      !subarg ||
+      ["status", "next", "waves", "critical", "verify"].includes(subarg)
+    ) {
+      return "read";
+    }
+    return "maintain";
+  }
   if (
     ["status", "logs", "effort", "pulse", "home", "help"].includes(subcommand)
   ) {

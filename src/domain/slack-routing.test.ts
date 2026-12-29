@@ -367,6 +367,15 @@ describe("FR-002 / TR-002: Pure Slack command routing and role authorization", (
     expect(requiredAccessForSlackCommand("adr", "list")).toBe("read");
     expect(requiredAccessForSlackCommand("adr", "check")).toBe("read");
 
+    expect(requiredAccessForSlackCommand("plan")).toBe("read");
+    expect(requiredAccessForSlackCommand("plan", "status")).toBe("read");
+    expect(requiredAccessForSlackCommand("plan", "next")).toBe("read");
+    expect(requiredAccessForSlackCommand("plan", "waves")).toBe("read");
+    expect(requiredAccessForSlackCommand("plan", "critical")).toBe("read");
+    expect(requiredAccessForSlackCommand("plan", "verify")).toBe("read");
+    expect(requiredAccessForSlackCommand("plan", "sync")).toBe("operate");
+    expect(requiredAccessForSlackCommand("plan", "unknown")).toBe("maintain");
+
     expect(requiredAccessForSlackCommand("dispatch")).toBe("operate");
     expect(requiredAccessForSlackCommand("ship")).toBe("operate");
     expect(requiredAccessForSlackCommand("pause")).toBe("operate");
