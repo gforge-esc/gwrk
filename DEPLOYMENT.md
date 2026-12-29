@@ -31,7 +31,7 @@ pnpm exec biome format --write src/server/routes/portal-html.ts
 4. Run `pnpm build` and `pnpm lint`. Also run `node dist/cli.js define adr --check`.
 5. Run `pnpm vitest run tests/linux-runner/bundle-and-live-record.test.ts` when runner docs or scripts change.
 6. Confirm EC2 instance ID `i-0dd947edd9281683f` matches in `scripts/release/deploy-client.py` and `deploy/blue-green/aws/bootstrap.json`. Confirm AWS IAM policy `FixedReleaseHandoff` targets that same instance.
-7. Confirm executable `/usr/local/libexec/gwrk-deploy` is installed on `i-0dd947edd9281683f`.
+7. Confirm executable `/usr/local/libexec/gwrk-deploy` is installed on `i-0dd947edd9281683f`. Confirm `gwrk:gwrk` owns `/run/gwrk` with mode `0750` via `RuntimeDirectory=gwrk gwrk/@SLOT@` or `/etc/tmpfiles.d/gwrk.conf`.
 8. Confirm required secret files and migrations are documented and provisioned before service restart. Keep `/etc/gwrk/secrets/github-orgs/<org>` populated with mode `0640` and owner `root:gwrk` before enabling per-org mode.
 
 ## Cutting a release
