@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.6.0-beta.24](https://github.com/gforge-esc/gwrk/compare/cli-v1.6.0-beta.23...cli-v1.6.0-beta.24) (2026-12-29)
+
+
+### Features
+
+* integrate server Build Plan auto-sync, ontology-aligned status, and Slack /gwrk plan ([b74c1e9](https://github.com/gforge-esc/gwrk/commit/b74c1e9bb5e4a63480281ac564cd511bc2cdbc8a))
+
 ## [1.6.0-beta.23](https://github.com/gforge-esc/gwrk/compare/cli-v1.6.0-beta.22...cli-v1.6.0-beta.23) (2026-12-29)
 
 
