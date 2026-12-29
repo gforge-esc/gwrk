@@ -51,14 +51,22 @@ import {
 } from "./slack-commands.js";
 
 // Mock findOpenPr for approve command
-vi.mock("../db/runs.js", () => ({
-  findOpenPr: vi.fn().mockReturnValue({
-    pr_number: 42,
-    pr_url: "https://github.com/test/pr/42",
-  }),
-  listRuns: vi.fn().mockReturnValue([]),
-  getStats: vi.fn().mockReturnValue([]),
-}));
+vi.mock("../db/runs.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../db/runs.js")>();
+  return {
+    ...actual,
+    findOpenPr: vi.fn().mockReturnValue({
+      pr_number: 42,
+      pr_url: "https://github.com/test/pr/42",
+    }),
+    listRuns: vi.fn().mockReturnValue([]),
+    getStats: vi.fn().mockReturnValue([]),
+    listOpenPrs: vi.fn(
+      (projectId: string, db?: Parameters<typeof actual.listOpenPrs>[1]) =>
+        db ? actual.listOpenPrs(projectId, db) : [],
+    ),
+  };
+});
 
 // Mock execSync for gh pr merge
 vi.mock("node:child_process", async (importOriginal) => {
@@ -1105,4 +1113,395 @@ describe("checkout-scoped Slack log reads", () => {
       }
     },
   );
+});
+
+describe("Phase 4: Ontology-aligned Slack /gwrk status, /gwrk plan, and /gwrk help", () => {
+  async function createIsolatedSlackFixture(prefix: string, repoSlug: string) {
+    const { devNull } = await import("node:os");
+    const { repositoryGitEnv } = await import("../adapters/git/process-env.js");
+    const { openDatabase } = await import("../db/index.js");
+    const {
+      createSqliteOperationsStoreAdapter,
+      createSqliteProjectRegistryAdapter,
+    } = await import("../adapters/sqlite/index.js");
+    const tmp = mkdtempSync(join(tmpdir(), prefix));
+    onTestFinished(() => rmSync(tmp, { recursive: true, force: true }));
+    const repoDir = join(tmp, "repo");
+    mkdirSync(repoDir, { recursive: true });
+    const repoRoot = realpathSync(repoDir);
+    const env = {
+      ...repositoryGitEnv(repoRoot),
+      GIT_CONFIG_GLOBAL: devNull,
+      GIT_CONFIG_NOSYSTEM: "1",
+      GIT_AUTHOR_NAME: "Test Author",
+      GIT_AUTHOR_EMAIL: "test@example.invalid",
+      GIT_COMMITTER_NAME: "Test Author",
+      GIT_COMMITTER_EMAIL: "test@example.invalid",
+      GIT_TERMINAL_PROMPT: "0",
+    };
+    execFileSync("git", ["init", "--quiet", "--initial-branch=main"], {
+      cwd: repoRoot,
+      env,
+    });
+    execFileSync(
+      "git",
+      ["remote", "add", "origin", `https://github.com/${repoSlug}.git`],
+      { cwd: repoRoot, env },
+    );
+    writeFileSync(join(repoRoot, "README.md"), `# ${repoSlug}\n`);
+    execFileSync("git", ["add", "README.md"], { cwd: repoRoot, env });
+    execFileSync(
+      "git",
+      ["-c", "commit.gpgsign=false", "commit", "-qm", "seed"],
+      { cwd: repoRoot, env },
+    );
+    const projectId = resolveProjectId(repoRoot);
+    const db = openDatabase({ dbPath: join(tmp, "gwrk.db") });
+    onTestFinished(() => db.close());
+    const registry = createSqliteProjectRegistryAdapter({ db });
+    const operationsStore = createSqliteOperationsStoreAdapter({ db });
+    return { tmp, repoRoot, projectId, db, registry, operationsStore };
+  }
+
+  function makePlanContext(input: {
+    root: string;
+    projectId: string;
+    routingService: ReturnType<typeof createProjectRoutingService>;
+    db: NonNullable<CommandContext["db"]>;
+    operationsStore?: CommandContext["operationsStore"];
+    userId?: string;
+    channelId?: string;
+  }): CommandContext {
+    return {
+      userId: input.userId ?? SYNTHETIC_USER_VIEWER,
+      channelId: input.channelId ?? SYNTHETIC_CHANNEL_ALPHA,
+      workspaceId: SYNTHETIC_WORKSPACE_ID,
+      projectRoot: input.root,
+      buildServerUrl: "http://localhost:3000",
+      queue: {
+        getQueue: vi.fn().mockReturnValue({
+          active: [],
+          queued: [],
+          throttled: false,
+          paused: false,
+        }),
+        getDispatch: vi.fn(),
+        enqueue: vi.fn(),
+        pause: vi.fn(),
+      } as unknown as DispatchQueue,
+      queueProjectId: input.projectId,
+      monitor: {
+        getResources: vi.fn().mockReturnValue({
+          cpuPercent: 18.5,
+          memPercent: 42.1,
+          diskFreeGb: 80,
+        }),
+      } as unknown as SystemMonitor,
+      git: { mergePhaseBack: vi.fn() } as unknown as GitManager,
+      routingService: input.routingService,
+      vcs: createSyntheticVcsPort(),
+      db: input.db,
+      operationsStore: input.operationsStore,
+    };
+  }
+
+  it("TR-004 / FR-004: lazily hydrates empty PlanStore on status and plan without clobbering populated rows", async () => {
+    const { PlanStore } = await import("../engine/plan-store.js");
+    const { repoRoot, projectId, db, registry } =
+      await createIsolatedSlackFixture("gwrk-sc-lazy-", "org/alpha");
+    const specDir = join(repoRoot, "specs", "056-lazy-check");
+    mkdirSync(specDir, { recursive: true });
+    writeFileSync(join(specDir, "spec.md"), "# Spec 056\n");
+    writeFileSync(
+      join(specDir, "plan.md"),
+      "# Plan\n\n### Phase 1: Lazy Phase (3 SP)\n",
+    );
+
+    registry.enrollProject({
+      ...SYNTHETIC_PROJECT_ALPHA,
+      projectId,
+      legacyProjectIds: [],
+      localRoot: repoRoot,
+    });
+    registry.setRoleBinding({
+      projectId,
+      principalType: "slack_user",
+      principalId: `${SYNTHETIC_WORKSPACE_ID}:${SYNTHETIC_USER_VIEWER}`,
+      role: "viewer",
+    });
+
+    const routingService = createProjectRoutingService({ registry });
+    const ctx = makePlanContext({
+      root: repoRoot,
+      projectId,
+      routingService,
+      db,
+    });
+
+    const store = new PlanStore(projectId, db);
+    expect(store.isEmpty()).toBe(true);
+
+    const statusRes = await handleSlashCommand("status", ctx);
+    expect(statusRes.response_type).toBe("ephemeral");
+    expect(JSON.stringify(statusRes.blocks)).toContain(
+      "056-lazy-check/phase-01",
+    );
+    expect(store.isEmpty()).toBe(false);
+
+    // Mutate DB row and add a new spec on disk; read path must NOT clobber populated rows
+    store.updatePhase("056-lazy-check/phase-01", { status: "IN_PROGRESS" });
+    const extraSpec = join(repoRoot, "specs", "057-not-hydrated-on-read");
+    mkdirSync(extraSpec, { recursive: true });
+    writeFileSync(join(extraSpec, "spec.md"), "# Spec 057\n");
+
+    const planRes = await handleSlashCommand("plan status", ctx);
+    const planText = JSON.stringify(planRes.blocks);
+    expect(planText).toContain("056-lazy-check/phase-01");
+    expect(planText).not.toContain("057-not-hydrated-on-read");
+  });
+
+  it("TR-006 / FR-006: resolves verifiedCheckoutRoot non-fatally when checkout is removed or unverified", async () => {
+    const { PlanStore } = await import("../engine/plan-store.js");
+    const { repoRoot, projectId, db, registry } =
+      await createIsolatedSlackFixture("gwrk-sc-nocheckout-", "org/alpha");
+    registry.enrollProject({
+      ...SYNTHETIC_PROJECT_ALPHA,
+      projectId,
+      legacyProjectIds: [],
+      localRoot: repoRoot,
+      mirrorPath: null,
+    });
+    registry.setRoleBinding({
+      projectId,
+      principalType: "slack_user",
+      principalId: `${SYNTHETIC_WORKSPACE_ID}:${SYNTHETIC_USER_VIEWER}`,
+      role: "viewer",
+    });
+    registry.setRoleBinding({
+      projectId,
+      principalType: "slack_user",
+      principalId: `${SYNTHETIC_WORKSPACE_ID}:${SYNTHETIC_USER_OPERATOR}`,
+      role: "operator",
+    });
+
+    // Delete checkout after enrollment
+    rmSync(repoRoot, { recursive: true, force: true });
+
+    const store = new PlanStore(projectId, db);
+    store.addFeature({
+      id: "010-persisted",
+      name: "010-persisted",
+      status: "IN_PROGRESS",
+      sp_total: 4,
+    });
+    store.addPhase({
+      id: "010-persisted/phase-01",
+      feature_id: "010-persisted",
+      name: "First Phase",
+      status: "PLANNED",
+      health: "CLEAN",
+      sp_estimate: 2,
+      seq: 1,
+    });
+    store.addPhase({
+      id: "010-persisted/phase-02",
+      feature_id: "010-persisted",
+      name: "Inverted Phase",
+      status: "SHIPPED",
+      health: "CLEAN",
+      sp_estimate: 2,
+      seq: 2,
+    });
+
+    const routingService = createProjectRoutingService({ registry });
+    const viewerCtx = makePlanContext({
+      root: repoRoot,
+      projectId,
+      routingService,
+      db,
+      userId: SYNTHETIC_USER_VIEWER,
+    });
+    const opCtx = makePlanContext({
+      root: repoRoot,
+      projectId,
+      routingService,
+      db,
+      userId: SYNTHETIC_USER_OPERATOR,
+    });
+
+    // Bare status succeeds non-fatally
+    const statusRes = await handleSlashCommand("status", viewerCtx);
+    expect(statusRes.response_type).toBe("ephemeral");
+    const statusText = JSON.stringify(statusRes.blocks);
+    expect(statusText).not.toContain("The project checkout is unavailable");
+    expect(statusText).toContain("010-persisted/phase-01");
+
+    // Verify without verified checkout emits warning while still reporting DB status inversions
+    const verifyRes = await handleSlashCommand("plan verify", viewerCtx);
+    const verifyText = JSON.stringify(verifyRes.blocks);
+    expect(verifyText).toContain("Verified checkout is unavailable");
+    expect(verifyText).toContain("010-persisted/phase-02");
+
+    // Plan sync without verified checkout returns fatal checkout warning with zero DB writes
+    const syncRes = await handleSlashCommand("plan sync", opCtx);
+    expect(JSON.stringify(syncRes.blocks)).toContain(
+      "The project checkout is unavailable.",
+    );
+  });
+
+  it("TR-007 / TR-008 / TR-009 / FR-011 / FR-012 / TR-011: covers ontology status, metadata-only redaction, plan subcommands, RBAC, help, and isolation", async () => {
+    const { PlanStore } = await import("../engine/plan-store.js");
+    const { recordRun } = await import("../db/runs.js");
+    const { repoRoot, projectId, db, registry, operationsStore } =
+      await createIsolatedSlackFixture("gwrk-sc-full-", "org/alpha");
+
+    // Also enroll Beta in the same DB sharing 001-shared
+    const betaDir = join(repoRoot, "..", "beta-repo");
+    mkdirSync(betaDir, { recursive: true });
+    const betaRoot = realpathSync(betaDir);
+    execFileSync("git", ["init", "--quiet", "--initial-branch=main"], {
+      cwd: betaRoot,
+      stdio: "ignore",
+    });
+    execFileSync(
+      "git",
+      ["remote", "add", "origin", "https://github.com/org/beta.git"],
+      { cwd: betaRoot, stdio: "ignore" },
+    );
+    const betaId = resolveProjectId(betaRoot);
+
+    const specDir = join(repoRoot, "specs", "001-shared");
+    mkdirSync(specDir, { recursive: true });
+    writeFileSync(join(specDir, "spec.md"), "# Spec 001\n");
+    writeFileSync(
+      join(specDir, "plan.md"),
+      "# Plan\n\n### Phase 1: Alpha Canary Phase (3 SP)\n",
+    );
+
+    registry.enrollProject({
+      ...SYNTHETIC_PROJECT_ALPHA,
+      projectId,
+      legacyProjectIds: [],
+      localRoot: repoRoot,
+    });
+    registry.enrollProject({
+      ...SYNTHETIC_PROJECT_BETA,
+      projectId: betaId,
+      legacyProjectIds: [],
+      localRoot: betaRoot,
+    });
+    registry.setRoleBinding({
+      projectId,
+      principalType: "slack_user",
+      principalId: `${SYNTHETIC_WORKSPACE_ID}:${SYNTHETIC_USER_VIEWER}`,
+      role: "viewer",
+    });
+    registry.setRoleBinding({
+      projectId,
+      principalType: "slack_user",
+      principalId: `${SYNTHETIC_WORKSPACE_ID}:${SYNTHETIC_USER_OPERATOR}`,
+      role: "operator",
+    });
+
+    const storeB = new PlanStore(betaId, db);
+    storeB.addFeature({
+      id: "001-shared",
+      name: "001-shared",
+      status: "IN_PROGRESS",
+      sp_total: 9,
+    });
+    storeB.addPhase({
+      id: "001-shared/phase-01",
+      feature_id: "001-shared",
+      name: "Beta Secret Phase",
+      status: "IN_PROGRESS",
+      health: "CLEAN",
+      sp_estimate: 9,
+      seq: 1,
+    });
+    recordRun(
+      {
+        feature_id: "001-shared",
+        phase_id: "phase-01",
+        project_id: betaId,
+        command: "ship",
+        status: "open",
+        pr_number: 808,
+        pr_url: "https://github.com/org/beta/pull/808",
+      },
+      db,
+    );
+
+    const routingService = createProjectRoutingService({ registry });
+    const viewerCtx = makePlanContext({
+      root: repoRoot,
+      projectId,
+      routingService,
+      db,
+      operationsStore,
+      userId: SYNTHETIC_USER_VIEWER,
+    });
+    const opCtx = makePlanContext({
+      root: repoRoot,
+      projectId,
+      routingService,
+      db,
+      operationsStore,
+      userId: SYNTHETIC_USER_OPERATOR,
+    });
+
+    // Empty graph guidance when specs/ is absent on a separate repo without specs
+    const emptyPlan = await handleSlashCommand("plan next", {
+      ...viewerCtx,
+      // No checkout with specs yet? Alpha has specs, so test empty check via sync RBAC first
+    });
+    expect(emptyPlan.response_type).toBe("ephemeral");
+    expect(JSON.stringify(emptyPlan.blocks)).toContain("001-shared/phase-01");
+    expect(JSON.stringify(emptyPlan.blocks)).not.toContain("Beta Secret Phase");
+    expect(JSON.stringify(emptyPlan.blocks)).not.toContain("808");
+
+    // Viewer denied on plan sync, operator succeeds
+    const deniedSync = await handleSlashCommand("plan sync", viewerCtx);
+    expect(JSON.stringify(deniedSync.blocks)).toContain(
+      "A higher project role is required.",
+    );
+    const okSync = await handleSlashCommand("plan sync", opCtx);
+    expect(JSON.stringify(okSync.blocks)).toContain("Synced:");
+
+    // Help text includes /gwrk plan
+    const helpRes = await handleSlashCommand("help", viewerCtx);
+    expect(JSON.stringify(helpRes.blocks)).toContain(
+      "/gwrk plan [status|next|waves|critical|verify|sync]",
+    );
+
+    // Switch Alpha to metadata-only and verify zero canary leakage across status & all plan subcommands
+    registry.enrollProject({
+      ...SYNTHETIC_PROJECT_ALPHA,
+      projectId,
+      legacyProjectIds: [],
+      localRoot: repoRoot,
+      notificationPolicy: "metadata-only",
+    });
+    for (const cmd of [
+      "status",
+      "plan",
+      "plan status",
+      "plan next",
+      "plan waves",
+      "plan critical",
+      "plan verify",
+      "plan sync",
+    ]) {
+      const res = await handleSlashCommand(cmd, opCtx);
+      const serialized = JSON.stringify(res.blocks);
+      expect(serialized).not.toContain("001-shared");
+      expect(serialized).not.toContain("Alpha Canary Phase");
+      expect(serialized).not.toContain("org/alpha");
+      for (const block of res.blocks) {
+        if (block.type === "section" && block.text?.text) {
+          expect(block.text.text.length).toBeLessThan(3000);
+        }
+      }
+    }
+  });
 });

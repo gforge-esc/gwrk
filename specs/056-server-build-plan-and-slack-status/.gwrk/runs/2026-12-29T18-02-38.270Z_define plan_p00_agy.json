@@ -1,0 +1,21 @@
+{
+  "runId": "2026-12-29T18:02:38.270Z_define_p00",
+  "feature": "056-server-build-plan-and-slack-status",
+  "phase": "p00",
+  "command": "define plan",
+  "agent": "agy",
+  "model": "unknown",
+  "startedAt": "2026-12-29T18:02:38.270Z",
+  "finishedAt": "2026-12-29T18:05:59.553Z",
+  "durationS": 201,
+  "exitCode": 0,
+  "attempt": 1,
+  "filesChanged": 4,
+  "linesAdded": 732,
+  "linesDeleted": 0,
+  "gitCommit": "92c2d5c9c95a242b4206dca1ee9331b35f593d49",
+  "gitBranch": "feat/056-define",
+  "digest": [],
+  "requestedModel": "unknown",
+  "observedModel": "unknown"
+}

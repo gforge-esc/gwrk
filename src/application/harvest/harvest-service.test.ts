@@ -1878,3 +1878,86 @@ it.each([false, true])(
     });
   },
 );
+
+describe("FR-003: post-harvest PlanStore sync via HarvestExecutionPort", () => {
+  it("FR-003: syncs PlanStore after successful merged harvest", async () => {
+    const harness = createHarness();
+    const syncPlanFromTrunk = vi.fn().mockResolvedValue(undefined);
+    harness.executor.syncPlanFromTrunk = syncPlanFromTrunk;
+
+    const intake = await harness.service.ingestWebhook({
+      deliveryId: "del-056-merged-sync",
+      eventType: "pull_request",
+      ...signWebhook(prWebhookPayload({ merged: true })),
+      webhookSecret: SECRET,
+    });
+    expect(intake.accepted).toBe(true);
+
+    const summaries = await harness.service.resumeIncomplete("runner-056");
+    expect(summaries).toHaveLength(1);
+    expect(summaries[0].status).toBe("completed");
+    expect(syncPlanFromTrunk).toHaveBeenCalledWith({
+      projectRoot: alphaProject.localRoot,
+      projectId: alphaProject.projectId,
+      trunkBranch: alphaProject.trunkBranch,
+    });
+  });
+
+  it("FR-003: skips syncPlanFromTrunk on closed_unmerged and gate_failed", async () => {
+    const harness = createHarness();
+    const syncMock = vi.fn().mockResolvedValue(undefined);
+    harness.executor.syncPlanFromTrunk = syncMock;
+
+    const closedIntake = await harness.service.ingestWebhook({
+      deliveryId: "del-056-closed",
+      eventType: "pull_request",
+      ...signWebhook(prWebhookPayload({ merged: false })),
+      webhookSecret: SECRET,
+    });
+    expect(closedIntake.accepted).toBe(true);
+    const closedSummaries =
+      await harness.service.resumeIncomplete("runner-056-closed");
+    expect(closedSummaries[0].status).toBe("closed_unmerged");
+    expect(syncMock).not.toHaveBeenCalled();
+
+    vi.mocked(harness.executor.verifyGatesAtCheckout).mockResolvedValueOnce({
+      passed: 0,
+      failed: 1,
+      total: 1,
+      failedTaskIds: ["T001"],
+    });
+    const failedIntake = await harness.service.ingestWebhook({
+      deliveryId: "del-056-gate-failed",
+      eventType: "pull_request",
+      ...signWebhook(prWebhookPayload({ merged: true, prNumber: 99 })),
+      webhookSecret: SECRET,
+    });
+    expect(failedIntake.accepted).toBe(true);
+    const failedSummaries = await harness.service.resumeIncomplete(
+      "runner-056-gatefail",
+    );
+    expect(failedSummaries[0].status).toBe("gate_failed");
+    expect(syncMock).not.toHaveBeenCalled();
+  });
+
+  it("FR-003: preserves receipts and delivery when syncPlanFromTrunk throws", async () => {
+    const harness = createHarness();
+    const syncPlanFromTrunk = vi
+      .fn()
+      .mockRejectedValueOnce(new Error("non-fatal plan sync error"));
+    harness.executor.syncPlanFromTrunk = syncPlanFromTrunk;
+
+    await harness.service.ingestWebhook({
+      deliveryId: "del-056-sync-error",
+      eventType: "pull_request",
+      ...signWebhook(prWebhookPayload({ merged: true })),
+      webhookSecret: SECRET,
+    });
+
+    const summaries = await harness.service.resumeIncomplete("runner-056-err");
+    expect(summaries[0].status).toBe("completed");
+    expect(syncPlanFromTrunk).toHaveBeenCalledTimes(1);
+    expect(harness.notify).toHaveBeenCalledTimes(1);
+    expect(harness.vcs.deleteRemoteBranchAtTip).toHaveBeenCalledTimes(1);
+  });
+});

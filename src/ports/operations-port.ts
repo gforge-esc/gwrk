@@ -158,6 +158,11 @@ export interface HarvestExecutionPort {
     phaseId: string;
     completedAt: string;
   }): Promise<void> | void;
+  syncPlanFromTrunk?(input: {
+    projectRoot: string;
+    projectId: string;
+    trunkBranch: string;
+  }): Promise<void> | void;
 }
 
 interface OperationLeaseRequest {

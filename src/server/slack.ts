@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { App } from "@slack/bolt";
+import type Database from "better-sqlite3";
 import { logCliOutput, warnCli } from "../adapters/cli/output-scope.js";
 import { createGitVcsAdapter } from "../adapters/git/index.js";
 import { createSlackNotificationAdapter } from "../adapters/notifications/index.js";
@@ -12,6 +13,7 @@ import {
   createProjectRoutingService,
 } from "../application/project-routing/index.js";
 import { parseProjectSelector } from "../domain/slack-routing.js";
+import type { OperationsStorePort } from "../ports/operations-port.js";
 import type { ProjectRegistryPort } from "../ports/store-port.js";
 import type { VcsProjectPort } from "../ports/vcs-port.js";
 import type { GwrkConfig } from "../utils/config.js";
@@ -70,6 +72,9 @@ export async function startSlackApp(deps: {
   registry?: ProjectRegistryPort;
   routingService?: ProjectRoutingService;
   vcs?: VcsProjectPort;
+  db?: Database.Database;
+  operationsStore?: Pick<OperationsStorePort, "getOperationsStatus"> &
+    Partial<Pick<OperationsStorePort, "getHarvestCursor">>;
 }) {
   const slackApp = getSlackApp();
   if (slackApp) {
@@ -111,6 +116,8 @@ export async function startSlackApp(deps: {
       git: deps.git,
       routingService,
       vcs,
+      db: deps.db,
+      operationsStore: deps.operationsStore,
     };
 
     // Register slash command /gwrk with per-event context resolution

@@ -1024,6 +1024,34 @@ export function createDurableHarvestService(
           }
         }
       }
+
+      if (
+        !fenced &&
+        phaseIds.length > 0 &&
+        phaseIds.every((phaseKey) => {
+          const syncR = receiptFor(phaseKey, "git_sync");
+          const gateR = receiptFor(phaseKey, "gate_verify");
+          const learnR = receiptFor(phaseKey, "learning_record");
+          return (
+            syncR !== undefined &&
+            isStageComplete(syncR) &&
+            gateR !== undefined &&
+            isStageComplete(gateR) &&
+            learnR !== undefined &&
+            isStageComplete(learnR)
+          );
+        })
+      ) {
+        try {
+          await executor.syncPlanFromTrunk?.({
+            projectRoot,
+            projectId: operation.projectId,
+            trunkBranch: operation.trunkBranch,
+          });
+        } catch {
+          // Non-fatal: never revert harvest receipts or block delivery/cleanup.
+        }
+      }
     } finally {
       if (heartbeat) {
         clearInterval(heartbeat);

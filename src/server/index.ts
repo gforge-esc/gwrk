@@ -983,10 +983,11 @@ async function startLockedServer(
       : undefined;
 
     const statusRouteOptions =
-      routeAuthOptions || operationsStore
+      routeAuthOptions || operationsStore || sharedDb
         ? {
             ...routeAuthOptions,
             ...(operationsStore ? { operationsStore, clock } : {}),
+            ...(sharedDb ? { db: sharedDb } : {}),
             ...(!routeAuthOptions && localDefaultProjectId
               ? { localDefaultProjectId }
               : {}),
@@ -1151,7 +1152,7 @@ async function startLockedServer(
             }
           });
         }
-        await startSlackApp({
+        const slackDeps = {
           queue,
           monitor,
           sandbox,
@@ -1163,7 +1164,10 @@ async function startLockedServer(
           ...(registry ? { registry } : {}),
           ...(routingService ? { routingService } : {}),
           ...(options.vcs || activeRegistry ? { vcs } : {}),
-        });
+          ...(sharedDb ? { db: sharedDb } : {}),
+          ...(operationsStore ? { operationsStore } : {}),
+        };
+        await startSlackApp(slackDeps);
       }
 
       stopTelegram = await startTelegramBot({

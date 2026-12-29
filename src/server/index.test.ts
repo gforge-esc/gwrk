@@ -17,6 +17,7 @@ import {
 import { openDatabase } from "../db/index.js";
 import { computeProjectId } from "../domain/project-id.js";
 import type { EnrolledProject } from "../domain/project-registry.js";
+import { PlanStore } from "../engine/plan-store.js";
 import type { WorkerExecutionPort } from "../ports/operations-port.js";
 import type { GwrkConfig } from "../utils/config.js";
 import { DispatchQueue } from "./dispatch.js";
@@ -377,6 +378,125 @@ describe("server bootstrap", () => {
         expect(healthRes.statusCode).toBe(200);
         expect(healthRes.json().outbox).toBeDefined();
         expect(healthRes.json().harvest).toBeDefined();
+      } finally {
+        await server.close();
+      }
+    } finally {
+      db.close();
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it("TR-012 / FR-013: wires sharedDb into statusRoutes and passes db and operationsStore to startSlackApp", async () => {
+    const tmpDir = fs.realpathSync(
+      fs.mkdtempSync(path.join(os.tmpdir(), "gwrk-server-wire-")),
+    );
+    const repoDir = path.join(tmpDir, "repo");
+    fs.mkdirSync(repoDir, { recursive: true });
+    const gitEnv = {
+      ...repositoryGitEnv(repoDir),
+      GIT_CONFIG_GLOBAL: os.devNull,
+      GIT_CONFIG_NOSYSTEM: "1",
+      GIT_TERMINAL_PROMPT: "0",
+    };
+    execFileSync("git", ["init", "--quiet", "--initial-branch=main"], {
+      cwd: repoDir,
+      env: gitEnv,
+    });
+    execFileSync(
+      "git",
+      ["remote", "add", "origin", "https://github.com/org/wired-index.git"],
+      { cwd: repoDir, env: gitEnv },
+    );
+
+    const db = openDatabase({ dbPath: path.join(tmpDir, "gwrk.db") });
+    vi.spyOn(HarvestWatcher.prototype, "start").mockImplementation(() => {});
+    vi.spyOn(SystemMonitor.prototype, "isThrottled").mockReturnValue(false);
+
+    try {
+      const registry = createSqliteProjectRegistryAdapter({ db });
+      const ops = createSqliteOperationsStoreAdapter({ db });
+      const projectId = computeProjectId({
+        projectRoot: repoDir,
+        remoteOriginUrl: "https://github.com/org/wired-index.git",
+        gitCommonDir: path.join(repoDir, ".git"),
+      });
+      registry.enrollProject({
+        projectId,
+        slug: "wired-index",
+        name: "Wired Index",
+        repoSlug: "org/wired-index",
+        trunkBranch: "main",
+        localRoot: repoDir,
+        mirrorPath: null,
+        runnerPolicy: { allowedKinds: ["local"] },
+        slack: {
+          workspaceId: "T_WIRE_IDX",
+          channelId: "C_WIRE_IDX",
+          sharedChannel: false,
+        },
+        legacyProjectIds: [],
+        createdAt: "2026-12-29T00:00:00.000Z",
+        updatedAt: "2026-12-29T00:00:00.000Z",
+      });
+
+      const store = new PlanStore(projectId, db);
+      store.addFeature({
+        id: "056-wired-index",
+        name: "056-wired-index",
+        status: "DEFINED",
+        sp_total: 4,
+      });
+      store.addPhase({
+        id: "056-wired-index/phase-01",
+        feature_id: "056-wired-index",
+        name: "Wired Index Phase",
+        status: "PLANNED",
+        health: "CLEAN",
+        sp_estimate: 4,
+        seq: 1,
+      });
+      ops.saveHarvestCursor({
+        projectId,
+        lastPolledAt: "2026-12-29T12:00:00.000Z",
+        lastTerminalAt: "2026-12-29T11:55:00.000Z",
+        lastPrNumber: 56,
+        lastError: null,
+      });
+
+      const server = await startServer(mockConfig, {
+        handleSignals: false,
+        projectRoot: tmpDir,
+        ledger: { db, projectId },
+        registry,
+        operationsStore: ops,
+        heartbeatIntervalMs: null,
+      });
+
+      try {
+        const statusRes = await server.inject({
+          method: "GET",
+          url: `/api/status?projectId=${projectId}`,
+        });
+        expect(statusRes.statusCode).toBe(200);
+        const body = statusRes.json();
+        expect(body.plan).toBeDefined();
+        expect(body.plan.readyQueue).toEqual([
+          expect.objectContaining({ id: "056-wired-index/phase-01" }),
+        ]);
+        expect(body.harvestCursor).toEqual({
+          lastPolledAt: "2026-12-29T12:00:00.000Z",
+          lastTerminalAt: "2026-12-29T11:55:00.000Z",
+          lastPrNumber: 56,
+          lastError: null,
+        });
+
+        expect(startSlackApp).toHaveBeenCalledWith(
+          expect.objectContaining({
+            db,
+            operationsStore: ops,
+          }),
+        );
       } finally {
         await server.close();
       }
