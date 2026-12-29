@@ -121,33 +121,37 @@
           "id": "T010",
           "title": "Modify types.ts",
           "description": "MODIFY src/server/types.ts. Add `PlanLifecycleCounts`, `PlanPhaseSummary`, `PlanStatusInversion`, `PlanStatusSummary`, `HarvestCursorSummary`, and optional `plan` and `harvestCursor` fields on `SystemStatus`",
-          "status": "open",
+          "status": "completed",
           "gateScript": "pnpm build\npnpm exec vitest run src/server/routes/status.test.ts src/server/index.test.ts src/architecture.test.ts",
-          "sp": 1
+          "sp": 1,
+          "completedAt": "2026-12-29T19:21:00.000Z"
         },
         {
           "id": "T011",
           "title": "Modify runs.ts",
           "description": "MODIFY src/db/runs.ts. Add project-scoped `listOpenPrs(projectId, db?)` returning active unmerged phase PRs for the authorized project scope",
-          "status": "open",
+          "status": "completed",
           "gateScript": "pnpm build\npnpm exec vitest run src/server/routes/status.test.ts src/server/index.test.ts src/architecture.test.ts",
-          "sp": 1
+          "sp": 1,
+          "completedAt": "2026-12-29T19:21:00.000Z"
         },
         {
           "id": "T012",
           "title": "Modify status.ts",
           "description": "MODIFY src/server/routes/status.ts. Accept optional `db`, `verifiedCheckoutRoot`, and `getHarvestCursor`; lazily hydrate empty `PlanStore`; populate project-scoped `plan` summary and `harvestCursor` with cycle-safe fallback while preserving legacy fields and `401`/`403`/`404` checks. Tests: src/server/routes/status.test.ts",
-          "status": "open",
+          "status": "completed",
           "gateScript": "pnpm build\npnpm exec vitest run src/server/routes/status.test.ts src/server/index.test.ts src/architecture.test.ts",
-          "sp": 1
+          "sp": 1,
+          "completedAt": "2026-12-29T19:21:00.000Z"
         },
         {
           "id": "T013",
           "title": "Modify index.ts",
           "description": "MODIFY src/server/index.ts. Pass `sharedDb` to `statusRoutes` and pass `db: sharedDb` and `operationsStore` to `startSlackApp`. Tests: src/server/index.test.ts",
-          "status": "open",
+          "status": "completed",
           "gateScript": "pnpm build\npnpm exec vitest run src/server/routes/status.test.ts src/server/index.test.ts src/architecture.test.ts",
-          "sp": 1
+          "sp": 1,
+          "completedAt": "2026-12-29T19:21:00.000Z"
         }
       ],
       "sp_estimate": 4,
