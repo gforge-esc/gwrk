@@ -16,7 +16,7 @@
           "id": "T001",
           "title": "Create slack-status.ts",
           "description": "NEW src/domain/slack-status.ts. Pure schemas, `clampMrkdwnLines`, ontology-ordered `/gwrk status` formatter, `/gwrk plan` subcommand formatters, and `metadata-only` redaction with zero `@slack/types`, filesystem, DB, or ambient clock imports. Tests: src/domain/slack-status.test.ts",
-          "status": "open",
+          "status": "completed",
           "gateScript": "pnpm build\npnpm exec vitest run src/domain/slack-status.test.ts src/domain/slack-routing.test.ts src/architecture.test.ts",
           "sp": 2
         },
@@ -24,7 +24,7 @@
           "id": "T002",
           "title": "Modify slack-routing.ts",
           "description": "MODIFY src/domain/slack-routing.ts. Register `plan` access classification in `requiredAccessForSlackCommand` with `read` for bare and read subcommands, `operate` for `sync`, and fail-closed `maintain` for unknown subargs. Tests: src/domain/slack-routing.test.ts",
-          "status": "open",
+          "status": "completed",
           "gateScript": "pnpm build\npnpm exec vitest run src/domain/slack-status.test.ts src/domain/slack-routing.test.ts src/architecture.test.ts",
           "sp": 1
         },
@@ -32,7 +32,7 @@
           "id": "T003",
           "title": "Modify index.ts",
           "description": "MODIFY src/domain/index.ts. Export pure Slack status and plan formatting symbols from the domain barrel",
-          "status": "open",
+          "status": "completed",
           "gateScript": "pnpm build\npnpm exec vitest run src/domain/slack-status.test.ts src/domain/slack-routing.test.ts src/architecture.test.ts",
           "sp": 1
         },
@@ -40,7 +40,7 @@
           "id": "T004",
           "title": "Modify operations-port.ts",
           "description": "MODIFY src/ports/operations-port.ts. Add optional `syncPlanFromTrunk` method signature to `HarvestExecutionPort`",
-          "status": "open",
+          "status": "completed",
           "gateScript": "pnpm build\npnpm exec vitest run src/domain/slack-status.test.ts src/domain/slack-routing.test.ts src/architecture.test.ts",
           "sp": 1
         }
