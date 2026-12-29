@@ -175,7 +175,7 @@ afterEach(() => {
   rmSync(root, { recursive: true, force: true });
 });
 
-describe.skip("FR-003 / US-002 / TR-003: Post-harvest PlanStore sync via HarvestExecutionPort", () => {
+describe("FR-003 / US-002 / TR-003: Post-harvest PlanStore sync via HarvestExecutionPort", () => {
   it("FR-003: syncs PlanStore after successful merged harvest", async () => {
     const harness = createTestHarness();
     const intake = await harness.service.ingestWebhook({

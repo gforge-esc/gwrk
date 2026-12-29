@@ -128,7 +128,7 @@ function initCommittedRepo(dir: string): string {
   return root;
 }
 
-describe.skip("FR-004 / FR-005 / FR-013: Shared server plan sync helper", () => {
+describe("FR-004 / FR-005 / FR-013: Shared server plan sync helper", () => {
   it("FR-004: lazily hydrates empty PlanStore once and does not overwrite populated rows", async () => {
     const { hydratePlanStoreIfEmpty } = await loadPlanSync();
     const tmp = mkdtempSync(join(tmpdir(), "gwrk-plan-sync-"));
