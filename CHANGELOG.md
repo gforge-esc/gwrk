@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.6.0-beta.23](https://github.com/gforge-esc/gwrk/compare/cli-v1.6.0-beta.22...cli-v1.6.0-beta.23) (2026-12-29)
+
+
+### Bug Fixes
+
+* load GitHub webhook secret on hosted runner and cap Slack phase failure blocks ([193e063](https://github.com/gforge-esc/gwrk/commit/193e063e715fe5915501000ec5c90ac838dd1a15))
+
 ## [1.6.0-beta.22](https://github.com/gforge-esc/gwrk/compare/cli-v1.6.0-beta.21...cli-v1.6.0-beta.22) (2026-12-29)
 
 
