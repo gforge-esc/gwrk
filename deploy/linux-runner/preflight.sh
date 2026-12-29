@@ -111,6 +111,9 @@ try {
   } else {
     names.push("pilot-git-credential");
   }
+  if (existsSync(join(secretsRoot, "github-webhook-secret"))) {
+    names.push("github-webhook-secret");
+  }
   if (env.GWRK_SLACK_ENABLED === "1") names.push("slack-bot-token", "slack-app-token");
   const layout = validateRunnerLayout({
     releaseRoot, stateRoot, runtimeRoot, secretsRoot,

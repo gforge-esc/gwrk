@@ -99,7 +99,13 @@ export async function postSlackMessageWithSignal(
   signal.throwIfAborted();
   if (!token) throw new Error("Slack client has no bot token.");
   const response = await slackFetch("chat.postMessage", message, token, signal);
-  if (!response.ok) throw new Error("Slack rejected the message.");
+  if (!response.ok) {
+    const detail =
+      typeof response.error === "string" && response.error.trim()
+        ? `: ${response.error.trim()}`
+        : "";
+    throw new Error(`Slack rejected the message${detail}.`);
+  }
   return response;
 }
 
