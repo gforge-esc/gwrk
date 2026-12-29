@@ -4,17 +4,25 @@
 
 import { execFileSync } from "node:child_process";
 import { createHmac } from "node:crypto";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import {
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { devNull, tmpdir } from "node:os";
 import { join } from "node:path";
 import fastify from "fastify";
 import { afterEach, describe, expect, it } from "vitest";
+import { repositoryGitEnv } from "../adapters/git/process-env.js";
 import { resolveProjectId } from "../adapters/git/project-id.js";
 import {
   createSqliteOperationsStoreAdapter,
   createSqliteProjectRegistryAdapter,
 } from "../adapters/sqlite/index.js";
 import { openDatabase } from "../db/index.js";
+import { PlanStore } from "../engine/plan-store.js";
 import type { GwrkConfig } from "../utils/config.js";
 import { githubWebhookPlugin } from "./github.js";
 
@@ -869,6 +877,455 @@ describe("FR-011 US-006 TR-013 AUTH-13: hosted webhook HMAC and replay preservat
       expect(
         db.prepare("SELECT COUNT(*) AS count FROM harvest_deliveries").get(),
       ).toEqual({ count: 1 });
+    } finally {
+      await server.close();
+      db.close();
+    }
+  });
+});
+
+describe("FR-001 / FR-013: trunk push webhook PlanStore auto-sync", () => {
+  const pushTempDirs: string[] = [];
+
+  afterEach(() => {
+    for (const dir of pushTempDirs.splice(0)) {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  function pushGitEnv(
+    cwd: string,
+    extra?: NodeJS.ProcessEnv,
+  ): NodeJS.ProcessEnv {
+    return {
+      ...repositoryGitEnv(cwd),
+      GIT_CONFIG_GLOBAL: devNull,
+      GIT_CONFIG_NOSYSTEM: "1",
+      GIT_AUTHOR_NAME: "Test Author",
+      GIT_AUTHOR_EMAIL: "test@example.invalid",
+      GIT_COMMITTER_NAME: "Test Author",
+      GIT_COMMITTER_EMAIL: "test@example.invalid",
+      GIT_TERMINAL_PROMPT: "0",
+      ...extra,
+    };
+  }
+
+  function createBareAndCheckout(
+    baseDir: string,
+    name: string,
+    repoSlug: string,
+    trunkBranch = "develop",
+  ) {
+    const bareDir = join(baseDir, `${name}-bare.git`);
+    const checkoutDir = join(baseDir, `${name}-work`);
+    const pusherDir = join(baseDir, `${name}-pusher`);
+    mkdirSync(bareDir, { recursive: true });
+    mkdirSync(checkoutDir, { recursive: true });
+    mkdirSync(pusherDir, { recursive: true });
+
+    const canonicalBare = realpathSync(bareDir);
+    execFileSync(
+      "git",
+      ["init", "--quiet", "--bare", `--initial-branch=${trunkBranch}`],
+      { cwd: canonicalBare, env: pushGitEnv(canonicalBare) },
+    );
+
+    const remoteUrl = `https://github.com/${repoSlug}.git`;
+    const insteadOf = {
+      GIT_CONFIG_COUNT: "1",
+      GIT_CONFIG_KEY_0: `url.${canonicalBare}.insteadOf`,
+      GIT_CONFIG_VALUE_0: remoteUrl,
+    };
+
+    const canonicalCheckout = realpathSync(checkoutDir);
+    execFileSync(
+      "git",
+      ["init", "--quiet", `--initial-branch=${trunkBranch}`],
+      {
+        cwd: canonicalCheckout,
+        env: pushGitEnv(canonicalCheckout),
+      },
+    );
+    execFileSync("git", ["remote", "add", "origin", remoteUrl], {
+      cwd: canonicalCheckout,
+      env: pushGitEnv(canonicalCheckout),
+    });
+    writeFileSync(join(canonicalCheckout, "README.md"), `# ${name}\n`);
+    execFileSync("git", ["add", "README.md"], {
+      cwd: canonicalCheckout,
+      env: pushGitEnv(canonicalCheckout),
+    });
+    execFileSync(
+      "git",
+      ["-c", "commit.gpgsign=false", "commit", "-qm", "seed"],
+      { cwd: canonicalCheckout, env: pushGitEnv(canonicalCheckout) },
+    );
+    execFileSync("git", ["push", "-q", "-u", "origin", trunkBranch], {
+      cwd: canonicalCheckout,
+      env: pushGitEnv(canonicalCheckout, insteadOf),
+    });
+
+    const canonicalPusher = realpathSync(pusherDir);
+    execFileSync(
+      "git",
+      ["clone", "-q", "--branch", trunkBranch, canonicalBare, canonicalPusher],
+      { cwd: baseDir, env: pushGitEnv(baseDir) },
+    );
+
+    const pushFeature = (featureId: string, phaseTitle: string, sp: number) => {
+      const featureDir = join(canonicalPusher, "specs", featureId);
+      mkdirSync(featureDir, { recursive: true });
+      writeFileSync(join(featureDir, "spec.md"), `# Spec ${featureId}\n`);
+      writeFileSync(
+        join(featureDir, "plan.md"),
+        `# Plan ${featureId}\n\n### Phase 1: ${phaseTitle} (${sp} SP)\n`,
+      );
+      execFileSync("git", ["add", "specs"], {
+        cwd: canonicalPusher,
+        env: pushGitEnv(canonicalPusher),
+      });
+      execFileSync(
+        "git",
+        ["-c", "commit.gpgsign=false", "commit", "-qm", `add ${featureId}`],
+        { cwd: canonicalPusher, env: pushGitEnv(canonicalPusher) },
+      );
+      execFileSync("git", ["push", "-q", "origin", trunkBranch], {
+        cwd: canonicalPusher,
+        env: pushGitEnv(canonicalPusher),
+      });
+    };
+
+    return {
+      bareDir: canonicalBare,
+      checkoutRoot: canonicalCheckout,
+      projectId: resolveProjectId(canonicalCheckout),
+      remoteUrl,
+      insteadOf,
+      pushFeature,
+    };
+  }
+
+  it("FR-001: syncs PlanStore on enrolled trunk push", async () => {
+    const tmp = mkdtempSync(join(tmpdir(), "gwrk-gh-push-sync-"));
+    pushTempDirs.push(tmp);
+    const alpha = createBareAndCheckout(tmp, "alpha", "org/alpha", "develop");
+    const db = openDatabase({ dbPath: join(tmp, "gwrk.db") });
+    const registry = createSqliteProjectRegistryAdapter({ db });
+    registry.enrollProject({
+      projectId: alpha.projectId,
+      slug: "alpha",
+      name: "Alpha",
+      repoSlug: "org/alpha",
+      trunkBranch: "develop",
+      localRoot: alpha.checkoutRoot,
+      mirrorPath: null,
+      runnerPolicy: { allowedKinds: ["local", "hosted"] },
+      slack: null,
+      legacyProjectIds: [],
+      createdAt: "2026-12-29T00:00:00.000Z",
+      updatedAt: "2026-12-29T00:00:00.000Z",
+    });
+
+    alpha.pushFeature("056-pushed-feature", "Webhook Sync", 3);
+    const tracked: Promise<unknown>[] = [];
+    const server = fastify();
+    try {
+      await githubWebhookPlugin(server, {
+        config: mockConfig,
+        projectRoot: alpha.checkoutRoot,
+        registry,
+        ledger: { db, projectId: alpha.projectId },
+        gitEnv: () => pushGitEnv(alpha.checkoutRoot, alpha.insteadOf),
+        trackWork: (p) => tracked.push(p),
+      });
+
+      const raw = Buffer.from(
+        JSON.stringify({
+          ref: "refs/heads/develop",
+          deleted: false,
+          repository: { full_name: "org/alpha" },
+        }),
+      );
+      const res = await server.inject({
+        method: "POST",
+        url: "/webhook/github",
+        headers: {
+          "content-type": "application/json",
+          "x-github-event": "push",
+          "x-hub-signature-256": signRaw(raw, FIXTURE_SECRET),
+        },
+        payload: raw,
+      });
+      await Promise.allSettled(tracked);
+      expect(res.statusCode).toBe(200);
+      expect(res.json()).toMatchObject({
+        status: "accepted",
+        projectId: alpha.projectId,
+        event: "push",
+        branch: "develop",
+      });
+      expect(
+        new PlanStore(alpha.projectId, db)
+          .getPlanStatus()
+          .features.map((f) => f.id),
+      ).toEqual(["056-pushed-feature"]);
+    } finally {
+      await server.close();
+      db.close();
+    }
+  });
+
+  it("FR-001: ignores non-trunk or unverified push without writes", async () => {
+    const tmp = mkdtempSync(join(tmpdir(), "gwrk-gh-push-ignore-"));
+    pushTempDirs.push(tmp);
+    const alpha = createBareAndCheckout(tmp, "alpha", "org/alpha", "develop");
+    const db = openDatabase({ dbPath: join(tmp, "gwrk.db") });
+    const registry = createSqliteProjectRegistryAdapter({ db });
+    registry.enrollProject({
+      projectId: alpha.projectId,
+      slug: "alpha",
+      name: "Alpha",
+      repoSlug: "org/alpha",
+      trunkBranch: "develop",
+      localRoot: alpha.checkoutRoot,
+      mirrorPath: null,
+      runnerPolicy: { allowedKinds: ["local", "hosted"] },
+      slack: null,
+      legacyProjectIds: [],
+      createdAt: "2026-12-29T00:00:00.000Z",
+      updatedAt: "2026-12-29T00:00:00.000Z",
+    });
+
+    const unverifiedDir = initRepo(join(tmp, "unverified"), "org/unverified");
+    const unverifiedId = resolveProjectId(unverifiedDir);
+    registry.enrollProject({
+      projectId: unverifiedId,
+      slug: "unverified",
+      name: "Unverified",
+      repoSlug: "org/unverified",
+      trunkBranch: "develop",
+      localRoot: unverifiedDir,
+      mirrorPath: null,
+      runnerPolicy: { allowedKinds: ["local", "hosted"] },
+      slack: null,
+      legacyProjectIds: [],
+      createdAt: "2026-12-29T00:00:00.000Z",
+      updatedAt: "2026-12-29T00:00:00.000Z",
+    });
+    rmSync(unverifiedDir, { recursive: true, force: true });
+
+    const server = fastify();
+    try {
+      await githubWebhookPlugin(server, {
+        config: mockConfig,
+        projectRoot: alpha.checkoutRoot,
+        registry,
+        ledger: { db, projectId: alpha.projectId },
+        gitEnv: () => pushGitEnv(alpha.checkoutRoot, alpha.insteadOf),
+      });
+
+      const cases = [
+        {
+          payload: {
+            ref: "refs/heads/feat/other",
+            deleted: false,
+            repository: { full_name: "org/alpha" },
+          },
+          reason: "not_trunk_target",
+        },
+        {
+          payload: {
+            ref: "refs/heads/develop",
+            deleted: true,
+            repository: { full_name: "org/alpha" },
+          },
+          reason: "branch_deleted",
+        },
+        {
+          payload: {
+            ref: "refs/heads/develop",
+            deleted: false,
+            repository: { full_name: "org/unenrolled" },
+          },
+          reason: "unenrolled_repository",
+        },
+        {
+          payload: {
+            ref: "refs/heads/develop",
+            deleted: false,
+            repository: { full_name: "org/unverified" },
+          },
+          reason: "unverified_checkout",
+        },
+        {
+          payload: {
+            ref: "refs/heads/develop",
+            deleted: false,
+            repository: { full_name: "org/alpha" },
+          },
+          reason: "no_specs_directory",
+        },
+      ];
+
+      for (const tc of cases) {
+        const raw = Buffer.from(JSON.stringify(tc.payload));
+        const res = await server.inject({
+          method: "POST",
+          url: "/webhook/github",
+          headers: {
+            "content-type": "application/json",
+            "x-github-event": "push",
+            "x-hub-signature-256": signRaw(raw, FIXTURE_SECRET),
+          },
+          payload: raw,
+        });
+        expect(res.statusCode).toBe(200);
+        expect(res.json()).toEqual({ status: "ignored", reason: tc.reason });
+      }
+      expect(new PlanStore(alpha.projectId, db).isEmpty()).toBe(true);
+      expect(new PlanStore(unverifiedId, db).isEmpty()).toBe(true);
+    } finally {
+      await server.close();
+      db.close();
+    }
+  });
+
+  it("FR-001: rejects unsigned or invalid HMAC push", async () => {
+    const tmp = mkdtempSync(join(tmpdir(), "gwrk-gh-push-hmac-"));
+    pushTempDirs.push(tmp);
+    const alpha = createBareAndCheckout(tmp, "alpha", "org/alpha", "develop");
+    alpha.pushFeature("056-denied", "Denied", 1);
+    const db = openDatabase({ dbPath: join(tmp, "gwrk.db") });
+    const registry = createSqliteProjectRegistryAdapter({ db });
+    registry.enrollProject({
+      projectId: alpha.projectId,
+      slug: "alpha",
+      name: "Alpha",
+      repoSlug: "org/alpha",
+      trunkBranch: "develop",
+      localRoot: alpha.checkoutRoot,
+      mirrorPath: null,
+      runnerPolicy: { allowedKinds: ["local", "hosted"] },
+      slack: null,
+      legacyProjectIds: [],
+      createdAt: "2026-12-29T00:00:00.000Z",
+      updatedAt: "2026-12-29T00:00:00.000Z",
+    });
+
+    const server = fastify();
+    try {
+      await githubWebhookPlugin(server, {
+        config: mockConfig,
+        projectRoot: alpha.checkoutRoot,
+        registry,
+        ledger: { db, projectId: alpha.projectId },
+        gitEnv: () => pushGitEnv(alpha.checkoutRoot, alpha.insteadOf),
+      });
+
+      const raw = Buffer.from(
+        JSON.stringify({
+          ref: "refs/heads/develop",
+          deleted: false,
+          repository: { full_name: "org/alpha" },
+        }),
+      );
+      const res = await server.inject({
+        method: "POST",
+        url: "/webhook/github",
+        headers: {
+          "content-type": "application/json",
+          "x-github-event": "push",
+          "x-hub-signature-256": "sha256=invalid",
+        },
+        payload: raw,
+      });
+      expect(res.statusCode).toBe(401);
+      expect(new PlanStore(alpha.projectId, db).isEmpty()).toBe(true);
+    } finally {
+      await server.close();
+      db.close();
+    }
+  });
+
+  it("FR-013: isolates PlanStore data across projects", async () => {
+    const tmp = mkdtempSync(join(tmpdir(), "gwrk-gh-push-iso-"));
+    pushTempDirs.push(tmp);
+    const alpha = createBareAndCheckout(tmp, "alpha", "org/alpha", "develop");
+    const beta = createBareAndCheckout(tmp, "beta", "org/beta", "main");
+    alpha.pushFeature("001-shared", "Alpha Shared", 2);
+    beta.pushFeature("001-shared", "Beta Shared", 5);
+
+    const db = openDatabase({ dbPath: join(tmp, "gwrk.db") });
+    const registry = createSqliteProjectRegistryAdapter({ db });
+    registry.enrollProject({
+      projectId: alpha.projectId,
+      slug: "alpha",
+      name: "Alpha",
+      repoSlug: "org/alpha",
+      trunkBranch: "develop",
+      localRoot: alpha.checkoutRoot,
+      mirrorPath: null,
+      runnerPolicy: { allowedKinds: ["local", "hosted"] },
+      slack: null,
+      legacyProjectIds: [],
+      createdAt: "2026-12-29T00:00:00.000Z",
+      updatedAt: "2026-12-29T00:00:00.000Z",
+    });
+    registry.enrollProject({
+      projectId: beta.projectId,
+      slug: "beta",
+      name: "Beta",
+      repoSlug: "org/beta",
+      trunkBranch: "main",
+      localRoot: beta.checkoutRoot,
+      mirrorPath: null,
+      runnerPolicy: { allowedKinds: ["local", "hosted"] },
+      slack: null,
+      legacyProjectIds: [],
+      createdAt: "2026-12-29T00:00:00.000Z",
+      updatedAt: "2026-12-29T00:00:00.000Z",
+    });
+
+    const server = fastify();
+    try {
+      await githubWebhookPlugin(server, {
+        config: mockConfig,
+        projectRoot: alpha.checkoutRoot,
+        registry,
+        ledger: { db, projectId: alpha.projectId },
+        gitEnv: () =>
+          pushGitEnv(alpha.checkoutRoot, {
+            GIT_CONFIG_COUNT: "2",
+            GIT_CONFIG_KEY_0: `url.${alpha.bareDir}.insteadOf`,
+            GIT_CONFIG_VALUE_0: alpha.remoteUrl,
+            GIT_CONFIG_KEY_1: `url.${beta.bareDir}.insteadOf`,
+            GIT_CONFIG_VALUE_1: beta.remoteUrl,
+          }),
+      });
+
+      const raw = Buffer.from(
+        JSON.stringify({
+          ref: "refs/heads/develop",
+          deleted: false,
+          repository: { full_name: "org/alpha" },
+        }),
+      );
+      const res = await server.inject({
+        method: "POST",
+        url: "/webhook/github",
+        headers: {
+          "content-type": "application/json",
+          "x-github-event": "push",
+          "x-hub-signature-256": signRaw(raw, FIXTURE_SECRET),
+        },
+        payload: raw,
+      });
+      expect(res.statusCode).toBe(200);
+      expect(
+        new PlanStore(alpha.projectId, db).getPlanStatus().features[0]
+          ?.phases[0]?.name,
+      ).toBe("Alpha Shared");
+      expect(new PlanStore(beta.projectId, db).isEmpty()).toBe(true);
     } finally {
       await server.close();
       db.close();

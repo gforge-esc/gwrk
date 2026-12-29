@@ -102,7 +102,7 @@ function createTestHarness() {
       failedTaskIds: [],
     }),
     recordLearningAtCheckout: vi.fn().mockResolvedValue({
-      linkedRunId: 1,
+      linkedRunId: null,
       forecastMissing: false,
       pointCompression: 2.0,
       summaryText: "Shipped",
@@ -197,35 +197,38 @@ describe("FR-003 / US-002 / TR-003: Post-harvest PlanStore sync via HarvestExecu
   });
 
   it("FR-003: skips syncPlanFromTrunk for closed_unmerged and gate_failed operations", async () => {
-    const closedHarness = createTestHarness();
-    await closedHarness.service.ingestWebhook({
+    const harness = createTestHarness();
+    const closedIntake = await harness.service.ingestWebhook({
       deliveryId: "del-closed-nosync",
       eventType: "pull_request",
       ...signPayload(makePrPayload(false)),
       webhookSecret: SECRET,
     });
-    const closedSummaries = await closedHarness.service.resumeIncomplete("r-1");
+    expect(closedIntake.accepted).toBe(true);
+    const closedSummaries = await harness.service.resumeIncomplete("r-1");
     expect(closedSummaries[0].status).toBe("closed_unmerged");
-    expect(closedHarness.syncPlanFromTrunk).not.toHaveBeenCalled();
+    expect(harness.syncPlanFromTrunk).not.toHaveBeenCalled();
 
-    const failedHarness = createTestHarness();
-    vi.mocked(
-      failedHarness.executor.verifyGatesAtCheckout,
-    ).mockResolvedValueOnce({
+    vi.mocked(harness.executor.verifyGatesAtCheckout).mockResolvedValueOnce({
       passed: 0,
       failed: 1,
       total: 1,
       failedTaskIds: ["T001"],
     });
-    await failedHarness.service.ingestWebhook({
+    const gateFailPayload = makePrPayload(true);
+    gateFailPayload.pull_request.number = 57;
+    gateFailPayload.pull_request.html_url =
+      "https://github.com/acme/alpha/pull/57";
+    const failedIntake = await harness.service.ingestWebhook({
       deliveryId: "del-gatefail-nosync",
       eventType: "pull_request",
-      ...signPayload(makePrPayload(true)),
+      ...signPayload(gateFailPayload),
       webhookSecret: SECRET,
     });
-    const failedSummaries = await failedHarness.service.resumeIncomplete("r-2");
+    expect(failedIntake.accepted).toBe(true);
+    const failedSummaries = await harness.service.resumeIncomplete("r-2");
     expect(failedSummaries[0].status).toBe("gate_failed");
-    expect(failedHarness.syncPlanFromTrunk).not.toHaveBeenCalled();
+    expect(harness.syncPlanFromTrunk).not.toHaveBeenCalled();
   });
 
   it("FR-003: keeps harvest receipts, Slack delivery, and branch cleanup intact when syncPlanFromTrunk throws", async () => {

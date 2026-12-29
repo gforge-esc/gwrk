@@ -244,13 +244,26 @@ describe("FR-001 / US-001 / TR-001 / TR-011: GitHub trunk push webhook auto-sync
       createdAt: "2026-12-29T00:00:00.000Z",
       updatedAt: "2026-12-29T00:00:00.000Z",
     });
+    const unverifiedDir = join(tmp, "unverified-checkout");
+    mkdirSync(unverifiedDir, { recursive: true });
+    const canonicalUnverified = realpathSync(unverifiedDir);
+    execFileSync("git", ["init", "--quiet", "--initial-branch=main"], {
+      cwd: canonicalUnverified,
+      env: gitTestEnv(canonicalUnverified),
+    });
+    execFileSync(
+      "git",
+      ["remote", "add", "origin", "https://github.com/org/unverified.git"],
+      { cwd: canonicalUnverified, env: gitTestEnv(canonicalUnverified) },
+    );
+    const unverifiedProjectId = resolveProjectId(canonicalUnverified);
     registry.enrollProject({
-      projectId: "proj-unverified",
+      projectId: unverifiedProjectId,
       slug: "unverified",
       name: "Unverified",
       repoSlug: "org/unverified",
       trunkBranch: "main",
-      localRoot: join(tmp, "does-not-exist"),
+      localRoot: canonicalUnverified,
       mirrorPath: null,
       runnerPolicy: { allowedKinds: ["local", "hosted"] },
       slack: null,
@@ -258,6 +271,7 @@ describe("FR-001 / US-001 / TR-001 / TR-011: GitHub trunk push webhook auto-sync
       createdAt: "2026-12-29T00:00:00.000Z",
       updatedAt: "2026-12-29T00:00:00.000Z",
     });
+    rmSync(canonicalUnverified, { recursive: true, force: true });
 
     const server = fastify();
     try {
@@ -332,7 +346,7 @@ describe("FR-001 / US-001 / TR-001 / TR-011: GitHub trunk push webhook auto-sync
       }
 
       expect(new PlanStore(alpha.projectId, db).isEmpty()).toBe(true);
-      expect(new PlanStore("proj-unverified", db).isEmpty()).toBe(true);
+      expect(new PlanStore(unverifiedProjectId, db).isEmpty()).toBe(true);
     } finally {
       await server.close();
       db.close();

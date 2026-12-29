@@ -5,6 +5,7 @@
 import crypto from "node:crypto";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { createGitVcsAdapter } from "../adapters/git/index.js";
+import { repositoryGitEnv } from "../adapters/git/process-env.js";
 import { verifyEnrolledCheckout } from "../adapters/git/project-id.js";
 import { createGitHubHarvestAdapter } from "../adapters/github/index.js";
 import { createHarvestExecutionAdapter } from "../adapters/harvest/index.js";
@@ -47,6 +48,7 @@ import { parseFeatureBranch } from "../utils/feature-branch.js";
 import { syncTrunkForHarvest } from "../utils/git.js";
 import { resolveProjectId } from "../utils/project-id.js";
 import type { DispatchLedgerScope } from "./dispatch.js";
+import { syncPlanStoreFromCheckout } from "./plan-sync.js";
 
 export interface GithubWebhookPluginOptions {
   config: GwrkConfig;
@@ -367,6 +369,83 @@ export async function githubWebhookPlugin(
         return reply
           .status(200)
           .send({ status: "ignored", reason: "unsupported_issue_action" });
+      }
+
+      // Handle Push events for enrolled trunk branch auto-sync (FR-001)
+      if (event === "push") {
+        if (payload.deleted === true) {
+          return reply
+            .status(200)
+            .send({ status: "ignored", reason: "branch_deleted" });
+        }
+
+        const ref = typeof payload.ref === "string" ? payload.ref : "";
+        let targetTrunkBranch: string | null = null;
+        if (enrolledProject) {
+          if (ref === `refs/heads/${enrolledProject.trunkBranch}`) {
+            targetTrunkBranch = enrolledProject.trunkBranch;
+          }
+        } else if (ref === "refs/heads/main") {
+          targetTrunkBranch = "main";
+        } else if (ref === "refs/heads/develop") {
+          targetTrunkBranch = "develop";
+        }
+
+        if (!targetTrunkBranch) {
+          return reply
+            .status(200)
+            .send({ status: "ignored", reason: "not_trunk_target" });
+        }
+
+        const checkoutPath = enrolledProject
+          ? resolveEnrolledCheckout(enrolledProject)
+          : projectRoot;
+        if (!checkoutPath) {
+          return reply
+            .status(200)
+            .send({ status: "ignored", reason: "unverified_checkout" });
+        }
+
+        const syncBranch = targetTrunkBranch;
+        const syncWork = (async () => {
+          const env = gitEnv ? gitEnv() : repositoryGitEnv(checkoutPath);
+          syncTrunkForHarvest(checkoutPath, syncBranch, env);
+          return syncPlanStoreFromCheckout(
+            targetProjectId,
+            checkoutPath,
+            ledger?.db,
+          );
+        })();
+        const trackedWork = syncWork.then(
+          () => undefined,
+          () => undefined,
+        );
+        inFlight.add(trackedWork);
+        options.trackWork?.(trackedWork);
+
+        try {
+          const sync = await syncWork;
+          if (sync === null) {
+            return reply
+              .status(200)
+              .send({ status: "ignored", reason: "no_specs_directory" });
+          }
+          return reply.status(200).send({
+            status: "accepted",
+            projectId: targetProjectId,
+            event: "push",
+            branch: syncBranch,
+            sync,
+          });
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err);
+          fastify.log.error(
+            `Plan sync failed for ${targetProjectId} on push to ${syncBranch}: ${msg}`,
+          );
+          return reply.status(500).send({ error: "Failed to sync build plan" });
+        } finally {
+          inFlight.delete(trackedWork);
+        }
       }
 
       // Only process pull_request events

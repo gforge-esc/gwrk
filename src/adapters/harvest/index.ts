@@ -20,13 +20,16 @@ import {
   gatherDeliveryActuals,
 } from "../../engine/compression.js";
 import { computeLeadingIndicators } from "../../engine/indicators.js";
+import { PlanStore } from "../../engine/plan-store.js";
 import { reconcileGates } from "../../engine/reconcile-gates.js";
 import { resolveRoleMultipliers } from "../../engine/roles.js";
 import type { HarvestExecutionPort } from "../../ports/operations-port.js";
 import { loadConfig } from "../../utils/config.js";
+import { syncTrunkForHarvest } from "../../utils/git.js";
 import { loadManifests } from "../../utils/manifest.js";
 import { parsePlan } from "../../utils/parser.js";
 import { loadTaskState, saveTaskState } from "../../utils/state.js";
+import { scopedSpecsDirectory } from "../filesystem/scoped-feature.js";
 import { repositoryGitEnv } from "../git/process-env.js";
 import { createSqliteRunStoreAdapter } from "../sqlite/index.js";
 
@@ -358,6 +361,13 @@ export function createHarvestExecutionAdapter(
       if (changed) {
         saveTaskState(featureDir, taskState);
       }
+    },
+
+    syncPlanFromTrunk({ projectRoot, projectId, trunkBranch }) {
+      syncTrunkForHarvest(projectRoot, trunkBranch, resolveEnv(projectRoot));
+      const specsDir = scopedSpecsDirectory(projectRoot);
+      if (!specsDir) return;
+      new PlanStore(projectId, db).initFromSpecs(specsDir);
     },
   };
 }
