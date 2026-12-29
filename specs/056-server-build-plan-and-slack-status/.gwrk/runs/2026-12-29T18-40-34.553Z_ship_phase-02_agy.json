@@ -1,0 +1,30 @@
+{
+  "runId": "2026-12-29T18:40:34.553Z_ship_p02",
+  "feature": "056-server-build-plan-and-slack-status",
+  "phase": "phase-02",
+  "command": "ship",
+  "agent": "agy",
+  "model": "default",
+  "deviceId": "1fe12b55-5096-40d7-bf54-efae5553c267",
+  "hostname": "mbp.local",
+  "usage": {
+    "inputTokens": 527342,
+    "outputTokens": 62000,
+    "totalTokens": 589342
+  },
+  "startedAt": "2026-12-29T18:40:34.553Z",
+  "finishedAt": "2026-12-29T19:09:12.423Z",
+  "durationS": 1718,
+  "exitCode": 0,
+  "attempt": 1,
+  "gateResult": "PASS",
+  "reviewVerdict": "GO",
+  "filesChanged": 3,
+  "linesAdded": 53,
+  "linesDeleted": 15,
+  "gitCommit": "2fd60ec7998ff5d0a82d39ed73fea474fa54c904",
+  "gitBranch": "feat/056-server-build-plan-and-slack-status",
+  "digest": [],
+  "requestedModel": "default",
+  "observedModel": "unknown"
+}
