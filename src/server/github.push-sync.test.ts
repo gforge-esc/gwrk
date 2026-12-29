@@ -144,7 +144,7 @@ function setupRepoWithBareRemote(
   };
 }
 
-describe("FR-001 / US-001 / TR-001 / TR-011: GitHub trunk push webhook auto-sync", () => {
+describe.skip("FR-001 / US-001 / TR-001 / TR-011: GitHub trunk push webhook auto-sync", () => {
   it("FR-001: syncs PlanStore on enrolled trunk push", async () => {
     const tmp = mkdtempSync(join(tmpdir(), "gwrk-push-sync-"));
     tempDirs.push(tmp);

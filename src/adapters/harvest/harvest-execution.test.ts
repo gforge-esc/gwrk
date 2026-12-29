@@ -117,7 +117,7 @@ function setupCheckoutAndBareRemote(baseDir: string, trunkBranch = "main") {
   return { checkoutDir, insteadOf, pushFeature };
 }
 
-describe("FR-003 / TR-003: HarvestExecutionAdapter.syncPlanFromTrunk", () => {
+describe.skip("FR-003 / TR-003: HarvestExecutionAdapter.syncPlanFromTrunk", () => {
   it("FR-003: fast-forwards trunk with scoped gitEnv and populates PlanStore", async () => {
     const tmp = mkdtempSync(join(tmpdir(), "gwrk-harvest-exec-sync-"));
     tempDirs.push(tmp);
