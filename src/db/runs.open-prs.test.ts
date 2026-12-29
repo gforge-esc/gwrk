@@ -25,7 +25,7 @@ afterEach(() => {
   }
 });
 
-describe.skip("FR-005 / FR-007 / FR-013: Project-scoped listOpenPrs query", () => {
+describe("FR-005 / FR-007 / FR-013: Project-scoped listOpenPrs query", () => {
   it("deduplicates by feature/phase, excludes merged or closed latest runs, and isolates projects", async () => {
     const runsMod = (await import("./runs.js")) as unknown as {
       listOpenPrs?: (

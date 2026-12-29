@@ -70,7 +70,7 @@ const mockConfig: GwrkConfig = {
   },
 };
 
-describe.skip("FR-013 / TR-012: Server wiring of sharedDb and operationsStore", () => {
+describe("FR-013 / TR-012: Server wiring of sharedDb and operationsStore", () => {
   beforeEach(() => {
     vi.clearAllMocks();
   });
