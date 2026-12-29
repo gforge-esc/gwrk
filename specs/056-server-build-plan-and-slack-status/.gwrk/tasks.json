@@ -62,41 +62,46 @@
           "id": "T005",
           "title": "Create plan-sync.ts",
           "description": "NEW src/server/plan-sync.ts. Implement `hydratePlanStoreIfEmpty`, `syncPlanStoreFromCheckout`, `collectProjectPlanSummary`, and `readShortTrunkSha` using `PlanStore`, `PlanSolver`, `scanReadiness`, and `scopedSpecsDirectory`",
-          "status": "open",
+          "status": "completed",
           "gateScript": "pnpm build\npnpm exec vitest run src/server/github.test.ts src/commands/project-enroll.test.ts src/application/harvest/harvest-service.test.ts src/adapters/harvest/harvest-execution.test.ts src/architecture.test.ts",
-          "sp": 2
+          "sp": 2,
+          "completedAt": "2026-12-29T18:55:24.342Z"
         },
         {
           "id": "T006",
           "title": "Modify github.ts",
           "description": "MODIFY src/server/github.ts. Handle HMAC-verified `push` events for enrolled `trunkBranch`, run `syncTrunkForHarvest` with scoped `gitEnv`, hydrate `PlanStore.initFromSpecs`, track async work in `inFlight` and `trackWork`, ignore non-trunk/deleted/unenrolled/unverified/no-specs pushes, and keep `issues` out of `PlanStore`. Tests: src/server/github.test.ts",
-          "status": "open",
+          "status": "completed",
           "gateScript": "pnpm build\npnpm exec vitest run src/server/github.test.ts src/commands/project-enroll.test.ts src/application/harvest/harvest-service.test.ts src/adapters/harvest/harvest-execution.test.ts src/architecture.test.ts",
-          "sp": 1
+          "sp": 1,
+          "completedAt": "2026-12-29T18:55:24.342Z"
         },
         {
           "id": "T007",
           "title": "Modify project-enroll.ts",
           "description": "MODIFY src/commands/project-enroll.ts. Hydrate `PlanStore` after `registry.enrollProject` when verified checkout has `specs/`, with injectable `db` for test isolation and unchanged `ADR-004` output. Tests: src/commands/project-enroll.test.ts",
-          "status": "open",
+          "status": "completed",
           "gateScript": "pnpm build\npnpm exec vitest run src/server/github.test.ts src/commands/project-enroll.test.ts src/application/harvest/harvest-service.test.ts src/adapters/harvest/harvest-execution.test.ts src/architecture.test.ts",
-          "sp": 1
+          "sp": 1,
+          "completedAt": "2026-12-29T18:55:24.342Z"
         },
         {
           "id": "T008",
           "title": "Modify index.ts",
           "description": "MODIFY src/application/harvest/index.ts. Invoke optional `executor.syncPlanFromTrunk` after successful merged harvest stages while swallowing non-fatal sync errors and skipping `closed_unmerged` or `gate_failed`",
-          "status": "open",
+          "status": "completed",
           "gateScript": "pnpm build\npnpm exec vitest run src/server/github.test.ts src/commands/project-enroll.test.ts src/application/harvest/harvest-service.test.ts src/adapters/harvest/harvest-execution.test.ts src/architecture.test.ts",
-          "sp": 1
+          "sp": 1,
+          "completedAt": "2026-12-29T18:55:24.342Z"
         },
         {
           "id": "T009",
           "title": "Modify index.ts",
           "description": "MODIFY src/adapters/harvest/index.ts. Implement `syncPlanFromTrunk` on `createHarvestExecutionAdapter` using `syncTrunkForHarvest` and `PlanStore.initFromSpecs` when `specs/` exists",
-          "status": "open",
+          "status": "completed",
           "gateScript": "pnpm build\npnpm exec vitest run src/server/github.test.ts src/commands/project-enroll.test.ts src/application/harvest/harvest-service.test.ts src/adapters/harvest/harvest-execution.test.ts src/architecture.test.ts",
-          "sp": 1
+          "sp": 1,
+          "completedAt": "2026-12-29T18:55:24.342Z"
         }
       ],
       "sp_estimate": 6,
