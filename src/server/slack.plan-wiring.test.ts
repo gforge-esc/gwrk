@@ -90,7 +90,7 @@ afterEach(async () => {
   }
 });
 
-describe.skip("FR-007 / FR-013 / TR-012: startSlackApp forwards db and operationsStore", () => {
+describe("FR-007 / FR-013 / TR-012: startSlackApp forwards db and operationsStore", () => {
   it("passes shared db and operationsStore into slash command execution", async () => {
     vi.mocked(slackClient.loadSlackConfig).mockReturnValue({
       botToken: "xoxb-test",
@@ -123,6 +123,8 @@ describe.skip("FR-007 / FR-013 / TR-012: startSlackApp forwards db and operation
     registry.enrollProject({
       ...SYNTHETIC_PROJECT_ALPHA,
       projectId,
+      repoSlug: "org/alpha",
+      legacyProjectIds: [],
       localRoot: repoRoot,
     });
     for (const role of SYNTHETIC_ROLES) {

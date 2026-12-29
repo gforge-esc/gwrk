@@ -157,7 +157,7 @@ function getSectionTexts(
     .map((b) => b.text!.text!);
 }
 
-describe.skip("FR-004 / FR-006 / FR-007: Ontology-aligned Slack /gwrk status", () => {
+describe("FR-004 / FR-006 / FR-007: Ontology-aligned Slack /gwrk status", () => {
   it("FR-006: resolves verifiedCheckoutRoot for bare status without failing on missing checkout", async () => {
     const tmp = mkdtempSync(join(tmpdir(), "gwrk-slack-status-checkout-"));
     tempDirs.push(tmp);
@@ -450,7 +450,7 @@ describe.skip("FR-004 / FR-006 / FR-007: Ontology-aligned Slack /gwrk status", (
   });
 });
 
-describe.skip("FR-008 / US-005 / TR-008: metadata-only privacy redaction in Slack handlers", () => {
+describe("FR-008 / US-005 / TR-008: metadata-only privacy redaction in Slack handlers", () => {
   it("FR-008: redacts identifying fields under metadata-only policy", async () => {
     const tmp = mkdtempSync(join(tmpdir(), "gwrk-slack-redact-"));
     tempDirs.push(tmp);
@@ -550,7 +550,7 @@ describe.skip("FR-008 / US-005 / TR-008: metadata-only privacy redaction in Slac
   });
 });
 
-describe.skip("FR-009 / FR-011 / FR-012 / US-006 / US-007 / TR-009: Slack /gwrk plan and help", () => {
+describe("FR-009 / FR-011 / FR-012 / US-006 / US-007 / TR-009: Slack /gwrk plan and help", () => {
   it("FR-009: handles plan status, next, waves, critical, and verify", async () => {
     const tmp = mkdtempSync(join(tmpdir(), "gwrk-slack-plan-reads-"));
     tempDirs.push(tmp);
