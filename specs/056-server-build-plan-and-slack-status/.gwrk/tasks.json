@@ -170,17 +170,19 @@
           "id": "T014",
           "title": "Modify slack.ts",
           "description": "MODIFY src/server/slack.ts. Accept optional `db` and `operationsStore` in `startSlackApp` dependencies and inject them into slash command `baseContext`. Tests: src/server/slack-commands.test.ts",
-          "status": "open",
+          "status": "completed",
           "gateScript": "pnpm build\npnpm lint\npnpm exec vitest run src/domain/slack-status.test.ts src/domain/slack-routing.test.ts src/server/github.test.ts src/commands/project-enroll.test.ts src/application/harvest/harvest-service.test.ts src/adapters/harvest/harvest-execution.test.ts src/server/routes/status.test.ts src/server/index.test.ts src/server/slack-commands.test.ts src/server/slack.test.ts src/architecture.test.ts\nnode dist/cli.js define adr --check",
-          "sp": 1
+          "sp": 1,
+          "completedAt": "2026-12-29T19:48:00.000Z"
         },
         {
           "id": "T015",
           "title": "Modify slack-commands.ts",
           "description": "MODIFY src/server/slack-commands.ts. Add optional `db` and `operationsStore` to `CommandContext`; resolve `verifiedCheckoutRoot` non-fatally for bare `status` and `plan`; rebuild bare `/gwrk status` using `collectProjectPlanSummary`, `listOpenPrs`, `operationsStore`, and `formatSlackStatusBlocks`; add `/gwrk plan [status|next|waves|critical|verify|sync]` handler; update `/gwrk help`. Tests: src/server/slack-commands.test.ts",
-          "status": "open",
+          "status": "completed",
           "gateScript": "pnpm build\npnpm lint\npnpm exec vitest run src/domain/slack-status.test.ts src/domain/slack-routing.test.ts src/server/github.test.ts src/commands/project-enroll.test.ts src/application/harvest/harvest-service.test.ts src/adapters/harvest/harvest-execution.test.ts src/server/routes/status.test.ts src/server/index.test.ts src/server/slack-commands.test.ts src/server/slack.test.ts src/architecture.test.ts\nnode dist/cli.js define adr --check",
-          "sp": 1
+          "sp": 1,
+          "completedAt": "2026-12-29T19:48:00.000Z"
         }
       ],
       "sp_estimate": 2,
