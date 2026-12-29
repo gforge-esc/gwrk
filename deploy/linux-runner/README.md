@@ -77,10 +77,35 @@ Use a fine-grained PAT scoped to the selected repositories inside that org.
 
 | Permission | Access | Use |
 |---|---|---|
-| Contents | read and write | Push worker branches |
-| Pull requests | read and write | Create and update pull requests |
-| Checks | read | Poll CI status |
-| Issues | read and write when enabled | Project issue tracking |
+| Contents | read and write | Push worker branches and delete merged branches |
+| Pull requests | read and write | Open and update and merge PRs and run harvest |
+| Issues | read and write | Post `gh pr comment` reviews and issue tracking |
+| Checks | read-only | Poll `gh pr checks` CI status |
+| Commit statuses | read-only | Poll legacy statuses in `gh pr checks` |
+| Metadata | read-only | Required by GitHub for `gh api` |
+| Actions | read-only | Optional workflow run inspection |
+
+Leave Account permissions set to None.
+
+### Generating fine-grained GitHub tokens
+
+Open GitHub Settings. Select Developer settings. Open Personal access tokens and then Fine-grained tokens. Click Generate new token. Generate one token per owner.
+
+| Token file | Resource owner | Repository access | Expiration |
+|---|---|---|---|
+| `github-orgs/dgonzo` | `dgonzo` personal account | Only select repositories | 90 days |
+| `github-orgs/wisecodeai` | Exact WiseCode org slug | Only select repositories | 90 days |
+
+Select only the repositories this host runs. For `dgonzo`, select `daybook` and your personal `gwrk` repositories. For WiseCode, match the filename in `github-orgs/` to the exact lowercase owner in `git config --get remote.origin.url`. If the WiseCode org requires approval for fine-grained PATs, request admin approval before running preflight. Install the WiseCode token only on hosts authorized for WiseCode repositories.
+
+### Reusing the existing `gforge-esc` token
+
+If the host already stores a working `gforge-esc` token at `/etc/gwrk/secrets/pilot-git-credential`, copy it instead of generating a new token. Creating `github-orgs/` disables the single-repo fallback, so copy `gforge-esc` before restarting the runner.
+
+```sh
+install -d -o root -g gwrk -m 0750 /etc/gwrk/secrets/github-orgs
+install -o root -g gwrk -m 0640 /etc/gwrk/secrets/pilot-git-credential /etc/gwrk/secrets/github-orgs/gforge-esc
+```
 
 `gwrk` strips `GH_TOKEN` and `GITHUB_TOKEN` from `worktree.setup` and tests. It strips them from agent CLI subprocesses too. Only `gwrk`'s own `git` and `gh` calls receive the matching org token.
 
