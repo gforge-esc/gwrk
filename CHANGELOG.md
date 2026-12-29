@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.6.0-beta.22](https://github.com/gforge-esc/gwrk/compare/cli-v1.6.0-beta.21...cli-v1.6.0-beta.22) (2026-12-29)
+
+
+### Bug Fixes
+
+* preserve /run/gwrk ownership across reboots and isolate local worktree pruning from org tokens ([caa3772](https://github.com/gforge-esc/gwrk/commit/caa3772bd17005824d9c5eb23367c1e0899f0888))
+
 ## [1.6.0-beta.21](https://github.com/gforge-esc/gwrk/compare/cli-v1.6.0-beta.20...cli-v1.6.0-beta.21) (2026-12-29)
 
 
