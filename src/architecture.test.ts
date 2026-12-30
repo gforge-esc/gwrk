@@ -976,3 +976,76 @@ describe("FR-012 / TR-012: Plan API and notification redaction domain purity", (
     expect(typeof httpAdapter.RemoteServerClient).toBe("function");
   });
 });
+
+describe("FR-012 / TR-012: Feature 058 deep-link and Slack formatter domain purity", () => {
+  it("TR-012 TC-004 keeps src/domain/deep-links.ts, slack-status.ts, and slack-routing.ts pure and exported from src/domain/index.ts", async () => {
+    const deepLinksPath = path.resolve("src/domain/deep-links.ts");
+    expect(
+      fs.existsSync(deepLinksPath),
+      "src/domain/deep-links.ts must exist",
+    ).toBe(true);
+    const deepLinksSource = fs.readFileSync(deepLinksPath, "utf-8");
+
+    expect(
+      architectureViolations("domain/deep-links.ts", deepLinksSource),
+    ).toEqual([]);
+    expect(
+      architectureViolations(
+        "domain/deep-links.ts",
+        `${deepLinksSource}\nDate.now();`,
+      ),
+    ).toContain("domain/deep-links.ts -> ambient:Date.now");
+    expect(
+      architectureViolations(
+        "domain/deep-links.ts",
+        `${deepLinksSource}\nimport fs from "node:fs";`,
+      ),
+    ).toContain("domain/deep-links.ts -> package:node:fs");
+    expect(
+      architectureViolations(
+        "domain/deep-links.ts",
+        `${deepLinksSource}\nimport fastify from "fastify";`,
+      ),
+    ).toContain("domain/deep-links.ts -> package:fastify");
+    expect(
+      architectureViolations(
+        "domain/deep-links.ts",
+        `${deepLinksSource}\nimport Database from "better-sqlite3";`,
+      ),
+    ).toContain("domain/deep-links.ts -> package:better-sqlite3");
+    expect(
+      architectureViolations(
+        "domain/deep-links.ts",
+        `${deepLinksSource}\nimport type { KnownBlock } from "@slack/types";`,
+      ),
+    ).toContain("domain/deep-links.ts -> package:@slack/types");
+
+    for (const rel of ["domain/slack-status.ts", "domain/slack-routing.ts"]) {
+      const source = fs.readFileSync(path.resolve("src", rel), "utf-8");
+      expect(architectureViolations(rel, source)).toEqual([]);
+    }
+
+    const domain = await import("./domain/index.js");
+    expect(Object.keys(domain)).toEqual(
+      expect.arrayContaining([
+        "normalizePortalOrigin",
+        "isValidPortalProjectSlug",
+        "isValidPortalInitiativeId",
+        "isValidPortalPhaseId",
+        "isValidPortalRunId",
+        "buildPortfolioUrl",
+        "buildProjectOverviewUrl",
+        "buildInitiativesUrl",
+        "buildInitiativeDetailUrl",
+        "buildPlanUrl",
+        "buildDecisionsUrl",
+        "buildSignalsUrl",
+        "SlackPlanSubcommandSchema",
+        "formatSlackPlanFeaturesBlocks",
+        "formatSlackFeatureStatusBlocks",
+        "formatSlackStatusBlocks",
+        "requiredAccessForSlackCommand",
+      ]),
+    );
+  });
+});

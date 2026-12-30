@@ -14,7 +14,13 @@ import {
 } from "../adapters/filesystem/scoped-feature.js";
 import { verifyEnrolledCheckout } from "../adapters/git/project-id.js";
 import type { ProjectRoutingService } from "../application/project-routing/index.js";
-import { findOpenPr, listOpenPrs } from "../db/runs.js";
+import { findOpenPr, listOpenPrs, listRuns } from "../db/runs.js";
+import {
+  buildDecisionsUrl,
+  buildInitiativeDetailUrl,
+  buildProjectOverviewUrl,
+  buildSignalsUrl,
+} from "../domain/deep-links.js";
 import { normalizeGitRemoteSlug } from "../domain/project-id.js";
 import type {
   DeliveryRecipient,
@@ -26,10 +32,16 @@ import {
   requiredAccessForSlackCommand,
 } from "../domain/slack-routing.js";
 import {
+  type PlanLifecycleCounts,
   type PlanPhaseSummary,
   type PlanStatusSummary,
+  type SlackInitiativeSummaryItem,
   type SlackPendingProposalItem,
+  type SlackStatusInitiativesPreview,
+  clampMrkdwnLines,
+  formatSlackFeatureStatusBlocks,
   formatSlackPlanCriticalBlocks,
+  formatSlackPlanFeaturesBlocks,
   formatSlackPlanNextBlocks,
   formatSlackPlanStatusBlocks,
   formatSlackPlanSyncBlocks,
@@ -87,6 +99,7 @@ export interface CommandContext {
   routingService?: ProjectRoutingService;
   vcs?: VcsProjectPort;
   db?: Database.Database;
+  portalOrigin?: string;
   operationsStore?: Pick<OperationsStorePort, "getOperationsStatus"> &
     Partial<Pick<OperationsStorePort, "getHarvestCursor">>;
 }
@@ -332,6 +345,315 @@ export type SlashCommandHandler = (
 const scopedFeatureUnavailable =
   "Feature is unavailable inside this project's checkout.";
 
+const OPEN_STAGE_PRIORITY: Record<string, number> = {
+  IN_PROGRESS: 0,
+  DEFINED: 1,
+  SPECIFIED: 2,
+  PLANNED: 3,
+};
+
+const ALL_STAGE_PRIORITY: Record<string, number> = {
+  IN_PROGRESS: 0,
+  DEFINED: 1,
+  SPECIFIED: 2,
+  PLANNED: 3,
+  SHIPPED: 4,
+  DONE: 4,
+  VERIFIED: 4,
+  CLOSED: 5,
+};
+
+const TERMINAL_FEATURE_STATUSES = new Set([
+  "SHIPPED",
+  "DONE",
+  "VERIFIED",
+  "CLOSED",
+]);
+
+const SHIPPED_STATUSES = new Set(["SHIPPED", "DONE", "VERIFIED"]);
+
+function extractFeatureNumericPrefix(id: string): number | null {
+  const match = /^(\d+)/.exec(id);
+  return match ? Number.parseInt(match[1], 10) : null;
+}
+
+function compareFeatureIdsDescending(a: string, b: string): number {
+  const numA = extractFeatureNumericPrefix(a);
+  const numB = extractFeatureNumericPrefix(b);
+  if (numA !== null && numB !== null && numA !== numB) {
+    return numB - numA;
+  }
+  return b.localeCompare(a);
+}
+
+function countPlanLifecycleStatuses(
+  features: ReadonlyArray<{ status: string }>,
+): PlanLifecycleCounts {
+  const counts: PlanLifecycleCounts = {
+    SHIPPED: 0,
+    IN_PROGRESS: 0,
+    DEFINED: 0,
+    SPECIFIED: 0,
+    PLANNED: 0,
+    CLOSED: 0,
+    total: features.length,
+  };
+  for (const feature of features) {
+    if (SHIPPED_STATUSES.has(feature.status)) {
+      counts.SHIPPED++;
+    } else if (feature.status === "IN_PROGRESS") {
+      counts.IN_PROGRESS++;
+    } else if (feature.status === "DEFINED") {
+      counts.DEFINED++;
+    } else if (feature.status === "SPECIFIED") {
+      counts.SPECIFIED++;
+    } else if (feature.status === "CLOSED") {
+      counts.CLOSED++;
+    } else {
+      counts.PLANNED++;
+    }
+  }
+  return counts;
+}
+
+function buildOrderedInitiatives(
+  features: ReadonlyArray<{
+    id: string;
+    name: string;
+    status: string;
+    sp_total: number;
+    phases: ReadonlyArray<{ status: string }>;
+  }>,
+  stage: "open" | "all",
+): SlackInitiativeSummaryItem[] {
+  const filtered =
+    stage === "open"
+      ? features.filter((f) => !TERMINAL_FEATURE_STATUSES.has(f.status))
+      : [...features];
+  const priorities =
+    stage === "open" ? OPEN_STAGE_PRIORITY : ALL_STAGE_PRIORITY;
+
+  filtered.sort((a, b) => {
+    const rankA = priorities[a.status] ?? 4;
+    const rankB = priorities[b.status] ?? 4;
+    if (rankA !== rankB) return rankA - rankB;
+    return compareFeatureIdsDescending(a.id, b.id);
+  });
+
+  return filtered.map((f) => ({
+    id: f.id,
+    name: f.name,
+    status: f.status,
+    spTotal: f.sp_total,
+    shippedPhases: f.phases.filter((p) => SHIPPED_STATUSES.has(p.status))
+      .length,
+    totalPhases: f.phases.length,
+  }));
+}
+
+function collectRecentShippedIds(
+  features: ReadonlyArray<{ id: string; status: string }>,
+): string[] {
+  return features
+    .filter((f) => SHIPPED_STATUSES.has(f.status))
+    .map((f) => f.id)
+    .sort(compareFeatureIdsDescending);
+}
+
+function hasCheckoutSymlinkEscape(
+  projectRoot: string,
+  featureInput: string,
+): boolean {
+  if (!/^[a-zA-Z0-9][a-zA-Z0-9_-]*$/.test(featureInput)) return true;
+
+  const specs = scopedSpecsDirectory(projectRoot);
+  if (!specs) {
+    try {
+      fs.lstatSync(path.join(projectRoot, "specs"));
+      return true;
+    } catch (error) {
+      return (error as NodeJS.ErrnoException).code !== "ENOENT";
+    }
+  }
+
+  if (scopedFeatureDirectory(projectRoot, featureInput)) {
+    return false;
+  }
+
+  try {
+    const exactStat = fs.lstatSync(path.join(specs, featureInput));
+    if (!exactStat.isFile()) {
+      return true;
+    }
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") return true;
+  }
+
+  const prefix = /^\d+$/.test(featureInput) ? featureInput : `${featureInput}-`;
+  try {
+    for (const entry of fs.readdirSync(specs)) {
+      if (!entry.startsWith(prefix)) continue;
+      try {
+        const entryStat = fs.lstatSync(path.join(specs, entry));
+        if (entryStat.isFile()) continue;
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "ENOENT") continue;
+        return true;
+      }
+      if (!scopedFeatureDirectory(projectRoot, entry)) {
+        return true;
+      }
+    }
+  } catch {
+    return true;
+  }
+
+  return false;
+}
+
+interface ParsedAdrIndexRow {
+  id: string;
+  scope: string;
+  status: string;
+  constraint: string;
+}
+
+function parseAdrIndexRows(content: string): ParsedAdrIndexRow[] {
+  const rows: ParsedAdrIndexRow[] = [];
+  for (const rawLine of content.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line.startsWith("|") || !line.endsWith("|")) continue;
+    const cells = line
+      .slice(1, -1)
+      .split("|")
+      .map((cell) => cell.trim());
+    if (cells.length < 4) continue;
+    const [id, scope, status, ...constraintParts] = cells;
+    if (!/^ADR-\d+$/i.test(id)) continue;
+    rows.push({
+      id: id.toUpperCase(),
+      scope,
+      status,
+      constraint: constraintParts.join(" | "),
+    });
+  }
+  return rows;
+}
+
+function truncateInlineText(text: string, maxChars: number): string {
+  if (text.length <= maxChars) return text;
+  if (maxChars <= 3) return text.slice(0, maxChars);
+  return `${text.slice(0, maxChars - 3)}...`;
+}
+
+function formatAdrListText(
+  content: string,
+  options: {
+    metadataOnly: boolean;
+    portalOrigin?: string;
+    projectSlug?: string;
+  },
+): string {
+  const rows = parseAdrIndexRows(content);
+  if (rows.length === 0) {
+    const decisionsUrl = options.projectSlug
+      ? buildDecisionsUrl(options.portalOrigin, options.projectSlug)
+      : null;
+    if (options.metadataOnly) {
+      const lines = [
+        "• Decision index is present (redacted under metadata-only policy).",
+      ];
+      if (decisionsUrl) {
+        lines.push(`• <${decisionsUrl}|Open Decisions in Portal>`);
+      }
+      return clampMrkdwnLines("*Architecture Decisions*", lines, 2900);
+    }
+    if (!decisionsUrl) {
+      return content.slice(0, 2900);
+    }
+    const footer = `\n• <${decisionsUrl}|Open Decisions in Portal>`;
+    const bodyBudget = Math.max(1, 2900 - footer.length);
+    return `${content.slice(0, bodyBudget)}${footer}`;
+  }
+
+  const proposed = rows.filter((row) => /^proposed\b/i.test(row.status));
+  const decided = rows.filter((row) => /^decided\b/i.test(row.status));
+  const other = rows.filter(
+    (row) =>
+      !/^proposed\b/i.test(row.status) && !/^decided\b/i.test(row.status),
+  );
+
+  const decisionsUrl = options.projectSlug
+    ? buildDecisionsUrl(options.portalOrigin, options.projectSlug, {
+        status:
+          !options.metadataOnly && proposed.length > 0 ? "Proposed" : undefined,
+      })
+    : null;
+
+  if (options.metadataOnly) {
+    const lines = [
+      `• Proposed: ${proposed.length}`,
+      `• Decided: ${decided.length}`,
+    ];
+    if (other.length > 0) {
+      lines.push(`• Other: ${other.length}`);
+    }
+    if (decisionsUrl) {
+      lines.push(`• <${decisionsUrl}|Open Decisions in Portal>`);
+    }
+    return clampMrkdwnLines("*Architecture Decisions*", lines, 2900);
+  }
+
+  const lines: string[] = [];
+  if (proposed.length > 0) {
+    lines.push(`*Proposed (${proposed.length}):*`);
+    for (const row of proposed.slice(0, 10)) {
+      lines.push(
+        `  - \`${row.id}\` (${truncateInlineText(row.scope, 60)}): ${truncateInlineText(row.constraint, 120)}`,
+      );
+    }
+    if (proposed.length > 10) {
+      lines.push(`  - ... and ${proposed.length - 10} more proposed`);
+    }
+    lines.push(`• Ratify: \`/gwrk adr decide ${proposed[0].id}\``);
+  } else {
+    lines.push("• Proposed: 0");
+  }
+
+  if (decided.length > 0) {
+    const shownDecided = decided.slice(0, 10).map((row) => `\`${row.id}\``);
+    const remainder =
+      decided.length > 10 ? ` ... and ${decided.length - 10} more` : "";
+    lines.push(
+      `• Decided (${decided.length}): ${shownDecided.join(", ")}${remainder}`,
+    );
+  } else {
+    lines.push("• Decided: 0");
+  }
+
+  if (other.length > 0) {
+    const shownOther = other.slice(0, 5).map((row) => `\`${row.id}\``);
+    const remainder =
+      other.length > 5 ? ` ... and ${other.length - 5} more` : "";
+    lines.push(
+      `• Other (${other.length}): ${shownOther.join(", ")}${remainder}`,
+    );
+  }
+
+  if (decisionsUrl) {
+    const footer = `• <${decisionsUrl}|Open Decisions in Portal>`;
+    const bodyBudget = Math.max(1, 2900 - footer.length - 1);
+    const body = clampMrkdwnLines(
+      "*Architecture Decisions*",
+      lines,
+      bodyBudget,
+    );
+    return `${body}\n${footer}`;
+  }
+
+  return clampMrkdwnLines("*Architecture Decisions*", lines, 2900);
+}
+
 function resolveScopedSlackFeature(
   projectRoot: string,
   featureInput: string,
@@ -367,11 +689,12 @@ function resolveScopedSlackFeature(
 
 const handlers: Record<string, SlashCommandHandler> = {
   status: async (args, context) => {
-    const { listRuns } = await import("../db/runs.js");
     const featureId = args[0];
     const resources = context.monitor.getResources();
     const projectId =
       context.projectId ?? resolveProjectId(context.projectRoot);
+    const metadataOnly =
+      context.enrolledProject?.notificationPolicy === "metadata-only";
     const hasMultiProjectQueue = supportsMultiProjectDispatch(context.queue);
     const ownsQueue =
       !context.routingService ||
@@ -395,10 +718,66 @@ const handlers: Record<string, SlashCommandHandler> = {
       const scopedFeatureEntry = checkout
         ? resolveScopedSlackFeature(checkout, featureId)
         : undefined;
-      const lookupFeatureId = scopedFeatureEntry?.featureId ?? featureId;
+      const refusedEscape = checkout
+        ? !scopedFeatureEntry && hasCheckoutSymlinkEscape(checkout, featureId)
+        : false;
+      let lookupFeatureId = scopedFeatureEntry?.featureId ?? featureId;
       const scopedQueueProjectId = context.routingService
         ? projectId
         : undefined;
+
+      // Read disk ship run manifests inside the confined feature directory
+      const scopedFeature = scopedFeatureEntry?.directory;
+      const runsDir = scopedFeature
+        ? scopedFeaturePath(scopedFeature, ".gwrk", "runs")
+        : undefined;
+      const diskRunFiles = runsDir
+        ? fs
+            .readdirSync(runsDir)
+            .filter(
+              (f) =>
+                f.endsWith(".json") &&
+                scopedFeaturePath(runsDir, f) !== undefined,
+            )
+            .sort()
+            .reverse()
+        : [];
+
+      // Look up PlanStore feature (unless checkout confinement refused a symlink escape or no DB is wired)
+      let planFeature:
+        | ReturnType<PlanStore["getPlanStatus"]>["features"][number]
+        | undefined;
+      if (!refusedEscape && context.db) {
+        try {
+          const store = hydratePlanStoreIfEmpty(
+            projectId,
+            checkout,
+            context.db,
+          );
+          if (!store.isEmpty()) {
+            const planStatus = store.getPlanStatus();
+            planFeature = planStatus.features.find(
+              (f) => f.id === lookupFeatureId,
+            );
+            if (!planFeature && !scopedFeatureEntry) {
+              const prefix = /^\d+$/.test(lookupFeatureId)
+                ? lookupFeatureId
+                : `${lookupFeatureId}-`;
+              const matches = planStatus.features.filter((f) =>
+                f.id.startsWith(prefix),
+              );
+              if (matches.length === 1) {
+                planFeature = matches[0];
+              }
+            }
+            if (planFeature) {
+              lookupFeatureId = planFeature.id;
+            }
+          }
+        } catch {
+          // Plan DB unavailable — fall back to legacy queue/runs view
+        }
+      }
 
       // Check in-memory and durable queue first (live dispatches)
       let featureDispatch: DispatchRecord | null | undefined;
@@ -423,41 +802,163 @@ const handlers: Record<string, SlashCommandHandler> = {
             );
         }
       }
+
+      if (planFeature) {
+        let openPrs: Array<{
+          featureId: string;
+          phaseId: string | null;
+          prNumber: number;
+          prUrl: string | null;
+        }> = [];
+        try {
+          openPrs = listOpenPrs(projectId, context.db)
+            .filter((pr) => pr.feature_id === planFeature.id)
+            .map((pr) => ({
+              featureId: pr.feature_id,
+              phaseId: pr.phase_id,
+              prNumber: pr.pr_number,
+              prUrl: pr.pr_url,
+            }));
+        } catch {
+          // Runs DB unavailable — omit open PRs
+        }
+
+        let recentRuns: Array<{
+          id?: number;
+          phaseId: string | null;
+          agentBackend: string | null;
+          exitCode: number | null;
+          durationS: number | null;
+          gateResult: string | null;
+          reviewVerdict: string | null;
+        }> = [];
+        try {
+          recentRuns = listRuns(planFeature.id, projectId, context.db)
+            .slice(0, 5)
+            .map((r) => ({
+              id: r.id,
+              phaseId: r.phase_id ?? null,
+              agentBackend: r.agent_backend ?? null,
+              exitCode: r.exit_code ?? null,
+              durationS: r.duration_s ?? null,
+              gateResult: r.gate_result ?? null,
+              reviewVerdict: r.review_verdict ?? null,
+            }));
+        } catch {
+          // Runs DB unavailable — omit recent runs
+        }
+
+        const featureBlocks = formatSlackFeatureStatusBlocks(
+          {
+            resources: {
+              cpuPercent: resources.cpuPercent,
+              memPercent: resources.memPercent,
+            },
+            projectSlug: context.projectSlug,
+            feature: {
+              id: planFeature.id,
+              name: planFeature.name,
+              status: planFeature.status,
+              spTotal: planFeature.sp_total,
+            },
+            phases: [...planFeature.phases]
+              .sort((a, b) => a.seq - b.seq)
+              .map((p) => ({
+                id: p.id,
+                name: p.name,
+                status: p.status,
+                spEstimate: p.sp_estimate,
+              })),
+            openPrs,
+            recentRuns,
+            activeDispatch: featureDispatch
+              ? {
+                  phaseId: featureDispatch.phaseId,
+                  status: featureDispatch.status,
+                }
+              : null,
+            diskRunCount:
+              diskRunFiles.length > 0 ? diskRunFiles.length : undefined,
+            latestDiskRunFile: diskRunFiles[0] ?? null,
+          },
+          {
+            metadataOnly,
+            portalOrigin: context.portalOrigin,
+            projectSlug: context.projectSlug,
+          },
+        );
+
+        return {
+          response_type: "ephemeral",
+          blocks: featureBlocks,
+        };
+      }
+
       if (featureDispatch) {
         blocks.push({
           type: "section",
           text: {
             type: "mrkdwn",
-            text: `*Feature ${lookupFeatureId}:* ${featureDispatch.status} (${featureDispatch.phaseId})`,
+            text: metadataOnly
+              ? `*Active dispatch:* ${featureDispatch.status}`
+              : `*Feature ${lookupFeatureId}:* ${featureDispatch.status} (${featureDispatch.phaseId})`,
           },
         });
       }
 
       // Always query SQLite for run history
+      let hasRuns = false;
       try {
-        const runs = listRuns(lookupFeatureId, projectId);
+        const runs = context.db
+          ? listRuns(lookupFeatureId, projectId, context.db)
+          : listRuns(lookupFeatureId, projectId);
         if (runs.length > 0) {
-          const recent = runs.slice(0, 5);
-          let text = `*Recent runs for ${lookupFeatureId}:*`;
-          for (const r of recent) {
-            const status =
-              r.exit_code === 0 ? "✅" : r.exit_code === null ? "🔄" : "❌";
-            const phase = r.phase_id || "—";
-            const agent = r.agent_backend || "—";
-            const dur = r.duration_s != null ? `${r.duration_s}s` : "running";
-            const gate = r.gate_result ? ` [${r.gate_result}]` : "";
-            text += `\n${status} ${phase} · ${agent} · ${dur}${gate}`;
+          hasRuns = true;
+          if (metadataOnly) {
+            const latest = runs[0];
+            const verdictParts: string[] = [];
+            if (latest.exit_code !== null && latest.exit_code !== undefined) {
+              verdictParts.push(`exit ${latest.exit_code}`);
+            }
+            if (latest.gate_result) {
+              verdictParts.push(`gate ${latest.gate_result}`);
+            }
+            if (latest.review_verdict) {
+              verdictParts.push(`review ${latest.review_verdict}`);
+            }
+            const text =
+              verdictParts.length > 0
+                ? `*Recent runs:* ${runs.length}\n• Latest run verdict: ${verdictParts.join(" · ")}`
+                : `*Recent runs:* ${runs.length}`;
+            blocks.push({
+              type: "section",
+              text: { type: "mrkdwn", text },
+            });
+          } else {
+            const recent = runs.slice(0, 5);
+            let text = `*Recent runs for ${lookupFeatureId}:*`;
+            for (const r of recent) {
+              const status =
+                r.exit_code === 0 ? "✅" : r.exit_code === null ? "🔄" : "❌";
+              const phase = r.phase_id || "—";
+              const agent = r.agent_backend || "—";
+              const dur = r.duration_s != null ? `${r.duration_s}s` : "running";
+              const gate = r.gate_result ? ` [${r.gate_result}]` : "";
+              text += `\n${status} ${phase} · ${agent} · ${dur}${gate}`;
+            }
+            blocks.push({
+              type: "section",
+              text: { type: "mrkdwn", text },
+            });
           }
-          blocks.push({
-            type: "section",
-            text: { type: "mrkdwn", text },
-          });
         } else if (!featureDispatch) {
           blocks.push({
             type: "section",
             text: {
               type: "mrkdwn",
-              text: `*Feature ${lookupFeatureId}:* No dispatch runs found.`,
+              text: metadataOnly
+                ? "*No dispatch runs found.*"
+                : `*Feature ${lookupFeatureId}:* No dispatch runs found.`,
             },
           });
         }
@@ -465,43 +966,48 @@ const handlers: Record<string, SlashCommandHandler> = {
         // DB not available — fall back to queue-only
       }
 
-      // TODO: Task state should be queried from SQLite via harvest.
-      // When harvest persists task completion to the execution ledger,
-      // add a query here: SELECT phase, completed, total FROM task_state WHERE feature_id = ?
-
       // Also check for spec-local ship runs
-      const scopedFeature = scopedFeatureEntry?.directory;
-      const runsDir = scopedFeature
-        ? scopedFeaturePath(scopedFeature, ".gwrk", "runs")
-        : undefined;
-      if (runsDir) {
-        const files = fs
-          .readdirSync(runsDir)
-          .filter(
-            (f) =>
-              f.endsWith(".json") &&
-              scopedFeaturePath(runsDir, f) !== undefined,
-          )
-          .sort()
-          .reverse();
-        if (files.length > 0) {
+      if (diskRunFiles.length > 0) {
+        blocks.push({
+          type: "section",
+          text: {
+            type: "mrkdwn",
+            text: metadataOnly
+              ? `*Ship runs on disk:* ${diskRunFiles.length}`
+              : `*Ship runs on disk:* ${diskRunFiles.length} (latest: \`${diskRunFiles[0]}\`)`,
+          },
+        });
+      }
+
+      if (
+        !refusedEscape &&
+        context.projectSlug &&
+        (featureDispatch || hasRuns || diskRunFiles.length > 0)
+      ) {
+        const legacyUrl = metadataOnly
+          ? buildProjectOverviewUrl(context.portalOrigin, context.projectSlug)
+          : buildInitiativeDetailUrl(
+              context.portalOrigin,
+              context.projectSlug,
+              lookupFeatureId,
+            );
+        if (legacyUrl) {
           blocks.push({
             type: "section",
             text: {
               type: "mrkdwn",
-              text: `*Ship runs on disk:* ${files.length} (latest: \`${files[0]}\`)`,
+              text: `• <${legacyUrl}|${metadataOnly ? "Open Project Overview in Portal" : "Open Initiative in Portal"}>`,
             },
           });
         }
       }
     } else {
-      const metadataOnly =
-        context.enrolledProject?.notificationPolicy === "metadata-only";
       const checkout = context.routingService
         ? context.verifiedCheckoutRoot
         : context.projectRoot;
 
       let planSummary: PlanStatusSummary | null = null;
+      let initiativesPreview: SlackStatusInitiativesPreview | undefined;
       let pendingProposals: SlackPendingProposalItem[] = [];
       try {
         const summary = await collectProjectPlanSummary(
@@ -513,6 +1019,16 @@ const handlers: Record<string, SlashCommandHandler> = {
           planSummary = summary;
         }
         const store = new PlanStore(projectId, context.db);
+        if (!store.isEmpty()) {
+          const planStatus = store.getPlanStatus();
+          initiativesPreview = {
+            openInitiatives: buildOrderedInitiatives(
+              planStatus.features,
+              "open",
+            ),
+            recentShippedIds: collectRecentShippedIds(planStatus.features),
+          };
+        }
         pendingProposals = store
           .listProposals()
           .filter((p) => p.status === "PENDING")
@@ -601,6 +1117,7 @@ const handlers: Record<string, SlashCommandHandler> = {
               opsStatus?.harvest.unresolvedGateFailures ?? null,
           },
           plan: planSummary,
+          initiativesPreview,
           agentAndSignals: {
             activeDispatches,
             queuedCount,
@@ -614,7 +1131,11 @@ const handlers: Record<string, SlashCommandHandler> = {
             outboxUncertainCount: opsStatus?.delivery.uncertainCount ?? null,
           },
         },
-        { metadataOnly },
+        {
+          metadataOnly,
+          portalOrigin: context.portalOrigin,
+          projectSlug: context.projectSlug,
+        },
       );
 
       return {
@@ -633,6 +1154,7 @@ const handlers: Record<string, SlashCommandHandler> = {
     const sub = args[0] || "status";
     const validSubs = new Set([
       "status",
+      "features",
       "next",
       "waves",
       "critical",
@@ -641,7 +1163,7 @@ const handlers: Record<string, SlashCommandHandler> = {
     ]);
     if (!validSubs.has(sub)) {
       return ephemeralWarning(
-        `:warning: Unknown plan subcommand \`${sub}\`. Use: \`status\`, \`next\`, \`waves\`, \`critical\`, \`verify\`, or \`sync\`.`,
+        `:warning: Unknown plan subcommand \`${sub}\`. Use: \`status\`, \`features\`, \`next\`, \`waves\`, \`critical\`, \`verify\`, or \`sync\`.`,
       );
     }
 
@@ -681,6 +1203,39 @@ const handlers: Record<string, SlashCommandHandler> = {
           error instanceof Error ? error.message : String(error);
         return ephemeralWarning(`:warning: Error: ${errorMessage}`);
       }
+    }
+
+    if (sub === "features") {
+      const rawStage = args[1]?.toLowerCase() ?? "open";
+      if (rawStage !== "open" && rawStage !== "all") {
+        return ephemeralWarning(
+          `:warning: Unknown features stage \`${args[1]}\`. Use \`open\` or \`all\`.`,
+        );
+      }
+      const store = hydratePlanStoreIfEmpty(projectId, checkout, context.db);
+      if (store.isEmpty()) {
+        return ephemeralWarning(
+          ":information_source: Build Plan is empty. Run `/gwrk plan sync` or `gwrk plan init` to initialize from `specs/`.",
+        );
+      }
+      const planStatus = store.getPlanStatus();
+      const lifecycleCounts = countPlanLifecycleStatuses(planStatus.features);
+      const features = buildOrderedInitiatives(planStatus.features, rawStage);
+      return {
+        response_type: "ephemeral",
+        blocks: formatSlackPlanFeaturesBlocks(
+          {
+            stage: rawStage,
+            features,
+            lifecycleCounts,
+          },
+          {
+            metadataOnly,
+            portalOrigin: context.portalOrigin,
+            projectSlug: context.projectSlug,
+          },
+        ),
+      };
     }
 
     const store = hydratePlanStoreIfEmpty(projectId, checkout, context.db);
@@ -1136,7 +1691,14 @@ const handlers: Record<string, SlashCommandHandler> = {
   },
 
   logs: async (args, context) =>
-    buildSlackLogResponse(args, context.projectRoot),
+    buildSlackLogResponse(args, context.projectRoot, {
+      projectId: context.projectId ?? resolveProjectId(context.projectRoot),
+      projectSlug: context.projectSlug,
+      portalOrigin: context.portalOrigin,
+      db: context.db,
+      metadataOnly:
+        context.enrolledProject?.notificationPolicy === "metadata-only",
+    }),
 
   ship: async (args, context) => {
     const featureArg = args[0];
@@ -1351,6 +1913,8 @@ const handlers: Record<string, SlashCommandHandler> = {
         };
       }
       const content = fs.readFileSync(indexPath, "utf-8").trim();
+      const metadataOnly =
+        context.enrolledProject?.notificationPolicy === "metadata-only";
       return {
         response_type: "ephemeral",
         blocks: [
@@ -1358,7 +1922,11 @@ const handlers: Record<string, SlashCommandHandler> = {
             type: "section",
             text: {
               type: "mrkdwn",
-              text: content.slice(0, 2900),
+              text: formatAdrListText(content, {
+                metadataOnly,
+                portalOrigin: context.portalOrigin,
+                projectSlug: context.projectSlug,
+              }),
             },
           },
         ],
@@ -1525,7 +2093,14 @@ const handlers: Record<string, SlashCommandHandler> = {
 export function buildSlackLogResponse(
   args: string[],
   projectRoot: string,
-  options: { exactFeature?: boolean } = {},
+  options: {
+    exactFeature?: boolean;
+    projectId?: string;
+    projectSlug?: string;
+    portalOrigin?: string;
+    db?: Database.Database;
+    metadataOnly?: boolean;
+  } = {},
 ): SlackBlockKit {
   const [featureId, phaseId] = args;
   if (!featureId) {
@@ -1544,9 +2119,16 @@ export function buildSlackLogResponse(
   }
 
   // Read ship run JSON files from specs/<feature>/.gwrk/runs/
-  const featureDir = options.exactFeature
-    ? scopedFeatureDirectory(projectRoot, featureId, { exactId: true })
-    : resolveScopedSlackFeature(projectRoot, featureId)?.directory;
+  const resolvedFeature = options.exactFeature
+    ? (() => {
+        const directory = scopedFeatureDirectory(projectRoot, featureId, {
+          exactId: true,
+        });
+        return directory ? { featureId, directory } : undefined;
+      })()
+    : resolveScopedSlackFeature(projectRoot, featureId);
+  const featureDir = resolvedFeature?.directory;
+  const resolvedFeatureId = resolvedFeature?.featureId ?? featureId;
   const runsDir = featureDir
     ? scopedFeaturePath(featureDir, ".gwrk", "runs")
     : undefined;
@@ -1558,7 +2140,9 @@ export function buildSlackLogResponse(
           type: "section",
           text: {
             type: "mrkdwn",
-            text: `📋 No ship run logs found for *${featureId}* in \`specs/${featureId}/.gwrk/runs/\``,
+            text: options.metadataOnly
+              ? "📋 No ship run logs found."
+              : `📋 No ship run logs found for *${featureId}* in \`specs/${featureId}/.gwrk/runs/\``,
           },
         },
       ],
@@ -1591,7 +2175,9 @@ export function buildSlackLogResponse(
           type: "section",
           text: {
             type: "mrkdwn",
-            text: `📋 No logs found for *${featureId}*${phaseId ? ` phase *${phaseId}*` : ""}`,
+            text: options.metadataOnly
+              ? "📋 No logs found."
+              : `📋 No logs found for *${featureId}*${phaseId ? ` phase *${phaseId}*` : ""}`,
           },
         },
       ],
@@ -1615,14 +2201,62 @@ export function buildSlackLogResponse(
         : run.exit_code
           ? "❌ FAIL"
           : "🔄 IN PROGRESS";
-    let text = `📋 *Latest log: ${latestFile}*\n`;
-    text += `*Status:* ${status}\n`;
-    if (run.feature_id) text += `*Feature:* ${run.feature_id}\n`;
-    if (run.phase_id) text += `*Phase:* ${run.phase_id}\n`;
-    if (run.agent_backend) text += `*Agent:* ${run.agent_backend}\n`;
-    if (run.duration_s != null) text += `*Duration:* ${run.duration_s}s\n`;
-    if (run.gate_result) text += `*Gate:* ${run.gate_result}\n`;
-    if (run.review_verdict) text += `*Review:* ${run.review_verdict}\n`;
+    let text: string;
+    if (options.metadataOnly) {
+      text = "📋 *Latest run log*\n";
+      text += `*Status:* ${status}\n`;
+      if (run.duration_s != null) text += `*Duration:* ${run.duration_s}s\n`;
+      if (run.gate_result) text += `*Gate:* ${run.gate_result}\n`;
+      if (run.review_verdict) text += `*Review:* ${run.review_verdict}\n`;
+      const signalsUrl = options.projectSlug
+        ? buildSignalsUrl(options.portalOrigin, options.projectSlug)
+        : null;
+      if (signalsUrl) {
+        text += `• <${signalsUrl}|Open Signals in Portal>`;
+      }
+    } else {
+      text = `📋 *Latest log: ${latestFile}*\n`;
+      text += `*Status:* ${status}\n`;
+      if (run.feature_id) text += `*Feature:* ${run.feature_id}\n`;
+      if (run.phase_id) text += `*Phase:* ${run.phase_id}\n`;
+      if (run.agent_backend) text += `*Agent:* ${run.agent_backend}\n`;
+      if (run.duration_s != null) text += `*Duration:* ${run.duration_s}s\n`;
+      if (run.gate_result) text += `*Gate:* ${run.gate_result}\n`;
+      if (run.review_verdict) text += `*Review:* ${run.review_verdict}\n`;
+
+      const targetFeatureId =
+        typeof run.feature_id === "string" && run.feature_id.length > 0
+          ? run.feature_id
+          : resolvedFeatureId;
+      let latestRunId: number | undefined;
+      if (options.projectId) {
+        try {
+          const dbRuns = options.db
+            ? listRuns(targetFeatureId, options.projectId, options.db)
+            : listRuns(targetFeatureId, options.projectId);
+          const runPhase =
+            typeof run.phase_id === "string" ? run.phase_id : undefined;
+          const matched =
+            (runPhase
+              ? dbRuns.find((r) => r.phase_id === runPhase && r.id != null)
+              : undefined) ?? dbRuns.find((r) => r.id != null);
+          latestRunId = matched?.id;
+        } catch {
+          // SQLite run ID resolution is best-effort
+        }
+      }
+      const detailUrl = options.projectSlug
+        ? buildInitiativeDetailUrl(
+            options.portalOrigin,
+            options.projectSlug,
+            targetFeatureId,
+            { run: latestRunId },
+          )
+        : null;
+      if (detailUrl) {
+        text += `• <${detailUrl}|Open Run in Portal>`;
+      }
+    }
 
     blocks.push({
       type: "section",
@@ -1645,7 +2279,7 @@ export function buildSlackLogResponse(
       type: "section",
       text: {
         type: "mrkdwn",
-        text: `📋 *${latestFile}*\n_Could not parse log file._`,
+        text: `📋 *${options.metadataOnly ? "Latest run log" : latestFile}*\n_Could not parse log file._`,
       },
     });
   }
@@ -1739,7 +2373,7 @@ export async function handleSlashCommand(
               "",
               "*Observe*",
               "  `/gwrk status [feature]` — system + feature status",
-              "  `/gwrk plan [status|next|waves|critical|verify|sync]` — build plan status, ready queue, waves, critical path, drift, and sync",
+              "  `/gwrk plan [status|features|next|waves|critical|verify|sync]` — build plan status, initiatives, ready queue, waves, critical path, drift, and sync",
               "  `/gwrk pulse` — git velocity dashboard",
               "  `/gwrk effort <feature>` — effort estimation",
               "  `/gwrk logs [feature]` — latest run logs",

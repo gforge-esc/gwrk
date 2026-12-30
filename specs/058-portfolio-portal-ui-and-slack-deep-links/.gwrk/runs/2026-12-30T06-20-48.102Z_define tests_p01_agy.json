@@ -1,0 +1,21 @@
+{
+  "runId": "2026-12-30T06:20:48.102Z_define_p01",
+  "feature": "058-portfolio-portal-ui-and-slack-deep-links",
+  "phase": "p01",
+  "command": "define tests",
+  "agent": "agy",
+  "model": "unknown",
+  "startedAt": "2026-12-30T06:20:48.102Z",
+  "finishedAt": "2026-12-30T06:25:10.578Z",
+  "durationS": 262,
+  "exitCode": 0,
+  "attempt": 1,
+  "filesChanged": 5,
+  "linesAdded": 943,
+  "linesDeleted": 6,
+  "gitCommit": "796f5096d99418a6fd7f77bc9266d3a3344e136c",
+  "gitBranch": "feat/058-define",
+  "digest": [],
+  "requestedModel": "unknown",
+  "observedModel": "unknown"
+}

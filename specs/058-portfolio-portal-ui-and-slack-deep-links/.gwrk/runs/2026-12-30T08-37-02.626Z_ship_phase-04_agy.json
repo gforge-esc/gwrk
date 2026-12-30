@@ -1,0 +1,30 @@
+{
+  "runId": "2026-12-30T08:37:02.626Z_ship_p04",
+  "feature": "058-portfolio-portal-ui-and-slack-deep-links",
+  "phase": "phase-04",
+  "command": "ship",
+  "agent": "agy",
+  "model": "default",
+  "deviceId": "1fe12b55-5096-40d7-bf54-efae5553c267",
+  "hostname": "mbp.local",
+  "usage": {
+    "inputTokens": 398701,
+    "outputTokens": 48517,
+    "totalTokens": 447218
+  },
+  "startedAt": "2026-12-30T08:37:02.626Z",
+  "finishedAt": "2026-12-30T08:50:38.974Z",
+  "durationS": 816,
+  "exitCode": 0,
+  "attempt": 1,
+  "gateResult": "PASS",
+  "reviewVerdict": "GO",
+  "filesChanged": 4,
+  "linesAdded": 563,
+  "linesDeleted": 15,
+  "gitCommit": "030099ead4995001b5e768c71786f8f419998efc",
+  "gitBranch": "feat/058-portfolio-portal-ui-and-slack-deep-links",
+  "digest": [],
+  "requestedModel": "default",
+  "observedModel": "unknown"
+}

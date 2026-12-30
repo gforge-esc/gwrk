@@ -59,7 +59,13 @@ vi.mock("../db/runs.js", async (importOriginal) => {
       pr_number: 42,
       pr_url: "https://github.com/test/pr/42",
     }),
-    listRuns: vi.fn().mockReturnValue([]),
+    listRuns: vi.fn(
+      (
+        featureId: Parameters<typeof actual.listRuns>[0],
+        projectId: Parameters<typeof actual.listRuns>[1],
+        db?: Parameters<typeof actual.listRuns>[2],
+      ) => (db ? actual.listRuns(featureId, projectId, db) : []),
+    ),
     getStats: vi.fn().mockReturnValue([]),
     listOpenPrs: vi.fn(
       (projectId: string, db?: Parameters<typeof actual.listOpenPrs>[1]) =>
@@ -1468,11 +1474,12 @@ describe("Phase 4: Ontology-aligned Slack /gwrk status, /gwrk plan, and /gwrk he
     const okSync = await handleSlashCommand("plan sync", opCtx);
     expect(JSON.stringify(okSync.blocks)).toContain("Synced:");
 
-    // Help text includes /gwrk plan
+    // Help text includes /gwrk plan with features and sync
     const helpRes = await handleSlashCommand("help", viewerCtx);
-    expect(JSON.stringify(helpRes.blocks)).toContain(
-      "/gwrk plan [status|next|waves|critical|verify|sync]",
-    );
+    const helpText = JSON.stringify(helpRes.blocks);
+    expect(helpText).toContain("/gwrk plan");
+    expect(helpText).toContain("features");
+    expect(helpText).toContain("sync");
 
     // Switch Alpha to metadata-only and verify zero canary leakage across status & all plan subcommands
     registry.enrollProject({
@@ -1503,5 +1510,311 @@ describe("Phase 4: Ontology-aligned Slack /gwrk status, /gwrk plan, and /gwrk he
         }
       }
     }
+  });
+});
+
+describe("FR-005 / FR-006 / US-003 / US-004 / TR-005 / TR-006: Feature 058 symlink confinement, legacy fallback, and confined deep links", () => {
+  type CommandContextWithPortal = CommandContext & {
+    portalOrigin?: string;
+  };
+  type LogResponseOptionsWithPortal = NonNullable<
+    Parameters<typeof buildSlackLogResponse>[2]
+  > & {
+    projectId?: string;
+    projectSlug?: string;
+    portalOrigin?: string;
+    db?: NonNullable<CommandContext["db"]>;
+    metadataOnly?: boolean;
+  };
+
+  it("FR-005: backs /gwrk status <feature> with PlanStore, open PRs, runs, and detail deep link", async () => {
+    const { openDatabase } = await import("../db/index.js");
+    const { createSqliteProjectRegistryAdapter } = await import(
+      "../adapters/sqlite/index.js"
+    );
+    const { PlanStore } = await import("../engine/plan-store.js");
+
+    const root = mkdtempSync(join(tmpdir(), "gwrk-058-status-confinement-"));
+    onTestFinished(() => rmSync(root, { recursive: true, force: true }));
+    const alpha = initCheckout(SYNTHETIC_PROJECT_ALPHA, join(root, "alpha"));
+    const beta = initCheckout(SYNTHETIC_PROJECT_BETA, join(root, "beta"));
+    const db = openDatabase({ dbPath: join(root, "gwrk.db") });
+    onTestFinished(() => db.close());
+    const registry = createSqliteProjectRegistryAdapter({ db });
+    registry.enrollProject({
+      ...alpha,
+      legacyProjectIds: [],
+    });
+    registry.enrollProject({
+      ...beta,
+      legacyProjectIds: [],
+    });
+    registry.setRoleBinding({
+      projectId: alpha.projectId,
+      principalType: "slack_user",
+      principalId: `${SYNTHETIC_WORKSPACE_ID}:${SYNTHETIC_USER_VIEWER}`,
+      role: "viewer",
+    });
+
+    // Seed 058-escaped in alpha's PlanStore, then point alpha/specs/058-escaped at beta via symlink
+    const store = new PlanStore(alpha.projectId, db);
+    store.addFeature({
+      id: "058-escaped",
+      name: "Escaped PlanStore Feature",
+      status: "IN_PROGRESS",
+      sp_total: 5,
+    });
+    store.addPhase({
+      id: "058-escaped/phase-01",
+      feature_id: "058-escaped",
+      name: "Escaped Phase",
+      status: "IN_PROGRESS",
+      health: "CLEAN",
+      sp_estimate: 5,
+      seq: 1,
+    });
+    const betaEscaped = join(beta.localRoot, "specs", "058-escaped");
+    mkdirSync(join(betaEscaped, ".gwrk", "runs"), { recursive: true });
+    writeFileSync(
+      join(betaEscaped, ".gwrk", "runs", "foreign-beta-run.json"),
+      JSON.stringify({ exit_code: 0 }),
+    );
+    mkdirSync(join(alpha.localRoot, "specs"), { recursive: true });
+    symlinkSync(
+      betaEscaped,
+      join(alpha.localRoot, "specs", "058-escaped"),
+      "dir",
+    );
+
+    const mockQueue = {
+      getQueue: vi.fn().mockReturnValue({
+        active: [],
+        queued: [],
+        throttled: false,
+        paused: false,
+      }),
+      getDispatch: vi.fn((fid: string) =>
+        fid === "099-legacy-only"
+          ? {
+              featureId: "099-legacy-only",
+              status: "running",
+              phaseId: "phase-03",
+            }
+          : undefined,
+      ),
+      enqueue: vi.fn(),
+      pause: vi.fn(),
+    } as unknown as DispatchQueue;
+    const routingService = createProjectRoutingService({ registry });
+    const viewerCtx: CommandContextWithPortal = {
+      userId: SYNTHETIC_USER_VIEWER,
+      channelId: SYNTHETIC_CHANNEL_ALPHA,
+      workspaceId: SYNTHETIC_WORKSPACE_ID,
+      projectRoot: alpha.localRoot,
+      buildServerUrl: "http://localhost:3000",
+      queue: mockQueue,
+      queueProjectId: alpha.projectId,
+      monitor: {
+        getResources: vi.fn().mockReturnValue({
+          cpuPercent: 12.5,
+          memPercent: 34.0,
+          diskFreeGb: 50,
+        }),
+      } as unknown as SystemMonitor,
+      git: { mergePhaseBack: vi.fn() } as unknown as GitManager,
+      routingService,
+      vcs: createSyntheticVcsPort(),
+      db,
+      portalOrigin: "https://gwrk.gforge.ai",
+    };
+
+    // 1. Symlink escape inside present checkout MUST NOT leak foreign runs or bypass confinement via PlanStore
+    const escapedRes = await handleSlashCommand(
+      "status 058-escaped",
+      viewerCtx as CommandContext,
+    );
+    expect(escapedRes.response_type).toBe("ephemeral");
+    const escapedText = JSON.stringify(escapedRes.blocks);
+    expect(escapedText).not.toContain("foreign-beta-run.json");
+    expect(escapedText).not.toContain("Escaped Phase");
+    expect(escapedText).toContain("No dispatch runs found");
+
+    // 2. Legacy dispatch fallback when feature is absent from PlanStore keeps legacy text and adds detail link
+    const legacyRes = await handleSlashCommand(
+      "status 099-legacy-only",
+      viewerCtx as CommandContext,
+    );
+    expect(legacyRes.response_type).toBe("ephemeral");
+    const legacyText = JSON.stringify(legacyRes.blocks);
+    expect(legacyText).toContain(
+      "*Feature 099-legacy-only:* running (phase-03)",
+    );
+    expect(legacyText).toContain(
+      "https://gwrk.gforge.ai/?project=alpha&initiative=099-legacy-only",
+    );
+
+    // 3. Unknown feature absent from PlanStore, queue, and runs DB keeps legacy No dispatch runs found
+    const unknownRes = await handleSlashCommand(
+      "status 098-unknown-feature",
+      viewerCtx as CommandContext,
+    );
+    expect(JSON.stringify(unknownRes.blocks)).toContain(
+      "*Feature 098-unknown-feature:* No dispatch runs found.",
+    );
+  });
+
+  it("FR-006: preserves plain-text decision index checkout isolation with Decisions deep link and confined buildSlackLogResponse deep links", async () => {
+    const { openDatabase } = await import("../db/index.js");
+    const { recordRun } = await import("../db/runs.js");
+    const { createSqliteProjectRegistryAdapter } = await import(
+      "../adapters/sqlite/index.js"
+    );
+
+    const root = mkdtempSync(join(tmpdir(), "gwrk-058-adr-logs-confinement-"));
+    onTestFinished(() => rmSync(root, { recursive: true, force: true }));
+    const alpha = initCheckout(SYNTHETIC_PROJECT_ALPHA, join(root, "alpha"));
+    const beta = initCheckout(SYNTHETIC_PROJECT_BETA, join(root, "beta"));
+    const db = openDatabase({ dbPath: join(root, "gwrk.db") });
+    onTestFinished(() => db.close());
+    const registry = createSqliteProjectRegistryAdapter({ db });
+    registry.enrollProject({ ...alpha, legacyProjectIds: [] });
+    registry.setRoleBinding({
+      projectId: alpha.projectId,
+      principalType: "slack_user",
+      principalId: `${SYNTHETIC_WORKSPACE_ID}:${SYNTHETIC_USER_VIEWER}`,
+      role: "viewer",
+    });
+
+    const localDecisions = join(alpha.localRoot, ".gwrk", "decisions");
+    const foreignDecisions = join(beta.localRoot, ".gwrk", "decisions");
+    mkdirSync(localDecisions, { recursive: true });
+    mkdirSync(foreignDecisions, { recursive: true });
+    const localIndex = join(localDecisions, "index.md");
+    const foreignIndex = join(foreignDecisions, "index.md");
+    writeFileSync(localIndex, "Alpha plain decision notes");
+    writeFileSync(foreignIndex, "Beta private decision notes");
+
+    const viewerCtx: CommandContextWithPortal = {
+      userId: SYNTHETIC_USER_VIEWER,
+      channelId: SYNTHETIC_CHANNEL_ALPHA,
+      workspaceId: SYNTHETIC_WORKSPACE_ID,
+      projectRoot: alpha.localRoot,
+      buildServerUrl: "http://localhost:3000",
+      queue: {
+        getQueue: vi.fn().mockReturnValue({
+          active: [],
+          queued: [],
+          throttled: false,
+          paused: false,
+        }),
+        getDispatch: vi.fn(),
+        enqueue: vi.fn(),
+        pause: vi.fn(),
+      } as unknown as DispatchQueue,
+      queueProjectId: alpha.projectId,
+      monitor: {
+        getResources: vi.fn().mockReturnValue({
+          cpuPercent: 10,
+          memPercent: 20,
+          diskFreeGb: 50,
+        }),
+      } as unknown as SystemMonitor,
+      git: { mergePhaseBack: vi.fn() } as unknown as GitManager,
+      routingService: createProjectRoutingService({ registry }),
+      vcs: createSyntheticVcsPort(),
+      db,
+      portalOrigin: "https://gwrk.gforge.ai",
+    };
+
+    // Plain-text index preserves content and appends Decisions deep link
+    const plainRes = await handleSlashCommand(
+      "adr list",
+      viewerCtx as CommandContext,
+    );
+    const plainText = JSON.stringify(plainRes.blocks);
+    expect(plainText).toContain("Alpha plain decision notes");
+    expect(plainText).toContain(
+      "https://gwrk.gforge.ai/?project=alpha&view=decisions",
+    );
+
+    // Symlinked foreign index is refused without leaking foreign content
+    rmSync(localIndex);
+    symlinkSync(foreignIndex, localIndex);
+    const linkedRes = await handleSlashCommand(
+      "adr list",
+      viewerCtx as CommandContext,
+    );
+    expect(JSON.stringify(linkedRes.blocks)).not.toContain(
+      "Beta private decision notes",
+    );
+
+    // Direct buildSlackLogResponse resolves SQLite runId and obeys metadataOnly and symlink confinement
+    const localRuns = join(
+      alpha.localRoot,
+      "specs",
+      "001-local",
+      ".gwrk",
+      "runs",
+    );
+    mkdirSync(localRuns, { recursive: true });
+    writeFileSync(
+      join(localRuns, "2026-12-29_phase-01.json"),
+      JSON.stringify({
+        feature_id: "001-local",
+        phase_id: "phase-01",
+        agent_backend: "agy",
+        exit_code: 0,
+        duration_s: 31,
+        gate_result: "PASS",
+        review_verdict: "GO",
+      }),
+    );
+    const runId = recordRun(
+      {
+        feature_id: "001-local",
+        phase_id: "phase-01",
+        project_id: alpha.projectId,
+        command: "ship",
+        agent_backend: "agy",
+        exit_code: 0,
+        duration_s: 31,
+        gate_result: "PASS",
+        review_verdict: "GO",
+      },
+      db,
+    );
+
+    const fullOpts: LogResponseOptionsWithPortal = {
+      projectId: alpha.projectId,
+      projectSlug: "alpha",
+      portalOrigin: "https://gwrk.gforge.ai",
+      db,
+      metadataOnly: false,
+    };
+    const fullLog = buildSlackLogResponse(
+      ["001-local"],
+      alpha.localRoot,
+      fullOpts as Parameters<typeof buildSlackLogResponse>[2],
+    );
+    expect(JSON.stringify(fullLog.blocks)).toContain(
+      `https://gwrk.gforge.ai/?project=alpha&initiative=001-local&run=${runId}`,
+    );
+
+    const redactedOpts: LogResponseOptionsWithPortal = {
+      ...fullOpts,
+      metadataOnly: true,
+    };
+    const redactedLog = buildSlackLogResponse(
+      ["001-local"],
+      alpha.localRoot,
+      redactedOpts as Parameters<typeof buildSlackLogResponse>[2],
+    );
+    const redactedLogText = JSON.stringify(redactedLog.blocks);
+    expect(redactedLogText).toContain("PASS");
+    expect(redactedLogText).not.toContain("2026-12-29_phase-01.json");
+    expect(redactedLogText).not.toContain("001-local");
+    expect(redactedLogText).toContain(
+      "https://gwrk.gforge.ai/?project=alpha&view=signals",
+    );
   });
 });
