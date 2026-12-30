@@ -2,7 +2,12 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+/**
+ * @phase 4
+ */
+
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { z } from "zod";
 import { ShipOrchestrator } from "./ship-orchestrator";
 import { ShipStage } from "./ship-types";
 import * as fs from "node:fs";
@@ -47,6 +52,8 @@ vi.mock("./test-activator", () => ({
 }));
 vi.mock("../utils/manifest", () => ({
   assembleDigest: vi.fn().mockReturnValue(["mock digest"]),
+  generateRunId: vi.fn().mockReturnValue("20261230T000000Z_ship_phase-01"),
+  writeManifest: vi.fn(),
 }));
 vi.mock("./profile-detector", () => ({
   detectProfile: vi.fn().mockResolvedValue({ type: "nodejs" }),
@@ -706,5 +713,377 @@ describe("ShipOrchestrator", () => {
       const orchestrator = new ShipOrchestrator(config);
       expect(await (orchestrator as any).runIntegrationGate()).toBeNull();
     });
+  });
+});
+
+const ShipStageResultSchema = z.object({
+  success: z.boolean(),
+  exitCode: z.number().int(),
+  error: z.string().optional(),
+  nextStage: z.nativeEnum(ShipStage).optional(),
+});
+
+describe.skip("FR-012: reads feature specs from target branch ref and pushes detached HEAD to refs/heads/<branch>", () => {
+  const detachedConfig = {
+    featureId: "059-closed-loop-stage-contracts",
+    phaseId: "phase-04",
+    backend: "gemini",
+    maxIterations: 3,
+    ciTimeout: 30,
+    cwd: "/mock/detached-worktree",
+    branchName: "feat/059-closed-loop-stage-contracts",
+    trunkBranch: "develop",
+  };
+
+  function recordedCommands(): string[] {
+    const syncCmds = vi.mocked(execSync).mock.calls.map((call) => String(call[0]));
+    const fileCmds = vi
+      .mocked(execFileSync)
+      .mock.calls.map((call) =>
+        Array.isArray(call[1])
+          ? `${String(call[0])} ${(call[1] as string[]).join(" ")}`
+          : String(call[0]),
+      );
+    return [...syncCmds, ...fileCmds];
+  }
+
+  function routeCommands(handler: (cmd: string) => string) {
+    vi.mocked(execSync).mockImplementation((cmd: string) => handler(String(cmd)) as never);
+    vi.mocked(execFileSync).mockImplementation(
+      (file: string, args?: readonly string[], opts?: { encoding?: string }) => {
+        const full = Array.isArray(args) ? `${file} ${args.join(" ")}` : file;
+        const out = handler(full);
+        return (opts?.encoding ? out : Buffer.from(out)) as never;
+      },
+    );
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(fs.existsSync).mockReturnValue(true);
+    vi.mocked(git.isDirty).mockResolvedValue(false);
+    vi.mocked(git.getCurrentBranch).mockReturnValue("HEAD");
+    vi.mocked(git.getCurrentCommit).mockReturnValue("abc1234");
+    vi.mocked(git.getDiffStats).mockReturnValue({
+      filesChanged: 2,
+      linesAdded: 18,
+      linesDeleted: 4,
+    });
+    vi.mocked(state.loadTaskState).mockReturnValue({
+      featureId: detachedConfig.featureId,
+      createdAt: new Date().toISOString(),
+      phases: [
+        {
+          id: "phase-04",
+          title: "Phase 4",
+          tasks: [
+            {
+              id: "T001",
+              title: "Detached worktree ship",
+              description: "Verify detached push",
+              status: "completed",
+              gateScript: "gates/T001-gate.sh",
+            },
+          ],
+        },
+      ],
+    });
+  });
+
+  it("US-007 / TR-010: stageBranchSetup skips git checkout under detached HEAD, checks ensurePushable against HEAD, sets state.branchName, and captures baseline", async () => {
+    routeCommands((cmd) => {
+      if (cmd.includes("git rev-parse --verify --quiet refs/remotes/origin/")) {
+        return "abc1234";
+      }
+      if (cmd.includes("git rev-list --count HEAD..origin/feat/059-closed-loop-stage-contracts")) {
+        return "0";
+      }
+      return "";
+    });
+
+    const orchestrator = new ShipOrchestrator(detachedConfig);
+    const baselineSpy = vi
+      .spyOn(orchestrator as any, "captureTestBaseline")
+      .mockResolvedValue(undefined);
+
+    const rawResult = await (orchestrator as any).stageBranchSetup();
+    const result = ShipStageResultSchema.parse(rawResult);
+
+    expect(result.success).toBe(true);
+    expect(result.exitCode).toBe(0);
+    expect((orchestrator as any).state.branchName).toBe(
+      "feat/059-closed-loop-stage-contracts",
+    );
+    expect(baselineSpy).toHaveBeenCalledTimes(1);
+
+    const cmds = recordedCommands();
+    expect(cmds.some((c) => c.startsWith("git checkout"))).toBe(false);
+    expect(cmds).toContain(
+      "git rev-list --count HEAD..origin/feat/059-closed-loop-stage-contracts",
+    );
+  });
+
+  it("US-007 / TR-010: stageBranchSetup fast-forwards detached HEAD via git merge --ff-only when behind origin", async () => {
+    routeCommands((cmd) => {
+      if (cmd.includes("git rev-parse --verify --quiet refs/remotes/origin/")) {
+        return "def5678";
+      }
+      if (cmd.includes("git rev-list --count HEAD..origin/feat/059-closed-loop-stage-contracts")) {
+        return "2";
+      }
+      if (cmd.includes("git rev-list --count origin/feat/059-closed-loop-stage-contracts..HEAD")) {
+        return "0";
+      }
+      return "";
+    });
+
+    const orchestrator = new ShipOrchestrator(detachedConfig);
+    vi.spyOn(orchestrator as any, "captureTestBaseline").mockResolvedValue(undefined);
+
+    const result = ShipStageResultSchema.parse(
+      await (orchestrator as any).stageBranchSetup(),
+    );
+
+    expect(result.success).toBe(true);
+    const cmds = recordedCommands();
+    expect(cmds.some((c) => c.startsWith("git checkout"))).toBe(false);
+    expect(cmds).toContain(
+      "git merge --ff-only origin/feat/059-closed-loop-stage-contracts",
+    );
+  });
+
+  it("US-007 / TR-010 (negative): stageBranchSetup fails fast without checkout when detached HEAD has diverged from origin", async () => {
+    routeCommands((cmd) => {
+      if (cmd.includes("git rev-parse --verify --quiet refs/remotes/origin/")) {
+        return "def5678";
+      }
+      if (cmd.includes("git rev-list --count HEAD..origin/feat/059-closed-loop-stage-contracts")) {
+        return "1";
+      }
+      if (cmd.includes("git rev-list --count origin/feat/059-closed-loop-stage-contracts..HEAD")) {
+        return "2";
+      }
+      return "";
+    });
+
+    const orchestrator = new ShipOrchestrator(detachedConfig);
+    const result = ShipStageResultSchema.parse(
+      await (orchestrator as any).stageBranchSetup(),
+    );
+
+    expect(result.success).toBe(false);
+    expect(result.exitCode).toBe(1);
+    expect(result.error).toMatch(/diverged/i);
+    expect(recordedCommands().some((c) => c.startsWith("git checkout"))).toBe(false);
+  });
+
+  it("US-007 / TR-010: ShipOrchestrator.run permits detached HEAD during crash-recovery resumption when state.branchName matches target branch", async () => {
+    routeCommands(() => "");
+
+    const orchestrator = new ShipOrchestrator(detachedConfig, {
+      stage: ShipStage.PR_CI,
+      iteration: 1,
+      featureId: detachedConfig.featureId,
+      phaseId: detachedConfig.phaseId,
+      startedAt: new Date().toISOString(),
+      runId: "resume-detached-059",
+      backend: detachedConfig.backend,
+      branchName: detachedConfig.branchName,
+      failureContext: null,
+    });
+    vi.spyOn(orchestrator as any, "stagePrCi").mockResolvedValue({
+      success: true,
+      exitCode: 0,
+      nextStage: ShipStage.DONE,
+    });
+
+    const exitCode = await orchestrator.run();
+
+    expect(exitCode).toBe(0);
+    expect(recordedCommands().some((c) => c.startsWith("git checkout"))).toBe(false);
+  });
+
+  it("US-007 / TR-010: stagePrCi pushes HEAD:refs/heads/<branch> when detached and skips local update-ref when another worktree owns the branch", async () => {
+    routeCommands((cmd) => {
+      if (cmd === "git status --porcelain") return "";
+      if (cmd.includes("git worktree list --porcelain")) {
+        return (
+          "worktree /main/checkout\n" +
+          "HEAD deadbeef\n" +
+          "branch refs/heads/feat/059-closed-loop-stage-contracts\n\n" +
+          "worktree /mock/detached-worktree\n" +
+          "HEAD abc1234\n" +
+          "detached\n\n"
+        );
+      }
+      if (cmd.includes("gh pr list")) return "";
+      if (cmd.includes("gh pr create")) return "https://github.com/mock/pull/59";
+      if (cmd.includes("gh pr view") && cmd.includes("--json url"))
+        return "https://github.com/mock/pull/59";
+      if (cmd.includes("gh pr checks")) return "";
+      return "";
+    });
+
+    const orchestrator = new ShipOrchestrator(detachedConfig, {
+      stage: ShipStage.PR_CI,
+      iteration: 1,
+      featureId: detachedConfig.featureId,
+      phaseId: detachedConfig.phaseId,
+      startedAt: new Date().toISOString(),
+      runId: "detached-pr-owned",
+      backend: detachedConfig.backend,
+      branchName: detachedConfig.branchName,
+      gateResult: "PASS",
+      reviewVerdict: "GO",
+      failureContext: null,
+    });
+
+    const result = ShipStageResultSchema.parse(
+      await (orchestrator as any).stagePrCi(),
+    );
+
+    expect(result.success).toBe(true);
+    expect(result.exitCode).toBe(0);
+    const cmds = recordedCommands();
+    expect(cmds).toContain(
+      "git push -u origin HEAD:refs/heads/feat/059-closed-loop-stage-contracts",
+    );
+    expect(cmds).not.toContain(
+      "git push -u origin feat/059-closed-loop-stage-contracts",
+    );
+    expect(cmds.some((c) => c.includes("git worktree list --porcelain"))).toBe(true);
+    expect(cmds.some((c) => c.startsWith("git update-ref"))).toBe(false);
+  });
+
+  it("US-007 / TR-010: stagePrCi pushes HEAD:refs/heads/<branch> when detached and updates local ref via git update-ref when zero worktrees own the branch", async () => {
+    routeCommands((cmd) => {
+      if (cmd === "git status --porcelain") return "";
+      if (cmd.includes("git worktree list --porcelain")) {
+        return (
+          "worktree /main/checkout\n" +
+          "HEAD deadbeef\n" +
+          "branch refs/heads/develop\n\n" +
+          "worktree /mock/detached-worktree\n" +
+          "HEAD abc1234\n" +
+          "detached\n\n"
+        );
+      }
+      if (cmd.includes("gh pr list")) return "";
+      if (cmd.includes("gh pr create")) return "https://github.com/mock/pull/60";
+      if (cmd.includes("gh pr view") && cmd.includes("--json url"))
+        return "https://github.com/mock/pull/60";
+      if (cmd.includes("gh pr checks")) return "";
+      return "";
+    });
+
+    const orchestrator = new ShipOrchestrator(detachedConfig, {
+      stage: ShipStage.PR_CI,
+      iteration: 1,
+      featureId: detachedConfig.featureId,
+      phaseId: detachedConfig.phaseId,
+      startedAt: new Date().toISOString(),
+      runId: "detached-pr-unowned",
+      backend: detachedConfig.backend,
+      branchName: detachedConfig.branchName,
+      gateResult: "PASS",
+      reviewVerdict: "GO",
+      failureContext: null,
+    });
+
+    const result = ShipStageResultSchema.parse(
+      await (orchestrator as any).stagePrCi(),
+    );
+
+    expect(result.success).toBe(true);
+    expect(result.exitCode).toBe(0);
+    const cmds = recordedCommands();
+    expect(cmds).toContain(
+      "git push -u origin HEAD:refs/heads/feat/059-closed-loop-stage-contracts",
+    );
+    expect(cmds).toContain(
+      "git update-ref refs/heads/feat/059-closed-loop-stage-contracts HEAD",
+    );
+  });
+
+  it("US-007 / TR-010 (negative): stagePrCi fails with git push stderr and leaves local ref untouched when detached push is rejected by remote", async () => {
+    routeCommands((cmd) => {
+      if (cmd === "git status --porcelain") return "";
+      if (cmd.startsWith("git push ")) {
+        throw new Error(
+          "error: failed to push some refs to origin (non-fast-forward)",
+        );
+      }
+      return "";
+    });
+
+    const orchestrator = new ShipOrchestrator(detachedConfig, {
+      stage: ShipStage.PR_CI,
+      iteration: 1,
+      featureId: detachedConfig.featureId,
+      phaseId: detachedConfig.phaseId,
+      startedAt: new Date().toISOString(),
+      runId: "detached-pr-rejected",
+      backend: detachedConfig.backend,
+      branchName: detachedConfig.branchName,
+      gateResult: "PASS",
+      reviewVerdict: "GO",
+      failureContext: null,
+    });
+
+    const result = ShipStageResultSchema.parse(
+      await (orchestrator as any).stagePrCi(),
+    );
+
+    expect(result.success).toBe(false);
+    expect(result.exitCode).toBe(1);
+    expect(result.error).toMatch(/failed to push|non-fast-forward/i);
+    const cmds = recordedCommands();
+    expect(cmds).toContain(
+      "git push -u origin HEAD:refs/heads/feat/059-closed-loop-stage-contracts",
+    );
+    expect(cmds.some((c) => c.startsWith("git update-ref"))).toBe(false);
+  });
+
+  it("US-007 / TR-010: stagePrCi preserves attached git push -u origin <branch> and skips git update-ref when HEAD is not detached", async () => {
+    vi.mocked(git.getCurrentBranch).mockReturnValue(
+      "feat/059-closed-loop-stage-contracts",
+    );
+    routeCommands((cmd) => {
+      if (cmd === "git status --porcelain") return "";
+      if (cmd.includes("gh pr list")) return "";
+      if (cmd.includes("gh pr create")) return "https://github.com/mock/pull/61";
+      if (cmd.includes("gh pr view") && cmd.includes("--json url"))
+        return "https://github.com/mock/pull/61";
+      if (cmd.includes("gh pr checks")) return "";
+      return "";
+    });
+
+    const orchestrator = new ShipOrchestrator(detachedConfig, {
+      stage: ShipStage.PR_CI,
+      iteration: 1,
+      featureId: detachedConfig.featureId,
+      phaseId: detachedConfig.phaseId,
+      startedAt: new Date().toISOString(),
+      runId: "attached-pr",
+      backend: detachedConfig.backend,
+      branchName: detachedConfig.branchName,
+      gateResult: "PASS",
+      reviewVerdict: "GO",
+      failureContext: null,
+    });
+
+    const result = ShipStageResultSchema.parse(
+      await (orchestrator as any).stagePrCi(),
+    );
+
+    expect(result.success).toBe(true);
+    const cmds = recordedCommands();
+    expect(cmds).toContain(
+      "git push -u origin feat/059-closed-loop-stage-contracts",
+    );
+    expect(
+      cmds.some((c) => c.includes("HEAD:refs/heads/")),
+    ).toBe(false);
+    expect(cmds.some((c) => c.startsWith("git update-ref"))).toBe(false);
   });
 });

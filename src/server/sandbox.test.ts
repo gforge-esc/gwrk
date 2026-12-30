@@ -2,12 +2,18 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { execSync } from "node:child_process";
+/**
+ * @phase 4
+ */
+
+import { execFileSync, execSync } from "node:child_process";
 import fs from "node:fs";
 import { type Mock, beforeEach, describe, expect, it, vi } from "vitest";
+import { z } from "zod";
 import { SandboxManager } from "./sandbox.js";
 
 vi.mock("node:child_process", () => ({
+  execFileSync: vi.fn(),
   execSync: vi.fn(),
 }));
 
@@ -15,20 +21,46 @@ vi.mock("node:fs", () => ({
   default: {
     existsSync: vi.fn(),
     mkdirSync: vi.fn(),
-    rmSync: vi.fn(),
+    readFileSync: vi.fn(),
     readdirSync: vi.fn(),
+    realpathSync: vi.fn((p: string) => String(p)),
+    rmSync: vi.fn(),
+    writeFileSync: vi.fn(),
   },
   existsSync: vi.fn(),
   mkdirSync: vi.fn(),
-  rmSync: vi.fn(),
+  readFileSync: vi.fn(),
   readdirSync: vi.fn(),
+  realpathSync: vi.fn((p: string) => String(p)),
+  rmSync: vi.fn(),
+  writeFileSync: vi.fn(),
 }));
+
+const SandboxRecordSchema = z.object({
+  id: z.string().min(1),
+  workDir: z.string().min(1),
+  featureId: z.string().min(1),
+  createdAt: z.string().min(1),
+});
+
+function collectWorktreeCommands(): string[] {
+  const syncCommands = (execSync as Mock).mock.calls.map((call) =>
+    String(call[0]),
+  );
+  const fileCommands = (execFileSync as Mock).mock.calls
+    .filter((call) => call[0] === "git" && Array.isArray(call[1]))
+    .map((call) => `git ${(call[1] as string[]).join(" ")}`);
+  return [...syncCommands, ...fileCommands].filter((cmd) =>
+    cmd.startsWith("git worktree "),
+  );
+}
 
 describe("SandboxManager (Git Worktree)", () => {
   let sandboxManager: SandboxManager;
 
   beforeEach(() => {
     vi.clearAllMocks();
+    (fs.realpathSync as Mock).mockImplementation((p: string) => String(p));
     sandboxManager = new SandboxManager("/test/root");
     // Default: the ship branch does not exist yet → `git rev-parse --verify`
     // exits non-zero (throws), so createSandbox takes the `-b` (new-branch)
@@ -82,7 +114,7 @@ describe("SandboxManager (Git Worktree)", () => {
     (fs.existsSync as Mock).mockReturnValue(true);
 
     // Mock git status --porcelain to return some changes
-    (execSync as Mock).mockImplementation((cmd, opts) => {
+    (execSync as Mock).mockImplementation((cmd, _opts) => {
       if (cmd === "git status --porcelain") return "M file.ts";
       if (cmd === "git rev-parse --abbrev-ref HEAD")
         return "sandbox/005-parallel-dispatch-T1-uuid";
@@ -123,7 +155,7 @@ describe("SandboxManager (Git Worktree)", () => {
     (fs.existsSync as Mock).mockReturnValue(true);
 
     // Mock git status --porcelain to return NO changes
-    (execSync as Mock).mockImplementation((cmd, opts) => {
+    (execSync as Mock).mockImplementation((cmd, _opts) => {
       if (cmd === "git status --porcelain") return "";
       return "";
     });
@@ -446,5 +478,240 @@ describe("SandboxManager (Git Worktree)", () => {
     expect(sandboxes[0].featureId).toBe("f1");
     expect(sandboxes[0].taskId).toBe("T1");
     expect(sandboxes[0].status).toBe("running");
+  });
+});
+
+describe.skip("FR-011: attaches detached worktree for main-checkout branch while preserving stale-sandbox collision error", () => {
+  let sandboxManager: SandboxManager;
+  let registryJson: string | null;
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    registryJson = null;
+    sandboxManager = new SandboxManager("/test/root");
+    (fs.realpathSync as Mock).mockImplementation((p: string) => String(p));
+    (fs.existsSync as Mock).mockImplementation((target: string) => {
+      if (target.endsWith("sandbox-registry.json")) {
+        return registryJson !== null;
+      }
+      return false;
+    });
+    (fs.readFileSync as Mock).mockImplementation((target: string) => {
+      if (target.endsWith("sandbox-registry.json") && registryJson !== null) {
+        return registryJson;
+      }
+      throw new Error(`ENOENT: ${target}`);
+    });
+    (fs.writeFileSync as Mock).mockImplementation(
+      (target: string, content: string) => {
+        if (target.endsWith("sandbox-registry.json")) {
+          registryJson = content;
+        }
+      },
+    );
+  });
+
+  it("US-007 / TR-010: attaches detached worktree via git worktree add --detach when branch is checked out in projectRoot, records sandbox, and runs setup", async () => {
+    (execSync as Mock).mockImplementation((cmd: string) => {
+      if (cmd.includes("git worktree list --porcelain")) {
+        return (
+          "worktree /test/root\n" +
+          "HEAD abcdef1234567890\n" +
+          "branch refs/heads/feat/059-closed-loop-stage-contracts\n\n"
+        );
+      }
+      return "";
+    });
+
+    const workDir = await sandboxManager.createSandbox({
+      featureId: "059-closed-loop-stage-contracts",
+      phaseId: "phase-04",
+      taskId: "ship",
+      backend: "claude",
+      projectRoot: "/test/root",
+      branchName: "feat/059-closed-loop-stage-contracts",
+      setup: "make worktree:init",
+    });
+
+    expect(workDir).toContain(
+      "/test/root/.runs/sandboxes/059-closed-loop-stage-contracts-ship-",
+    );
+    const worktreeCmds = collectWorktreeCommands();
+    expect(worktreeCmds).toContain(
+      `git worktree add --detach ${workDir} feat/059-closed-loop-stage-contracts`,
+    );
+    expect(
+      worktreeCmds.some((cmd) => cmd.includes("git worktree add -b")),
+    ).toBe(false);
+
+    expect(execSync).toHaveBeenCalledWith(
+      "make worktree:init",
+      expect.objectContaining({ cwd: workDir }),
+    );
+
+    expect(registryJson).not.toBeNull();
+    const records = z
+      .array(SandboxRecordSchema)
+      .parse(JSON.parse(registryJson ?? "[]"));
+    expect(records).toHaveLength(1);
+    expect(records[0]?.workDir).toBe(workDir);
+    expect(records[0]?.featureId).toBe("059-closed-loop-stage-contracts");
+  });
+
+  it("US-007 / TR-010: resolves symlinked projectRoot and worktree paths via realpathSync before detaching (macOS /var vs /private/var)", async () => {
+    const symlinkManager = new SandboxManager("/var/folders/gwrk-repo");
+    (fs.realpathSync as Mock).mockImplementation((p: string) => {
+      const str = String(p);
+      if (str === "/var/folders/gwrk-repo") {
+        return "/private/var/folders/gwrk-repo";
+      }
+      return str;
+    });
+    (execSync as Mock).mockImplementation((cmd: string) => {
+      if (cmd.includes("git worktree list --porcelain")) {
+        return (
+          "worktree /private/var/folders/gwrk-repo\n" +
+          "HEAD abcdef1234567890\n" +
+          "branch refs/heads/feat/059-closed-loop-stage-contracts\n\n"
+        );
+      }
+      return "";
+    });
+
+    const workDir = await symlinkManager.createSandbox({
+      featureId: "059-closed-loop-stage-contracts",
+      phaseId: "phase-04",
+      taskId: "ship",
+      backend: "claude",
+      projectRoot: "/var/folders/gwrk-repo",
+      branchName: "feat/059-closed-loop-stage-contracts",
+      deferSetup: true,
+    });
+
+    const worktreeCmds = collectWorktreeCommands();
+    expect(worktreeCmds).toContain(
+      `git worktree add --detach ${workDir} feat/059-closed-loop-stage-contracts`,
+    );
+    expect(execSync).not.toHaveBeenCalledWith(
+      expect.stringContaining("install"),
+      expect.any(Object),
+    );
+  });
+
+  it("US-007 / TR-010 (negative): preserves Issue #180 collision error when another sandbox worktree owns the target branch", async () => {
+    (execSync as Mock).mockImplementation((cmd: string) => {
+      if (cmd.includes("git worktree list --porcelain")) {
+        return (
+          "worktree /test/root\n" +
+          "HEAD 1111111111111111\n" +
+          "branch refs/heads/develop\n\n" +
+          "worktree /test/root/.runs/sandboxes/059-stale-sandbox\n" +
+          "HEAD abcdef1234567890\n" +
+          "branch refs/heads/feat/059-closed-loop-stage-contracts\n\n"
+        );
+      }
+      return "";
+    });
+
+    await expect(
+      sandboxManager.createSandbox({
+        featureId: "059-closed-loop-stage-contracts",
+        phaseId: "phase-04",
+        taskId: "ship",
+        backend: "claude",
+        projectRoot: "/test/root",
+        branchName: "feat/059-closed-loop-stage-contracts",
+      }),
+    ).rejects.toThrow(
+      /already checked out at '\/test\/root\/\.runs\/sandboxes\/059-stale-sandbox'/,
+    );
+
+    const worktreeCmds = collectWorktreeCommands();
+    expect(
+      worktreeCmds.some((cmd) => cmd.startsWith("git worktree add")),
+    ).toBe(false);
+  });
+
+  it("US-007 / TR-010 (negative): throws Failed to create git worktree without -b fallback when git worktree add --detach fails", async () => {
+    (execSync as Mock).mockImplementation((cmd: string) => {
+      if (cmd.includes("git worktree list --porcelain")) {
+        return (
+          "worktree /test/root\n" +
+          "HEAD abcdef1234567890\n" +
+          "branch refs/heads/feat/059-closed-loop-stage-contracts\n\n"
+        );
+      }
+      if (cmd.startsWith("git worktree add --detach ")) {
+        throw new Error(
+          "fatal: invalid reference: feat/059-closed-loop-stage-contracts",
+        );
+      }
+      return "";
+    });
+
+    await expect(
+      sandboxManager.createSandbox({
+        featureId: "059-closed-loop-stage-contracts",
+        phaseId: "phase-04",
+        taskId: "ship",
+        backend: "claude",
+        projectRoot: "/test/root",
+        branchName: "feat/059-closed-loop-stage-contracts",
+      }),
+    ).rejects.toThrow(/Failed to create git worktree:.*invalid reference/);
+
+    const worktreeCmds = collectWorktreeCommands();
+    expect(
+      worktreeCmds.filter((cmd) =>
+        cmd.startsWith("git worktree add --detach "),
+      ),
+    ).toHaveLength(1);
+    expect(
+      worktreeCmds.some((cmd) => cmd.includes("git worktree add -b")),
+    ).toBe(false);
+  });
+
+  it("US-007 / TR-010: destroys detached worktree cleanly via git worktree remove --force and removes its registry record", async () => {
+    (execSync as Mock).mockImplementation((cmd: string) => {
+      if (cmd.includes("git worktree list --porcelain")) {
+        return (
+          "worktree /test/root\n" +
+          "HEAD abcdef1234567890\n" +
+          "branch refs/heads/feat/059-closed-loop-stage-contracts\n\n"
+        );
+      }
+      return "";
+    });
+
+    const workDir = await sandboxManager.createSandbox({
+      featureId: "059-closed-loop-stage-contracts",
+      phaseId: "phase-04",
+      taskId: "ship",
+      backend: "claude",
+      projectRoot: "/test/root",
+      branchName: "feat/059-closed-loop-stage-contracts",
+    });
+
+    (fs.existsSync as Mock).mockImplementation((target: string) => {
+      if (target === workDir) return true;
+      if (target.endsWith("sandbox-registry.json")) {
+        return registryJson !== null;
+      }
+      return false;
+    });
+
+    await sandboxManager.destroySandbox(
+      workDir,
+      "059-closed-loop-stage-contracts",
+      { autoCommitPush: false },
+    );
+
+    expect(collectWorktreeCommands()).toContain(
+      `git worktree remove --force ${workDir}`,
+    );
+    const remaining = z
+      .array(SandboxRecordSchema)
+      .parse(JSON.parse(registryJson ?? "[]"));
+    expect(remaining).toHaveLength(0);
   });
 });

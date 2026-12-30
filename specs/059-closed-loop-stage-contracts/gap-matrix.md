@@ -1,6 +1,6 @@
-# Gap Matrix: 059 Closed-Loop Stage Contracts (Phases 1-3)
+# Gap Matrix: 059 Closed-Loop Stage Contracts (Phases 1-4)
 
-Coverage matrix mapping Phase 1 through Phase 3 requirements of `059-closed-loop-stage-contracts` to RED unit and integration test files.
+Coverage matrix mapping Phase 1 through Phase 4 requirements of `059-closed-loop-stage-contracts` to RED unit and integration test files.
 
 | AC | Acceptance Criterion | Test Type | Test File | Test Exists | Gate | Phase |
 |---|---|---|---|---|---|---|
@@ -50,3 +50,14 @@ Coverage matrix mapping Phase 1 through Phase 3 requirements of `059-closed-loop
 | US-006 | Post-CI telemetry recorded in SQLite and POST /api/runs without post-CI record ship evidence commits | integration | src/commands/ship.remote.test.ts | yes | | phase-03 |
 | TR-009 | Pre-CI manifest ordering, fail-closed manifest error, single push, and ciStatus integration tests in ship-orchestrator.pr-identity.test.ts | integration | src/engine/ship-orchestrator.pr-identity.test.ts | yes | | phase-03 |
 | TR-009 | Zero post-CI evidence commit, SQLite verdicts and history metadata, strict PostRunRequestSchema, and degradation tests in ship.remote.test.ts | integration | src/commands/ship.remote.test.ts | yes | | phase-03 |
+| FR-011 | Attach detached worktree via git worktree add --detach when branch is checked out in projectRoot (including realpathSync symlink match), preserve Issue #180 collision guard for stale sandboxes, fail without -b fallback on error, and clean up via destroySandbox | unit | src/server/sandbox.test.ts | yes | | phase-04 |
+| FR-012 | Verify specs/<feature>/spec.md on refs/heads/<branchName> when worktree is true in resolveCheckoutShipPolicy while enforcing branch ancestry and non-worktree checks | integration | src/adapters/git/ship-policy.test.ts | yes | | phase-04 |
+| FR-012 | Read specs/<feature>/spec.md and TaskStateSchema-validated tasks.json from target branch ref or --base-ref (with numeric prefix lookup) in gwrk ship --worktree while preserving ADR-004 output and error navigation | integration | src/commands/ship.test.ts | yes | | phase-04 |
+| FR-012 | Support detached HEAD in stageBranchSetup (skip checkout, ensurePushable against HEAD, fast-forward or diverge fail-fast), crash-recovery resumption, HEAD:refs/heads/<branch> push, and conditional git update-ref in stagePrCi | integration | src/engine/ship-orchestrator.test.ts | yes | | phase-04 |
+| US-007 | Detached worktree creation for main-checkout branch while preserving stale-sandbox collision error | unit | src/server/sandbox.test.ts | yes | | phase-04 |
+| US-007 | Target-branch spec lookup in --worktree mode when operator stays on develop without specs/<feature>/ in cwd | integration | src/commands/ship.test.ts | yes | | phase-04 |
+| US-007 | Detached worktree BRANCH_SETUP and HEAD:refs/heads/<branch> push with conditional local branch ref update | integration | src/engine/ship-orchestrator.test.ts | yes | | phase-04 |
+| TR-010 | Detached worktree add --detach, macOS realpathSync matching, Issue #180 guard, error handling, and destroySandbox cleanup unit tests in sandbox.test.ts | unit | src/server/sandbox.test.ts | yes | | phase-04 |
+| TR-010 | resolveCheckoutShipPolicy worktree target-branch spec lookup and ancestry integration tests in ship-policy.test.ts | integration | src/adapters/git/ship-policy.test.ts | yes | | phase-04 |
+| TR-010 | gwrk ship --worktree target-branch spec and tasks.json lookup, prefix resolution, JSON contract, and error navigation tests in ship.test.ts | integration | src/commands/ship.test.ts | yes | | phase-04 |
+| TR-010 | ShipOrchestrator detached HEAD stageBranchSetup, crash recovery, HEAD:refs/heads/<branch> push, and conditional git update-ref tests in ship-orchestrator.test.ts | integration | src/engine/ship-orchestrator.test.ts | yes | | phase-04 |

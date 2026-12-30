@@ -2,16 +2,22 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+/**
+ * @phase 4
+ */
+
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { Command } from "commander";
 import { createAgentPortAdapter } from "../adapters/agents/index.js";
+import { resolveCheckoutShipPolicy } from "../adapters/git/ship-policy.js";
 import * as runsModule from "../db/runs.js";
 import { ShipOrchestrator } from "../engine/ship-orchestrator.js";
 import type { AgentPort } from "../ports/agent-port.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { z } from "zod";
 import { discoverGitIdentityFacts } from "../adapters/git/project-id.js";
 import { getDb, getTestDb } from "../db/index.js";
 import { normalizeRegistryRepo } from "../db/project-registry.js";
@@ -28,10 +34,14 @@ import {
   loadSetupState,
   isSetupComplete,
 } from "../utils/setup-state.js";
-import { shipCommand } from "./ship.js";
+import { createShipCommand, shipCommand } from "./ship.js";
 
 vi.mock("../adapters/git/ship-policy.js", () => ({
-  resolveCheckoutShipPolicy: ({ feature }: { feature: string }) => ({ trunkBranch: "develop", branchName: `feat/${feature}`, baseRef: "fixture-commit" }),
+  resolveCheckoutShipPolicy: vi.fn(({ feature }: { feature: string }) => ({
+    trunkBranch: "develop",
+    branchName: `feat/${feature}`,
+    baseRef: "fixture-commit",
+  })),
 }));
 
 vi.mock("../db/index.js", async (importOriginal) => {
@@ -1088,4 +1098,359 @@ describe("Push upstream tracking for new branches", () => {
   });
 
 
+});
+
+const ShipJsonOutputSchema = z.object({
+  feature: z.string().min(1),
+  phase: z.string().min(1),
+  exitCode: z.number().int(),
+  durationS: z.number().nonnegative(),
+  runId: z.string().min(1),
+});
+
+describe.skip("FR-012: reads feature specs from target branch ref and pushes detached HEAD to refs/heads/<branch>", () => {
+  const tempRepos: string[] = [];
+  let actualFs: typeof import("node:fs");
+  let actualState: typeof import("../utils/state.js");
+  let cwdSpy: ReturnType<typeof vi.spyOn> | undefined;
+
+  function createTargetRefRepo(opts: {
+    feature: string;
+    branchName: string;
+    tasksJson: string;
+  }) {
+    const root = actualFs.realpathSync(
+      actualFs.mkdtempSync(path.join(tmpdir(), "gwrk-ship-wt-ref-")),
+    );
+    tempRepos.push(root);
+    const env = { ...process.env, GIT_CONFIG_COUNT: undefined };
+    const git = (...args: string[]) =>
+      execFileSync("git", args, { cwd: root, env, encoding: "utf8" }).trim();
+
+    git("init", "-b", "develop");
+    git("config", "user.name", "Fixture");
+    git("config", "user.email", "fixture@example.invalid");
+    git("commit", "--allow-empty", "-m", "chore: init develop");
+    const developSha = git("rev-parse", "HEAD");
+
+    git("checkout", "-b", opts.branchName);
+    const featureDir = path.join(root, "specs", opts.feature);
+    actualFs.mkdirSync(path.join(featureDir, ".gwrk"), { recursive: true });
+    actualFs.writeFileSync(
+      path.join(featureDir, "spec.md"),
+      `# Feature ${opts.feature}\n`,
+    );
+    actualFs.writeFileSync(
+      path.join(featureDir, ".gwrk", "tasks.json"),
+      opts.tasksJson,
+    );
+    actualFs.mkdirSync(path.join(root, "src"), { recursive: true });
+    actualFs.writeFileSync(
+      path.join(root, "src", "example.test.ts"),
+      "export {};\n",
+    );
+    git("add", "specs", "src");
+    git("commit", "-m", `feat(${opts.feature}): seed spec and tasks`);
+    git("checkout", "develop");
+
+    expect(actualFs.existsSync(path.join(featureDir, "spec.md"))).toBe(false);
+    return { root, developSha };
+  }
+
+  beforeEach(async () => {
+    vi.clearAllMocks();
+    actualFs = await vi.importActual<typeof import("node:fs")>("node:fs");
+    actualState = await vi.importActual<typeof import("../utils/state.js")>(
+      "../utils/state.js",
+    );
+    vi.spyOn(fs, "existsSync").mockImplementation((p) =>
+      actualFs.existsSync(p),
+    );
+    vi.mocked(stateModule.loadTaskState).mockImplementation(
+      actualState.loadTaskState,
+    );
+    process.exitCode = 0;
+  });
+
+  afterEach(() => {
+    cwdSpy?.mockRestore();
+    cwdSpy = undefined;
+    for (const dir of tempRepos.splice(0)) {
+      actualFs.rmSync(dir, { recursive: true, force: true });
+    }
+    vi.spyOn(fs, "existsSync").mockReturnValue(true);
+    vi.mocked(stateModule.loadTaskState).mockReturnValue({
+      phases: [
+        {
+          id: "phase-01",
+          tasks: [{ id: "T001", title: "Task 1", status: "open" }],
+        },
+        {
+          id: "phase-02",
+          tasks: [{ id: "T002", title: "Task 2", status: "open" }],
+        },
+      ],
+    } as never);
+    process.exitCode = 0;
+  });
+
+  it("US-007 / TR-010: reads specs/<feature>/spec.md and tasks.json from refs/heads/<branch> in --worktree mode while cwd stays on develop and preserves ADR-004 --format json", async () => {
+    const feature = "059-wt-fixture";
+    const tasksJson = JSON.stringify({
+      featureId: feature,
+      createdAt: "2026-12-30T00:00:00.000Z",
+      phases: [
+        {
+          id: "phase-01",
+          title: "Phase 1",
+          testTargets: ["src/example.test.ts"],
+          tasks: [
+            {
+              id: "T001",
+              title: "Ship worktree task",
+              description: "Verify src/example.test.ts",
+              status: "open",
+              gateScript: `test -f specs/${feature}/spec.md`,
+            },
+          ],
+        },
+      ],
+    });
+    const { root, developSha } = createTargetRefRepo({
+      feature,
+      branchName: `feat/${feature}`,
+      tasksJson,
+    });
+    cwdSpy = vi.spyOn(process, "cwd").mockReturnValue(root);
+    vi.mocked(resolveCheckoutShipPolicy).mockImplementationOnce(
+      ({ feature: feat }) => ({
+        trunkBranch: "develop",
+        branchName: `feat/${feat}`,
+        baseRef: developSha,
+      }),
+    );
+
+    const stdoutChunks: string[] = [];
+    const stderrChunks: string[] = [];
+    const stdoutSpy = vi
+      .spyOn(process.stdout, "write")
+      .mockImplementation((chunk) => {
+        stdoutChunks.push(String(chunk));
+        return true;
+      });
+    const stderrSpy = vi
+      .spyOn(process.stderr, "write")
+      .mockImplementation((chunk) => {
+        stderrChunks.push(String(chunk));
+        return true;
+      });
+
+    try {
+      const program = new Command();
+      program.addCommand(createShipCommand());
+      await program.parseAsync([
+        "node",
+        "test",
+        "ship",
+        feature,
+        "1",
+        "--worktree",
+        "--format",
+        "json",
+      ]);
+    } finally {
+      stdoutSpy.mockRestore();
+      stderrSpy.mockRestore();
+    }
+
+    expect(process.exitCode).toBe(0);
+    expect(resolveCheckoutShipPolicy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        cwd: root,
+        feature,
+        worktree: true,
+      }),
+    );
+    expect(ShipOrchestrator).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(ShipOrchestrator).mock.calls[0]?.[0]).toMatchObject({
+      featureId: feature,
+      phaseId: "phase-01",
+      stateRoot: root,
+      branchName: `feat/${feature}`,
+      cwd: expect.stringContaining(`.runs/sandboxes/${feature}-ship-`),
+    });
+
+    const stderrOutput = stderrChunks.join("");
+    expect(stderrOutput).toMatch(/\[exit:0 \| [\d.]+(?:ms|s)\]/);
+    const jsonPayload = ShipJsonOutputSchema.parse(
+      JSON.parse(stdoutChunks.join("").trim()),
+    );
+    expect(jsonPayload).toMatchObject({
+      feature,
+      phase: "1",
+      exitCode: 0,
+    });
+  });
+
+  it("US-007 / TR-010: resolves numeric feature prefix via git ls-tree on explicit --base-ref and ships only open phases from ref tasks.json", async () => {
+    const feature = "059-prefix-lookup";
+    const tasksJson = JSON.stringify({
+      featureId: feature,
+      createdAt: "2026-12-30T00:00:00.000Z",
+      phases: [
+        {
+          id: "phase-01",
+          title: "Phase 1",
+          testTargets: ["src/example.test.ts"],
+          tasks: [
+            {
+              id: "T001",
+              title: "Already done",
+              description: "Completed",
+              status: "completed",
+              gateScript: `test -f specs/${feature}/spec.md`,
+            },
+          ],
+        },
+        {
+          id: "phase-02",
+          title: "Phase 2",
+          testTargets: ["src/example.test.ts"],
+          tasks: [
+            {
+              id: "T002",
+              title: "Next open phase",
+              description: "Verify src/example.test.ts",
+              status: "open",
+              gateScript: `test -f specs/${feature}/spec.md`,
+            },
+          ],
+        },
+      ],
+    });
+    const { root } = createTargetRefRepo({
+      feature,
+      branchName: `feat/${feature}`,
+      tasksJson,
+    });
+    cwdSpy = vi.spyOn(process, "cwd").mockReturnValue(root);
+    vi.mocked(resolveCheckoutShipPolicy).mockImplementationOnce(
+      ({ feature: feat, baseRef }) => ({
+        trunkBranch: "develop",
+        branchName: `feat/${feat}`,
+        baseRef: baseRef ?? `feat/${feat}`,
+      }),
+    );
+
+    const program = new Command();
+    program.addCommand(createShipCommand());
+    await program.parseAsync([
+      "node",
+      "test",
+      "ship",
+      "059",
+      "--worktree",
+      "--base-ref",
+      `feat/${feature}`,
+    ]);
+
+    expect(process.exitCode).toBe(0);
+    expect(resolveCheckoutShipPolicy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        feature,
+        baseRef: `feat/${feature}`,
+        worktree: true,
+      }),
+    );
+    expect(ShipOrchestrator).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(ShipOrchestrator).mock.calls[0]?.[0]).toMatchObject({
+      featureId: feature,
+      phaseId: "phase-02",
+      stateRoot: root,
+      cwd: expect.stringContaining(`.runs/sandboxes/${feature}-ship-`),
+    });
+  });
+
+  it("US-007 / TR-010 (negative): emits error navigation guidance and exits 1 when feature is absent from both cwd and target branch ref", async () => {
+    const { root } = createTargetRefRepo({
+      feature: "059-other-feature",
+      branchName: "feat/059-other-feature",
+      tasksJson: JSON.stringify({
+        featureId: "059-other-feature",
+        createdAt: "2026-12-30T00:00:00.000Z",
+        phases: [],
+      }),
+    });
+    cwdSpy = vi.spyOn(process, "cwd").mockReturnValue(root);
+    const stderrChunks: string[] = [];
+    const stderrSpy = vi
+      .spyOn(process.stderr, "write")
+      .mockImplementation((chunk) => {
+        stderrChunks.push(String(chunk));
+        return true;
+      });
+
+    try {
+      const program = new Command();
+      program.addCommand(createShipCommand());
+      await program.parseAsync([
+        "node",
+        "test",
+        "ship",
+        "999-missing-feature",
+        "1",
+        "--worktree",
+      ]);
+    } finally {
+      stderrSpy.mockRestore();
+    }
+
+    const stderrOutput = stderrChunks.join("");
+    expect(process.exitCode).toBe(1);
+    expect(stderrOutput).toContain(
+      "Feature not found: specs/999-missing-feature. Run 'gwrk project specs' to list available features.",
+    );
+    expect(stderrOutput).toMatch(/\[exit:1 \| [\d.]+(?:ms|s)\]/);
+    expect(ShipOrchestrator).not.toHaveBeenCalled();
+  });
+
+  it("US-007 / TR-010 (negative): fails fast with exit 1 when tasks.json read from target branch ref fails TaskStateSchema validation", async () => {
+    const feature = "059-invalid-tasks";
+    const { root } = createTargetRefRepo({
+      feature,
+      branchName: `feat/${feature}`,
+      tasksJson: JSON.stringify({
+        featureId: feature,
+        phases: "not-an-array",
+      }),
+    });
+    cwdSpy = vi.spyOn(process, "cwd").mockReturnValue(root);
+    const stderrChunks: string[] = [];
+    const stderrSpy = vi
+      .spyOn(process.stderr, "write")
+      .mockImplementation((chunk) => {
+        stderrChunks.push(String(chunk));
+        return true;
+      });
+
+    try {
+      const program = new Command();
+      program.addCommand(createShipCommand());
+      await program.parseAsync([
+        "node",
+        "test",
+        "ship",
+        feature,
+        "1",
+        "--worktree",
+      ]);
+    } finally {
+      stderrSpy.mockRestore();
+    }
+
+    const stderrOutput = stderrChunks.join("");
+    expect(process.exitCode).toBe(1);
+    expect(stderrOutput).not.toContain(`Feature not found: specs/${feature}`);
+    expect(ShipOrchestrator).not.toHaveBeenCalled();
+  });
 });
