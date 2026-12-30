@@ -431,10 +431,12 @@ async function shipPhase(
         lines_deleted: stats.linesDeleted,
       });
       await bridge?.flush?.();
+      const remoteRunId = bridge?.getRemoteRunId?.();
       await reportShipRunBestEffort(overrides.remoteClient, {
         ...(overrides.remoteProject
           ? { project: overrides.remoteProject }
           : { projectId: overrides.projectId }),
+        ...(remoteRunId !== undefined ? { runId: remoteRunId } : {}),
         featureId: feature,
         phaseId,
         command: "ship",
@@ -542,10 +544,12 @@ async function shipPhase(
       lines_deleted: stats.linesDeleted,
     });
     await bridge?.flush?.();
+    const remoteRunId = bridge?.getRemoteRunId?.();
     await reportShipRunBestEffort(overrides.remoteClient, {
       ...(overrides.remoteProject
         ? { project: overrides.remoteProject }
         : { projectId: overrides.projectId }),
+      ...(remoteRunId !== undefined ? { runId: remoteRunId } : {}),
       featureId: feature,
       phaseId,
       command: "ship",

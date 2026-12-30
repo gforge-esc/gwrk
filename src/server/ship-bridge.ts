@@ -99,7 +99,9 @@ export class ShipBridge {
         const promise = this.trackRemote(async () => {
           try {
             const response = await client.reportRun(body);
-            this.remoteRunId = response.runId;
+            if (typeof response?.runId === "number") {
+              this.remoteRunId = response.runId;
+            }
           } catch (error: unknown) {
             this.warnRemoteFailure("run start report", error);
           }
@@ -404,6 +406,10 @@ export class ShipBridge {
     });
   }
 
+  public getRemoteRunId(): number | undefined {
+    return this.remoteRunId;
+  }
+
   public async flush(): Promise<void> {
     while (this.pending.size > 0) {
       await Promise.allSettled([...this.pending]);
@@ -429,7 +435,13 @@ export class ShipBridge {
     body: PostRunRequest,
   ): Promise<void> {
     try {
-      await client.reportRun(body);
+      const response = await client.reportRun(body);
+      if (
+        this.remoteRunId === undefined &&
+        typeof response?.runId === "number"
+      ) {
+        this.remoteRunId = response.runId;
+      }
     } catch (error: unknown) {
       this.warnRemoteFailure("run report", error);
     }

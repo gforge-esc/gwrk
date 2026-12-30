@@ -43,6 +43,7 @@ vi.mock("../adapters/http/index.js", () => ({
 vi.mock("../server/ship-bridge.js", () => ({
   ShipBridge: vi.fn().mockImplementation(() => ({
     flush: vi.fn().mockResolvedValue(undefined),
+    getRemoteRunId: vi.fn().mockReturnValue(undefined),
   })),
 }));
 
@@ -315,5 +316,190 @@ describe("FR-011: uses RemoteServerClient when configured and falls back to loca
       | { remoteClient?: unknown }
       | undefined;
     expect(thirdArg?.remoteClient).toBeUndefined();
+  });
+
+  it("TR-010 US-008 passes ShipBridge remoteRunId to reportRun on success and omits runId when absent", async () => {
+    const cwd = createFeatureWorkspace();
+    cwdSpy = vi.spyOn(process, "cwd").mockReturnValue(cwd);
+
+    const remoteClient = {
+      reportRun: vi.fn().mockResolvedValue({
+        ok: true,
+        runId: 501,
+        projectId: "proj-alpha",
+      }),
+      notify: vi.fn().mockResolvedValue({ ok: true }),
+    };
+    vi.mocked(createConfiguredRemoteClient).mockReturnValue({
+      config: {
+        serverUrl: "https://gwrk.gforge.ai",
+        projectSelector: "alpha",
+      },
+      client: remoteClient as never,
+    });
+    vi.mocked(ShipBridge).mockImplementationOnce(
+      () =>
+        ({
+          flush: vi.fn().mockResolvedValue(undefined),
+          getRemoteRunId: vi.fn().mockReturnValue(501),
+        }) as unknown as ShipBridge,
+    );
+
+    const scopeWithRunId = {
+      agentMode: false,
+      stdout: () => {},
+      stderr: () => {},
+      exitCode: 0,
+    };
+    const programWithRunId = new Command();
+    programWithRunId.addCommand(createShipCommand());
+    await runWithOutputScope(scopeWithRunId, async () => {
+      try {
+        await programWithRunId.parseAsync([
+          "node",
+          "gwrk",
+          "ship",
+          "057-remote",
+          "1",
+          "--server-url",
+          "https://gwrk.gforge.ai",
+          "--project",
+          "alpha",
+        ]);
+      } catch {
+        // CliExit
+      }
+    });
+
+    expect(scopeWithRunId.exitCode).toBe(0);
+    expect(remoteClient.reportRun).toHaveBeenCalledTimes(1);
+    expect(remoteClient.reportRun).toHaveBeenCalledWith(
+      expect.objectContaining({
+        runId: 501,
+        featureId: "057-remote",
+        phaseId: "phase-01",
+        status: "shipped",
+        exitCode: 0,
+      }),
+    );
+
+    remoteClient.reportRun.mockClear();
+    vi.mocked(ShipBridge).mockImplementationOnce(
+      () =>
+        ({
+          flush: vi.fn().mockResolvedValue(undefined),
+          getRemoteRunId: vi.fn().mockReturnValue(undefined),
+        }) as unknown as ShipBridge,
+    );
+
+    const scopeWithoutRunId = {
+      agentMode: false,
+      stdout: () => {},
+      stderr: () => {},
+      exitCode: 0,
+    };
+    const programWithoutRunId = new Command();
+    programWithoutRunId.addCommand(createShipCommand());
+    await runWithOutputScope(scopeWithoutRunId, async () => {
+      try {
+        await programWithoutRunId.parseAsync([
+          "node",
+          "gwrk",
+          "ship",
+          "057-remote",
+          "1",
+          "--server-url",
+          "https://gwrk.gforge.ai",
+          "--project",
+          "alpha",
+        ]);
+      } catch {
+        // CliExit
+      }
+    });
+
+    expect(scopeWithoutRunId.exitCode).toBe(0);
+    expect(remoteClient.reportRun).toHaveBeenCalledTimes(1);
+    const payload = remoteClient.reportRun.mock.calls[0]?.[0] as Record<
+      string,
+      unknown
+    >;
+    expect("runId" in payload).toBe(false);
+  });
+
+  it("TR-010 US-008 passes ShipBridge remoteRunId to reportRun on the failure catch path", async () => {
+    const cwd = createFeatureWorkspace();
+    cwdSpy = vi.spyOn(process, "cwd").mockReturnValue(cwd);
+
+    const remoteClient = {
+      reportRun: vi.fn().mockResolvedValue({
+        ok: true,
+        runId: 502,
+        projectId: "proj-alpha",
+      }),
+      notify: vi.fn().mockResolvedValue({ ok: true }),
+    };
+    vi.mocked(createConfiguredRemoteClient).mockReturnValue({
+      config: {
+        serverUrl: "https://gwrk.gforge.ai",
+        projectSelector: "alpha",
+      },
+      client: remoteClient as never,
+    });
+    vi.mocked(ShipOrchestrator).mockImplementationOnce(
+      () =>
+        ({
+          on: vi.fn(),
+          run: vi.fn().mockResolvedValue(1),
+          getResult: vi.fn().mockReturnValue({
+            usage: { inputTokens: 300, outputTokens: 100, costUsd: 0.05 },
+          }),
+        }) as unknown as ShipOrchestrator,
+    );
+    vi.mocked(ShipBridge).mockImplementationOnce(
+      () =>
+        ({
+          flush: vi.fn().mockResolvedValue(undefined),
+          getRemoteRunId: vi.fn().mockReturnValue(502),
+        }) as unknown as ShipBridge,
+    );
+
+    const scope = {
+      agentMode: false,
+      stdout: () => {},
+      stderr: () => {},
+      exitCode: 0,
+    };
+    const program = new Command();
+    program.addCommand(createShipCommand());
+    await runWithOutputScope(scope, async () => {
+      try {
+        await program.parseAsync([
+          "node",
+          "gwrk",
+          "ship",
+          "057-remote",
+          "1",
+          "--server-url",
+          "https://gwrk.gforge.ai",
+          "--project",
+          "alpha",
+        ]);
+      } catch {
+        // CliExit
+      }
+    });
+
+    expect(scope.exitCode).toBe(1);
+    expect(remoteClient.reportRun).toHaveBeenCalledTimes(1);
+    expect(remoteClient.reportRun).toHaveBeenCalledWith(
+      expect.objectContaining({
+        runId: 502,
+        featureId: "057-remote",
+        phaseId: "phase-01",
+        status: "failed",
+        exitCode: 1,
+      }),
+    );
   });
 });
