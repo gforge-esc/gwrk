@@ -64,9 +64,18 @@ describe("FR-001: classifies portfolio, plan, decisions, and runs routes with fa
   });
 
   it("TR-001 US-001 splits GET/HEAD and POST on /api/runs with distinct access and CSRF policies", () => {
-    const listPolicy = classifyHostedRoute({ method: "GET", path: "/api/runs" });
-    const headPolicy = classifyHostedRoute({ method: "HEAD", path: "/api/runs" });
-    const createPolicy = classifyHostedRoute({ method: "POST", path: "/api/runs" });
+    const listPolicy = classifyHostedRoute({
+      method: "GET",
+      path: "/api/runs",
+    });
+    const headPolicy = classifyHostedRoute({
+      method: "HEAD",
+      path: "/api/runs",
+    });
+    const createPolicy = classifyHostedRoute({
+      method: "POST",
+      path: "/api/runs",
+    });
 
     expect(listPolicy).toMatchObject({
       allowed: true,

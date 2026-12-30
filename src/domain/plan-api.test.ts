@@ -98,9 +98,9 @@ describe("FR-002: validates four-level API request and response schemas", () => 
     ).toBe(false);
 
     expect(PlanFeaturesQuerySchema.parse({})).toEqual({ stage: "all" });
-    expect(
-      PlanFeaturesQuerySchema.safeParse({ stage: "BOGUS" }).success,
-    ).toBe(false);
+    expect(PlanFeaturesQuerySchema.safeParse({ stage: "BOGUS" }).success).toBe(
+      false,
+    );
 
     const featuresRes = PlanFeaturesResponseSchema.parse({
       projectId: "proj-alpha",
@@ -133,7 +133,9 @@ describe("FR-002: validates four-level API request and response schemas", () => 
         total: 1,
       },
     });
-    expect(featuresRes.features[0].id).toBe("057-remote-phone-home-and-plan-api");
+    expect(featuresRes.features[0].id).toBe(
+      "057-remote-phone-home-and-plan-api",
+    );
 
     const detail = PlanFeatureDetailResponseSchema.parse({
       projectId: "proj-alpha",
@@ -181,7 +183,9 @@ describe("FR-002: validates four-level API request and response schemas", () => 
     });
     expect(detail.phases[0].tasks[0].gate.authored).toBe(true);
 
-    expect(PlanWavesQuerySchema.parse({ all: "true" })).toEqual({ all: "true" });
+    expect(PlanWavesQuerySchema.parse({ all: "true" })).toEqual({
+      all: "true",
+    });
     expect(
       PlanWavesResponseSchema.parse({
         projectId: "proj-alpha",

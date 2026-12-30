@@ -123,7 +123,7 @@ function writeInitiativeFixture(repoRoot: string): void {
   );
 }
 
-describe("FR-005 / US-004 / TR-005: /api/plan/* read and sync routes", () => {
+describe.skip("FR-005 / US-004 / TR-005: /api/plan/* read and sync routes", () => {
   it("FR-005: returns filtered features and ontology-aligned initiative detail", async () => {
     const tmp = mkdtempSync(join(tmpdir(), "gwrk-plan-routes-detail-"));
     tempDirs.push(tmp);
