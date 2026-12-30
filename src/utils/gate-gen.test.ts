@@ -364,7 +364,7 @@ describe("generateDeterministicGates (TR-011, FR-012)", () => {
     fs.rmSync(tempDir, { recursive: true, force: true });
   });
 
-  it.skip("should preserve existing # AUTHORED gates", () => {
+  it("should preserve existing # AUTHORED gates", () => {
     const customContent = "#!/bin/bash\n# AUTHORED\n# My custom gate logic\npnpm vitest run custom.test.ts\n";
 
     const tempDir = makeTempFeatureWithMatrix(
