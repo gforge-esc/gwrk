@@ -97,33 +97,37 @@
           "id": "T008",
           "title": "Modify runs.ts",
           "description": "MODIFY src/db/runs.ts. Add project-scoped `listProjectRuns` and `getProjectRunById` helpers for FR-007. Tests: src/server/routes/runs.test.ts",
-          "status": "open",
+          "status": "completed",
           "gateScript": "pnpm build\npnpm exec vitest run src/server/routes/runs.test.ts src/server/routes/notify.test.ts src/server/auth-route-policy.test.ts",
-          "sp": 1
+          "sp": 1,
+          "completedAt": "2026-12-30T02:38:34.931Z"
         },
         {
           "id": "T009",
           "title": "Create runs.ts",
           "description": "NEW src/server/routes/runs.ts. Implement `GET /api/runs` and `POST /api/runs` with bounded redacted logs for FR-007. Tests: src/server/routes/runs.test.ts",
-          "status": "open",
+          "status": "completed",
           "gateScript": "pnpm build\npnpm exec vitest run src/server/routes/runs.test.ts src/server/routes/notify.test.ts src/server/auth-route-policy.test.ts",
-          "sp": 2
+          "sp": 2,
+          "completedAt": "2026-12-30T02:38:34.931Z"
         },
         {
           "id": "T010",
           "title": "Modify notify.ts",
           "description": "MODIFY src/server/routes/notify.ts. Enforce `sanitizeNotifyPayloadForPolicy` before `MessageBuilder` and `notifySlack` for FR-008. Tests: src/server/routes/notify.test.ts",
-          "status": "open",
+          "status": "completed",
           "gateScript": "pnpm build\npnpm exec vitest run src/server/routes/runs.test.ts src/server/routes/notify.test.ts src/server/auth-route-policy.test.ts",
-          "sp": 1
+          "sp": 1,
+          "completedAt": "2026-12-30T02:38:34.931Z"
         },
         {
           "id": "T011",
           "title": "Modify index.ts",
           "description": "MODIFY src/server/index.ts. Register projects and plan and decisions and runs routes with auth and slot tracking for FR-008",
-          "status": "open",
+          "status": "completed",
           "gateScript": "pnpm build\npnpm exec vitest run src/server/routes/runs.test.ts src/server/routes/notify.test.ts src/server/auth-route-policy.test.ts",
-          "sp": 1
+          "sp": 1,
+          "completedAt": "2026-12-30T02:38:34.931Z"
         }
       ],
       "sp_estimate": 5,
