@@ -464,7 +464,7 @@ async function runStagePrCiWithTrace(opts: {
   };
 }
 
-describe.skip("FR-009: commits phase manifest pre-CI in a single push and removes post-CI evidence commit", () => {
+describe("FR-009: commits phase manifest pre-CI in a single push and removes post-CI evidence commit", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     vi.mocked(fs.existsSync).mockReturnValue(true);
@@ -602,7 +602,7 @@ describe.skip("FR-009: commits phase manifest pre-CI in a single push and remove
   });
 });
 
-describe.skip("FR-010: exposes final ciStatus in ShipOrchestrator.getResult() from waitForChecks", () => {
+describe("FR-010: exposes final ciStatus in ShipOrchestrator.getResult() from waitForChecks", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     vi.mocked(fs.existsSync).mockReturnValue(true);

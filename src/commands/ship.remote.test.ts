@@ -564,7 +564,7 @@ async function invokeShipCli(args: string[]): Promise<{
   return { exitCode: scope.exitCode, stdout, stderr };
 }
 
-describe.skip("FR-009: commits phase manifest pre-CI in a single push and removes post-CI evidence commit", () => {
+describe("FR-009: commits phase manifest pre-CI in a single push and removes post-CI evidence commit", () => {
   let testDb: ReturnType<typeof getTestDb>;
   let cwdSpy: ReturnType<typeof vi.spyOn> | undefined;
 
@@ -707,7 +707,7 @@ describe.skip("FR-009: commits phase manifest pre-CI in a single push and remove
   });
 });
 
-describe.skip("FR-010: records post-CI telemetry in SQLite and POST /api/runs without git mutations", () => {
+describe("FR-010: records post-CI telemetry in SQLite and POST /api/runs without git mutations", () => {
   let testDb: ReturnType<typeof getTestDb>;
   let cwdSpy: ReturnType<typeof vi.spyOn> | undefined;
 
