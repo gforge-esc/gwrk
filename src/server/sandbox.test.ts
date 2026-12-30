@@ -481,7 +481,7 @@ describe("SandboxManager (Git Worktree)", () => {
   });
 });
 
-describe.skip("FR-011: attaches detached worktree for main-checkout branch while preserving stale-sandbox collision error", () => {
+describe("FR-011: attaches detached worktree for main-checkout branch while preserving stale-sandbox collision error", () => {
   let sandboxManager: SandboxManager;
   let registryJson: string | null;
 

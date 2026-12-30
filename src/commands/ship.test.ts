@@ -1099,7 +1099,7 @@ const ShipJsonOutputSchema = z.object({
   runId: z.string().min(1),
 });
 
-describe.skip("FR-012: reads feature specs from target branch ref and pushes detached HEAD to refs/heads/<branch>", () => {
+describe("FR-012: reads feature specs from target branch ref and pushes detached HEAD to refs/heads/<branch>", () => {
   const tempRepos: string[] = [];
   let actualFs: typeof import("node:fs");
   let actualState: typeof import("../utils/state.js");

@@ -237,7 +237,7 @@ function worktreeBranchSpecFixture(feature = "059-fixture") {
   return { root, git, developSha: git("rev-parse", "HEAD") };
 }
 
-describe.skip("FR-012: validates specs/<feature>/spec.md on target branch ref when worktree mode is enabled", () => {
+describe("FR-012: validates specs/<feature>/spec.md on target branch ref when worktree mode is enabled", () => {
   it("US-007 / TR-010: accepts spec.md on refs/heads/<branchName> when worktree is true and baseRef on develop lacks the spec", () => {
     const { root, git, developSha } = worktreeBranchSpecFixture("059-fixture");
 

@@ -723,7 +723,7 @@ const ShipStageResultSchema = z.object({
   nextStage: z.nativeEnum(ShipStage).optional(),
 });
 
-describe.skip("FR-012: reads feature specs from target branch ref and pushes detached HEAD to refs/heads/<branch>", () => {
+describe("FR-012: reads feature specs from target branch ref and pushes detached HEAD to refs/heads/<branch>", () => {
   const detachedConfig = {
     featureId: "059-closed-loop-stage-contracts",
     phaseId: "phase-04",
