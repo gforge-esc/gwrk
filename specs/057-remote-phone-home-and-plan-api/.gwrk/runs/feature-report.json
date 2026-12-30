@@ -1,9 +1,9 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-12-30T01:47:36.525Z",
+  "generatedAt": "2026-12-30T02:14:40.503Z",
   "featureId": "057-remote-phone-home-and-plan-api",
   "verdict": "GO",
-  "gateSummary": "1/1 phases passed",
+  "gateSummary": "2/2 phases passed",
   "notableFindings": [],
   "adrStatus": {
     "maintained": [
@@ -86,14 +86,17 @@
     "challenged": []
   },
   "executionLedger": {
-    "totalCommits": 12,
+    "totalCommits": 16,
     "phasesCompleted": [
-      "phase-01"
+      "phase-01",
+      "phase-02"
     ],
-    "approximateDuration": "21m"
+    "approximateDuration": "15m"
   },
   "deepLinks": {
     "repoUrl": "https://github.com/gforge-esc/gwrk",
+    "prUrl": "https://github.com/gforge-esc/gwrk/pull/346",
+    "prFilesUrl": "https://github.com/gforge-esc/gwrk/pull/346/files",
     "specUrl": "https://github.com/gforge-esc/gwrk/blob/feat%2F057-remote-phone-home-and-plan-api/specs/057-remote-phone-home-and-plan-api/spec.md",
     "planUrl": "https://github.com/gforge-esc/gwrk/blob/feat%2F057-remote-phone-home-and-plan-api/specs/057-remote-phone-home-and-plan-api/plan.md"
   }
