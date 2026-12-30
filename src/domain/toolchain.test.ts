@@ -129,9 +129,7 @@ describe("FR-005: formats generated test files via ProjectProfile and rejects un
         },
         ["src/a.test.ts"],
       ),
-    ).toBe(
-      "pnpm biome format --write src/a.test.ts --no-errors-on-unmatched",
-    );
+    ).toBe("pnpm biome format --write src/a.test.ts --no-errors-on-unmatched");
 
     expect(
       getFormatCommand(

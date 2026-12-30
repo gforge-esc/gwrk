@@ -627,9 +627,9 @@ describe.skip("FR-011: attaches detached worktree for main-checkout branch while
     );
 
     const worktreeCmds = collectWorktreeCommands();
-    expect(
-      worktreeCmds.some((cmd) => cmd.startsWith("git worktree add")),
-    ).toBe(false);
+    expect(worktreeCmds.some((cmd) => cmd.startsWith("git worktree add"))).toBe(
+      false,
+    );
   });
 
   it("US-007 / TR-010 (negative): throws Failed to create git worktree without -b fallback when git worktree add --detach fails", async () => {

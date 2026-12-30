@@ -84,11 +84,12 @@ describe("FR-002: accepts polyglot test files via isPolyglotTestFile without pri
       },
     ];
 
-    const paths = validateTestGenerationIntents(intents, FEATURE_ID, ".test.ts");
-    expect(paths).toEqual([
-      "tests/portal/test_link_integrity.py",
-      MATRIX_PATH,
-    ]);
+    const paths = validateTestGenerationIntents(
+      intents,
+      FEATURE_ID,
+      ".test.ts",
+    );
+    expect(paths).toEqual(["tests/portal/test_link_integrity.py", MATRIX_PATH]);
   });
 
   it("TR-002 / US-002: accepts Go _test.go and Rust tests/*.rs polyglot test files under .test.ts primary suffix", () => {
@@ -127,7 +128,11 @@ describe("FR-002: accepts polyglot test files via isPolyglotTestFile without pri
       },
     ];
 
-    const paths = validateTestGenerationIntents(intents, FEATURE_ID, ".test.ts");
+    const paths = validateTestGenerationIntents(
+      intents,
+      FEATURE_ID,
+      ".test.ts",
+    );
     expect(paths).toEqual([
       "cmd/runner/status_test.go",
       "tests/integration.rs",
@@ -222,8 +227,16 @@ describe("FR-002: accepts polyglot test files via isPolyglotTestFile without pri
         { action: "WRITE_FILE", filePath: MATRIX_PATH, content: validMatrix },
       ],
       [
-        { action: "WRITE_FILE", filePath: "src/domain/a.test.ts", content: "x" },
-        { action: "WRITE_FILE", filePath: "src/domain/a.test.ts", content: "y" },
+        {
+          action: "WRITE_FILE",
+          filePath: "src/domain/a.test.ts",
+          content: "x",
+        },
+        {
+          action: "WRITE_FILE",
+          filePath: "src/domain/a.test.ts",
+          content: "y",
+        },
         { action: "WRITE_FILE", filePath: MATRIX_PATH, content: validMatrix },
       ],
       [
@@ -235,7 +248,13 @@ describe("FR-002: accepts polyglot test files via isPolyglotTestFile without pri
         { action: "WRITE_FILE", filePath: MATRIX_PATH, content: validMatrix },
       ],
       [{ action: "WRITE_FILE", filePath: MATRIX_PATH, content: validMatrix }],
-      [{ action: "WRITE_FILE", filePath: "src/domain/a.test.ts", content: "x" }],
+      [
+        {
+          action: "WRITE_FILE",
+          filePath: "src/domain/a.test.ts",
+          content: "x",
+        },
+      ],
     ];
 
     for (const batch of invalidBatches) {
@@ -252,7 +271,8 @@ describe("FR-004: rejects missing phase tags and static future-phase imports at 
       {
         action: "WRITE_FILE",
         filePath: "src/domain/sample.test.ts",
-        content: 'import { expect, it } from "vitest";\nit("FR-001", () => expect(1).toBe(2));\n',
+        content:
+          'import { expect, it } from "vitest";\nit("FR-001", () => expect(1).toBe(2));\n',
       },
       {
         action: "WRITE_FILE",
@@ -274,7 +294,9 @@ describe("FR-004: rejects missing phase tags and static future-phase imports at 
       validateWithContext(intents, FEATURE_ID, ".test.ts", {
         requirePhaseContracts: true,
       }),
-    ).toThrow(/src\/domain\/sample\.test\.ts.*@phase\s*0?1|@phase\s*0?1.*src\/domain\/sample\.test\.ts/i);
+    ).toThrow(
+      /src\/domain\/sample\.test\.ts.*@phase\s*0?1|@phase\s*0?1.*src\/domain\/sample\.test\.ts/i,
+    );
 
     expect(() =>
       validateTestGenerationIntents(intents, FEATURE_ID, ".test.ts"),
@@ -387,7 +409,8 @@ describe("FR-004: rejects missing phase tags and static future-phase imports at 
       {
         action: "WRITE_FILE",
         filePath: "cmd/future_test.go",
-        content: "// @phase 2\npackage cmd\nfunc TestFuture(t *testing.T) { t.Skip() }\n",
+        content:
+          "// @phase 2\npackage cmd\nfunc TestFuture(t *testing.T) { t.Skip() }\n",
       },
       {
         action: "WRITE_FILE",

@@ -1069,9 +1069,9 @@ describe.skip("FR-014 / TR-012: Feature 059 closed-loop stage contracts domain p
       const source = fs.readFileSync(absPath, "utf-8");
 
       expect(architectureViolations(rel, source)).toEqual([]);
-      expect(
-        architectureViolations(rel, `${source}\nDate.now();`),
-      ).toContain(`${rel} -> ambient:Date.now`);
+      expect(architectureViolations(rel, `${source}\nDate.now();`)).toContain(
+        `${rel} -> ambient:Date.now`,
+      );
       expect(
         architectureViolations(rel, `${source}\nconst env = process.env;`),
       ).toContain(`${rel} -> ambient:process.env`);
@@ -1150,9 +1150,9 @@ describe.skip("FR-014 / TR-012: Feature 059 closed-loop stage contracts domain p
       string,
       unknown
     >;
-    const toolchainMapper = (
-      await import("./utils/toolchain-mapper.js")
-    ) as Record<string, unknown>;
+    const toolchainMapper = (await import(
+      "./utils/toolchain-mapper.js"
+    )) as Record<string, unknown>;
     for (const symbol of [
       "getFormatCommand",
       "getLintCommand",

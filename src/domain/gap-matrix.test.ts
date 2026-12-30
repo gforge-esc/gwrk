@@ -69,9 +69,9 @@ const GapMatrixRowSchema = z.object({
 });
 
 async function loadGapMatrixModule(): Promise<GapMatrixDomainModule> {
-  const mod = (await import("./gap-matrix.js")) as unknown as Partial<
-    GapMatrixDomainModule
-  >;
+  const mod = (await import(
+    "./gap-matrix.js"
+  )) as unknown as Partial<GapMatrixDomainModule>;
   expect(typeof mod.normalizePhaseId).toBe("function");
   expect(typeof mod.normalizeTestType).toBe("function");
   expect(typeof mod.parseGapMatrixMarkdown).toBe("function");
@@ -246,7 +246,8 @@ describe.skip("FR-006: pure gap-matrix parsing, phase normalization, and task re
             id: "T004",
             phaseId: "phase-02",
             title: "Update src/utils/gate-gen.ts",
-            description: "Direct coverage in tests/portal/test_link_integrity.py",
+            description:
+              "Direct coverage in tests/portal/test_link_integrity.py",
           },
         ],
         doneWhen: ["Verify TR-006 phase 2 gates"],
