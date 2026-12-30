@@ -3466,7 +3466,7 @@ function findRunDetails(
   });
 }
 
-describe.skip("FR-010 / US-007 / TR-010: Authenticated Level 2 and Level 3 Initiative Detail and Run Log Viewer", () => {
+describe("FR-010 / US-007 / TR-010: Authenticated Level 2 and Level 3 Initiative Detail and Run Log Viewer", () => {
   it("FR-010: renders Level 2 and Level 3 Initiative detail with phases, 1:1 gates, commitments, and run log viewer", async () => {
     const baseMocks = buildFeature057Mocks();
     const detailMocks = buildFeature057InitiativeDetailMocks();
