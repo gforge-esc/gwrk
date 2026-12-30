@@ -16,33 +16,37 @@
           "id": "T001",
           "title": "Create deep-links.ts",
           "description": "NEW src/domain/deep-links.ts. Add `normalizePortalOrigin` plus segment validators and pure query-param URL builders for FR-001. Tests: src/domain/deep-links.test.ts",
-          "status": "open",
+          "status": "completed",
           "gateScript": "pnpm build\npnpm exec vitest run src/domain/deep-links.test.ts src/domain/slack-routing.plan.test.ts src/domain/slack-status.test.ts src/architecture.test.ts",
-          "sp": 2
+          "sp": 2,
+          "completedAt": "2026-12-30T07:01:26.769Z"
         },
         {
           "id": "T002",
           "title": "Modify index.ts",
           "description": "MODIFY src/domain/index.ts. Re-export `src/domain/deep-links.ts` from the domain barrel for FR-001",
-          "status": "open",
+          "status": "completed",
           "gateScript": "pnpm build\npnpm exec vitest run src/domain/deep-links.test.ts src/domain/slack-routing.plan.test.ts src/domain/slack-status.test.ts src/architecture.test.ts",
-          "sp": 1
+          "sp": 1,
+          "completedAt": "2026-12-30T07:01:26.769Z"
         },
         {
           "id": "T003",
           "title": "Modify slack-routing.ts",
           "description": "MODIFY src/domain/slack-routing.ts. Authorize `\"features\"` as `\"read\"` access in `requiredAccessForSlackCommand` for FR-002. Tests: src/domain/slack-routing.plan.test.ts",
-          "status": "open",
+          "status": "completed",
           "gateScript": "pnpm build\npnpm exec vitest run src/domain/deep-links.test.ts src/domain/slack-routing.plan.test.ts src/domain/slack-status.test.ts src/architecture.test.ts",
-          "sp": 1
+          "sp": 1,
+          "completedAt": "2026-12-30T07:01:26.769Z"
         },
         {
           "id": "T004",
           "title": "Modify slack-status.ts",
           "description": "MODIFY src/domain/slack-status.ts. Extend `SlackPlanSubcommandSchema` plus add `plan features` and `feature status` and open-first status formatters for FR-002 and FR-003. Tests: src/domain/slack-status.test.ts",
-          "status": "open",
+          "status": "completed",
           "gateScript": "pnpm build\npnpm exec vitest run src/domain/deep-links.test.ts src/domain/slack-routing.plan.test.ts src/domain/slack-status.test.ts src/architecture.test.ts",
-          "sp": 1
+          "sp": 1,
+          "completedAt": "2026-12-30T07:01:26.769Z"
         }
       ],
       "sp_estimate": 5,
