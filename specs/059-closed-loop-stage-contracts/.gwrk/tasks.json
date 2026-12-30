@@ -164,33 +164,37 @@
           "id": "T013",
           "title": "Modify sandbox.ts",
           "description": "MODIFY src/server/sandbox.ts. Attach detached worktree for main-checkout branch via `git worktree add --detach` while keeping Issue `#180` guard for FR-011 and TR-010. Tests: src/server/sandbox.test.ts",
-          "status": "open",
+          "status": "completed",
           "gateScript": "pnpm build\npnpm exec vitest run src/server/sandbox.test.ts src/adapters/git/ship-policy.test.ts src/commands/ship.test.ts src/engine/ship-orchestrator.test.ts",
-          "sp": 1
+          "sp": 1,
+          "completedAt": "2026-12-30T12:15:00.000Z"
         },
         {
           "id": "T014",
           "title": "Modify ship-policy.ts",
           "description": "MODIFY src/adapters/git/ship-policy.ts. Support optional `worktree` flag to verify `specs/<feature>/spec.md` on target branch ref for FR-012 and TR-010",
-          "status": "open",
+          "status": "completed",
           "gateScript": "pnpm build\npnpm exec vitest run src/server/sandbox.test.ts src/adapters/git/ship-policy.test.ts src/commands/ship.test.ts src/engine/ship-orchestrator.test.ts",
-          "sp": 1
+          "sp": 1,
+          "completedAt": "2026-12-30T12:15:00.000Z"
         },
         {
           "id": "T015",
           "title": "Modify ship.ts",
           "description": "MODIFY src/commands/ship.ts. Read `specs/<feature>/spec.md` and `tasks.json` from target branch git ref in `--worktree` mode for FR-012 and TR-010. Tests: src/commands/ship.test.ts",
-          "status": "open",
+          "status": "completed",
           "gateScript": "pnpm build\npnpm exec vitest run src/server/sandbox.test.ts src/adapters/git/ship-policy.test.ts src/commands/ship.test.ts src/engine/ship-orchestrator.test.ts",
-          "sp": 1
+          "sp": 1,
+          "completedAt": "2026-12-30T12:15:00.000Z"
         },
         {
           "id": "T016",
           "title": "Modify ship-orchestrator.ts",
           "description": "MODIFY src/engine/ship-orchestrator.ts. Support detached `HEAD` in `stageBranchSetup` plus `HEAD:refs/heads/<branch>` push plus conditional local ref update for FR-012 and TR-010. Tests: src/engine/ship-orchestrator.test.ts",
-          "status": "open",
+          "status": "completed",
           "gateScript": "pnpm build\npnpm exec vitest run src/server/sandbox.test.ts src/adapters/git/ship-policy.test.ts src/commands/ship.test.ts src/engine/ship-orchestrator.test.ts",
-          "sp": 1
+          "sp": 1,
+          "completedAt": "2026-12-30T12:15:00.000Z"
         }
       ],
       "sp_estimate": 4,
