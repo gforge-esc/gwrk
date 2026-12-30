@@ -1,0 +1,21 @@
+{
+  "runId": "2026-12-30T01:25:55.742Z_define_all",
+  "feature": "057-remote-phone-home-and-plan-api",
+  "phase": "all",
+  "command": "define tasks",
+  "agent": "agy",
+  "model": "unknown",
+  "startedAt": "2026-12-30T01:25:55.742Z",
+  "finishedAt": "2026-12-30T01:25:56.071Z",
+  "durationS": 0,
+  "exitCode": 0,
+  "attempt": 1,
+  "filesChanged": 1,
+  "linesAdded": 208,
+  "linesDeleted": 0,
+  "gitCommit": "5a77fe300d2143c3e0d0fd6ac7e77697ba5036ca",
+  "gitBranch": "feat/057-define",
+  "digest": [],
+  "requestedModel": "unknown",
+  "observedModel": "unknown"
+}
