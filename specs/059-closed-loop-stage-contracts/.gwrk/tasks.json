@@ -212,17 +212,19 @@
           "id": "T017",
           "title": "Create pipeline-handoff.test.ts",
           "description": "NEW src/engine/pipeline-handoff.test.ts. Add TR-011 offline end-to-end contract test covering extraction through `define tests` and `define tasks` and `ACTIVATE_TESTS` and single-push `PR_CI` for FR-013",
-          "status": "open",
+          "status": "completed",
           "gateScript": "pnpm exec vitest run src/engine/pipeline-handoff.test.ts src/architecture.test.ts\npnpm build\npnpm lint\nnode dist/cli.js define adr --check",
-          "sp": 1
+          "sp": 1,
+          "completedAt": "2026-12-30T12:38:46.135Z"
         },
         {
           "id": "T018",
           "title": "Update architecture.test.ts",
           "description": "MODIFY src/architecture.test.ts. Add TR-012 `ADR-011` purity and barrel export assertions for `gap-matrix.ts` and `test-generation.ts` and `toolchain.ts` for FR-014",
-          "status": "open",
+          "status": "completed",
           "gateScript": "pnpm exec vitest run src/engine/pipeline-handoff.test.ts src/architecture.test.ts\npnpm build\npnpm lint\nnode dist/cli.js define adr --check",
-          "sp": 1
+          "sp": 1,
+          "completedAt": "2026-12-30T12:38:46.135Z"
         }
       ],
       "sp_estimate": 2,
