@@ -1,0 +1,237 @@
+{
+  "featureId": "059-closed-loop-stage-contracts",
+  "createdAt": "2026-12-30T10:37:56.287Z",
+  "generatedFrom": {
+    "plan": {
+      "hash": "647f9cb16a7195452907902c8e96b16a80959e4be734329d5fc95a91be5ddf57",
+      "modifiedAt": "2026-12-30T10:06:26.822Z"
+    }
+  },
+  "phases": [
+    {
+      "id": "phase-01",
+      "title": "JSON Extraction and Define Tests Exit Gate",
+      "tasks": [
+        {
+          "id": "T001",
+          "title": "Modify workflow-runtime.ts",
+          "description": "MODIFY src/plugins/workflow-runtime.ts. Return direct Step 0b plain JSON objects when `type !== \"result\"` for FR-001 and TR-001. Tests: src/plugins/workflow-runtime.test.ts",
+          "status": "completed",
+          "gateScript": "pnpm build\npnpm exec vitest run src/plugins/workflow-runtime.test.ts src/domain/test-generation.test.ts src/plugins/test-generation-contract.test.ts src/domain/toolchain.test.ts src/engine/define-orchestrator.test.ts src/utils/node-test-gates.test.ts src/architecture.test.ts",
+          "sp": 1,
+          "completedAt": "2026-12-30T10:52:55.168Z"
+        },
+        {
+          "id": "T002",
+          "title": "Modify test-generation.ts",
+          "description": "MODIFY src/domain/test-generation.ts. Accept polyglot tests via `isPolyglotTestFile` and enforce `@phase N` tags plus skip wrappers plus dynamic imports for FR-002 and FR-004. Tests: src/domain/test-generation.test.ts",
+          "status": "completed",
+          "gateScript": "pnpm build\npnpm exec vitest run src/plugins/workflow-runtime.test.ts src/domain/test-generation.test.ts src/plugins/test-generation-contract.test.ts src/domain/toolchain.test.ts src/engine/define-orchestrator.test.ts src/utils/node-test-gates.test.ts src/architecture.test.ts",
+          "sp": 1,
+          "completedAt": "2026-12-30T10:52:55.168Z"
+        },
+        {
+          "id": "T003",
+          "title": "Modify toolchain.ts",
+          "description": "MODIFY src/domain/toolchain.ts. Add pure `getFormatCommand(profile, files)` resolver for FR-005 and TR-005. Tests: src/domain/toolchain.test.ts",
+          "status": "completed",
+          "gateScript": "pnpm build\npnpm exec vitest run src/plugins/workflow-runtime.test.ts src/domain/test-generation.test.ts src/plugins/test-generation-contract.test.ts src/domain/toolchain.test.ts src/engine/define-orchestrator.test.ts src/utils/node-test-gates.test.ts src/architecture.test.ts",
+          "sp": 1,
+          "completedAt": "2026-12-30T10:52:55.168Z"
+        },
+        {
+          "id": "T004",
+          "title": "Modify PROMPT.md",
+          "description": "MODIFY src/plugins/builtins/workflows/gwrk-define-tests/PROMPT.md. Require `@phase N` tags plus skip wrappers plus dynamic imports plus canonical phases for FR-003 and TR-003",
+          "status": "completed",
+          "gateScript": "pnpm build\npnpm exec vitest run src/plugins/workflow-runtime.test.ts src/domain/test-generation.test.ts src/plugins/test-generation-contract.test.ts src/domain/toolchain.test.ts src/engine/define-orchestrator.test.ts src/utils/node-test-gates.test.ts src/architecture.test.ts",
+          "sp": 1,
+          "completedAt": "2026-12-30T10:52:55.168Z"
+        },
+        {
+          "id": "T005",
+          "title": "Modify define-orchestrator.ts",
+          "description": "MODIFY src/engine/define-orchestrator.ts. Pass file existence to `validateTestGenerationIntents` and run profile formatter and lint exit gate before commit for FR-004 and FR-005. Tests: src/engine/define-orchestrator.test.ts",
+          "status": "completed",
+          "gateScript": "pnpm build\npnpm exec vitest run src/plugins/workflow-runtime.test.ts src/domain/test-generation.test.ts src/plugins/test-generation-contract.test.ts src/domain/toolchain.test.ts src/engine/define-orchestrator.test.ts src/utils/node-test-gates.test.ts src/architecture.test.ts",
+          "sp": 1,
+          "completedAt": "2026-12-30T10:52:55.168Z"
+        }
+      ],
+      "sp_estimate": 5,
+      "testTargets": [
+        "src/plugins/workflow-runtime.test.ts",
+        "src/domain/test-generation.test.ts",
+        "src/plugins/test-generation-contract.test.ts",
+        "src/domain/test-generation.test.ts",
+        "src/domain/toolchain.test.ts",
+        "src/engine/define-orchestrator.test.ts"
+      ]
+    },
+    {
+      "id": "phase-02",
+      "title": "Gap-Matrix Gate Resolution and TestTargets Sync",
+      "tasks": [
+        {
+          "id": "T006",
+          "title": "Create gap-matrix.ts",
+          "description": "NEW src/domain/gap-matrix.ts. Pure `parseGapMatrixMarkdown` plus `normalizePhaseId` plus `resolveGapMatrixRowTask` plus `collectPhaseTestTargets` for FR-006 and FR-007 and FR-008 and FR-014. Tests: src/domain/gap-matrix.test.ts",
+          "status": "completed",
+          "gateScript": "pnpm build\npnpm exec vitest run src/domain/gap-matrix.test.ts src/utils/gate-gen.test.ts src/engine/define-orchestrator.test.ts src/utils/node-test-gates.test.ts src/architecture.test.ts",
+          "sp": 2,
+          "completedAt": "2026-12-30T11:22:21.772Z"
+        },
+        {
+          "id": "T007",
+          "title": "Modify index.ts",
+          "description": "MODIFY src/domain/index.ts. Re-export `src/domain/gap-matrix.ts` from the domain barrel for FR-014",
+          "status": "completed",
+          "gateScript": "pnpm build\npnpm exec vitest run src/domain/gap-matrix.test.ts src/utils/gate-gen.test.ts src/engine/define-orchestrator.test.ts src/utils/node-test-gates.test.ts src/architecture.test.ts",
+          "sp": 1,
+          "completedAt": "2026-12-30T11:22:21.772Z"
+        },
+        {
+          "id": "T008",
+          "title": "Modify gate-gen.ts",
+          "description": "MODIFY src/utils/gate-gen.ts. Resolve empty gates by phase and ID plus sync `testTargets` plus split `GateGenResult` counts for FR-006 and FR-007 and FR-008. Tests: src/utils/gate-gen.test.ts",
+          "status": "completed",
+          "gateScript": "pnpm build\npnpm exec vitest run src/domain/gap-matrix.test.ts src/utils/gate-gen.test.ts src/engine/define-orchestrator.test.ts src/utils/node-test-gates.test.ts src/architecture.test.ts",
+          "sp": 1,
+          "completedAt": "2026-12-30T11:22:21.772Z"
+        },
+        {
+          "id": "T009",
+          "title": "Modify define-orchestrator.ts",
+          "description": "MODIFY src/engine/define-orchestrator.ts. Sync `tasks.json` phase `testTargets` from `gap-matrix.md` and print separate counts and fail exit 1 on unmapped rows for FR-007 and FR-008. Tests: src/engine/define-orchestrator.test.ts",
+          "status": "completed",
+          "gateScript": "pnpm build\npnpm exec vitest run src/domain/gap-matrix.test.ts src/utils/gate-gen.test.ts src/engine/define-orchestrator.test.ts src/utils/node-test-gates.test.ts src/architecture.test.ts",
+          "sp": 1,
+          "completedAt": "2026-12-30T11:22:21.772Z"
+        }
+      ],
+      "sp_estimate": 5,
+      "testTargets": [
+        "src/domain/gap-matrix.test.ts",
+        "src/utils/gate-gen.test.ts",
+        "src/engine/define-orchestrator.test.ts",
+        "src/utils/gate-gen.test.ts",
+        "src/engine/define-orchestrator.test.ts"
+      ]
+    },
+    {
+      "id": "phase-03",
+      "title": "Single Pre-CI Manifest Push and Telemetry",
+      "tasks": [
+        {
+          "id": "T010",
+          "title": "Modify ship-types.ts",
+          "description": "MODIFY src/domain/ship-types.ts. Add `ShipCiStatus` union type and optional `ciStatus` on `ShipState` for FR-010 and TR-009",
+          "status": "completed",
+          "gateScript": "pnpm build\npnpm exec vitest run src/engine/ship-orchestrator.pr-identity.test.ts src/commands/ship.remote.test.ts src/commands/ship.test.ts",
+          "sp": 1,
+          "completedAt": "2026-12-30T11:47:11.797Z"
+        },
+        {
+          "id": "T011",
+          "title": "Modify ship-orchestrator.ts",
+          "description": "MODIFY src/engine/ship-orchestrator.ts. Fail-closed pre-CI manifest write before single push in `stagePrCi` and expose `ciStatus` in `getResult()` for FR-009 and FR-010. Tests: src/engine/ship-orchestrator.pr-identity.test.ts",
+          "status": "completed",
+          "gateScript": "pnpm build\npnpm exec vitest run src/engine/ship-orchestrator.pr-identity.test.ts src/commands/ship.remote.test.ts src/commands/ship.test.ts",
+          "sp": 1,
+          "completedAt": "2026-12-30T11:47:11.797Z"
+        },
+        {
+          "id": "T012",
+          "title": "Modify ship.ts",
+          "description": "MODIFY src/commands/ship.ts. Remove post-CI `record ship evidence` commit and push block and record final status in SQLite plus `POST /api/runs` for FR-009 and FR-010. Tests: src/engine/ship-orchestrator.pr-identity.test.ts",
+          "status": "completed",
+          "gateScript": "pnpm build\npnpm exec vitest run src/engine/ship-orchestrator.pr-identity.test.ts src/commands/ship.remote.test.ts src/commands/ship.test.ts",
+          "sp": 1,
+          "completedAt": "2026-12-30T11:47:11.797Z"
+        }
+      ],
+      "sp_estimate": 3,
+      "testTargets": [
+        "src/engine/ship-orchestrator.pr-identity.test.ts",
+        "src/commands/ship.remote.test.ts"
+      ]
+    },
+    {
+      "id": "phase-04",
+      "title": "Detached Worktree Execution and Spec Lookup",
+      "tasks": [
+        {
+          "id": "T013",
+          "title": "Modify sandbox.ts",
+          "description": "MODIFY src/server/sandbox.ts. Attach detached worktree for main-checkout branch via `git worktree add --detach` while keeping Issue `#180` guard for FR-011 and TR-010. Tests: src/server/sandbox.test.ts",
+          "status": "completed",
+          "gateScript": "pnpm build\npnpm exec vitest run src/server/sandbox.test.ts src/adapters/git/ship-policy.test.ts src/commands/ship.test.ts src/engine/ship-orchestrator.test.ts",
+          "sp": 1,
+          "completedAt": "2026-12-30T12:15:00.000Z"
+        },
+        {
+          "id": "T014",
+          "title": "Modify ship-policy.ts",
+          "description": "MODIFY src/adapters/git/ship-policy.ts. Support optional `worktree` flag to verify `specs/<feature>/spec.md` on target branch ref for FR-012 and TR-010",
+          "status": "completed",
+          "gateScript": "pnpm build\npnpm exec vitest run src/server/sandbox.test.ts src/adapters/git/ship-policy.test.ts src/commands/ship.test.ts src/engine/ship-orchestrator.test.ts",
+          "sp": 1,
+          "completedAt": "2026-12-30T12:15:00.000Z"
+        },
+        {
+          "id": "T015",
+          "title": "Modify ship.ts",
+          "description": "MODIFY src/commands/ship.ts. Read `specs/<feature>/spec.md` and `tasks.json` from target branch git ref in `--worktree` mode for FR-012 and TR-010. Tests: src/commands/ship.test.ts",
+          "status": "completed",
+          "gateScript": "pnpm build\npnpm exec vitest run src/server/sandbox.test.ts src/adapters/git/ship-policy.test.ts src/commands/ship.test.ts src/engine/ship-orchestrator.test.ts",
+          "sp": 1,
+          "completedAt": "2026-12-30T12:15:00.000Z"
+        },
+        {
+          "id": "T016",
+          "title": "Modify ship-orchestrator.ts",
+          "description": "MODIFY src/engine/ship-orchestrator.ts. Support detached `HEAD` in `stageBranchSetup` plus `HEAD:refs/heads/<branch>` push plus conditional local ref update for FR-012 and TR-010. Tests: src/engine/ship-orchestrator.test.ts",
+          "status": "completed",
+          "gateScript": "pnpm build\npnpm exec vitest run src/server/sandbox.test.ts src/adapters/git/ship-policy.test.ts src/commands/ship.test.ts src/engine/ship-orchestrator.test.ts",
+          "sp": 1,
+          "completedAt": "2026-12-30T12:15:00.000Z"
+        }
+      ],
+      "sp_estimate": 4,
+      "testTargets": [
+        "src/server/sandbox.test.ts",
+        "src/commands/ship.test.ts",
+        "src/engine/ship-orchestrator.test.ts"
+      ]
+    },
+    {
+      "id": "phase-05",
+      "title": "Offline Pipeline Handoff Contract Test",
+      "tasks": [
+        {
+          "id": "T017",
+          "title": "Create pipeline-handoff.test.ts",
+          "description": "NEW src/engine/pipeline-handoff.test.ts. Add TR-011 offline end-to-end contract test covering extraction through `define tests` and `define tasks` and `ACTIVATE_TESTS` and single-push `PR_CI` for FR-013",
+          "status": "completed",
+          "gateScript": "pnpm exec vitest run src/engine/pipeline-handoff.test.ts src/architecture.test.ts\npnpm build\npnpm lint\nnode dist/cli.js define adr --check",
+          "sp": 1,
+          "completedAt": "2026-12-30T12:38:46.135Z"
+        },
+        {
+          "id": "T018",
+          "title": "Update architecture.test.ts",
+          "description": "MODIFY src/architecture.test.ts. Add TR-012 `ADR-011` purity and barrel export assertions for `gap-matrix.ts` and `test-generation.ts` and `toolchain.ts` for FR-014",
+          "status": "completed",
+          "gateScript": "pnpm exec vitest run src/engine/pipeline-handoff.test.ts src/architecture.test.ts\npnpm build\npnpm lint\nnode dist/cli.js define adr --check",
+          "sp": 1,
+          "completedAt": "2026-12-30T12:38:46.135Z"
+        }
+      ],
+      "sp_estimate": 2,
+      "testTargets": [
+        "src/engine/pipeline-handoff.test.ts",
+        "src/architecture.test.ts"
+      ]
+    }
+  ]
+}

@@ -6,7 +6,13 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+/**
+ * @phase 2
+ */
+
 import { describe, expect, it, beforeEach, afterEach } from "vitest";
+import { z } from "zod";
+import * as gateGen from "./gate-gen.js";
 import { generateGateBrief, parseGapMatrix, generateDeterministicGates, discoverTestFile, generateFilesystemGates, lintGateScript, GapMatrixHeaderError, normalizeTestType, generateRunner } from "./gate-gen.js";
 import type { GateBrief } from "./gate-gen.js";
 import { spawnSync } from "node:child_process";
@@ -373,10 +379,13 @@ describe("generateDeterministicGates (TR-011, FR-012)", () => {
       tempDir,
       path.join(tempDir, "gap-matrix.md"),
       phases,
-    );
+    ) as ReturnType<typeof generateDeterministicGates> & {
+      preserved?: number;
+    };
 
     expect(result.generated).toBe(0);
-    expect(result.skipped).toBe(1);
+    expect(result.preserved).toBe(1);
+    expect(result.skipped).toBe(0);
 
     // Content should be unchanged
     const content = fs.readFileSync(path.join(tempDir, "gates", "T001-gate.sh"), "utf-8");
@@ -1016,5 +1025,532 @@ describe("generateDeterministicGates — never shadow a real inline gate (028)",
     expect(fs.existsSync(path.join(featureDir, "gates", "T001-gate.sh"))).toBe(
       true,
     );
+  });
+});
+
+// ─── Feature 059 Phase 2: Gap-Matrix Gate Resolution & Outcome Counts ────────
+
+const GateGenResultSchema = z.object({
+  generated: z.number().int().nonnegative(),
+  inline: z.number().int().nonnegative(),
+  preserved: z.number().int().nonnegative(),
+  unmapped: z.number().int().nonnegative(),
+  unmappedRows: z.array(z.string()),
+  skipped: z.number().int().nonnegative(),
+  invalidGateIds: z.array(z.string()),
+});
+
+describe("FR-006: resolves gap-matrix rows to tasks by phase and requirement ID", () => {
+  let tempDir: string;
+  let featureDir: string;
+
+  beforeEach(() => {
+    tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "gate-gen-fr006-"));
+    featureDir = path.join(tempDir, "specs", "059-fixture");
+    fs.mkdirSync(featureDir, { recursive: true });
+  });
+
+  afterEach(() => {
+    fs.rmSync(tempDir, { recursive: true, force: true });
+  });
+
+  it("TR-006 / US-004: parses Phase column case-insensitively into normalized phase-NN on GapMatrixRow", () => {
+    const matrixPath = path.join(featureDir, "gap-matrix.md");
+    fs.writeFileSync(
+      matrixPath,
+      [
+        "| AC | Acceptance Criterion | Test Type | Test File | Test Exists | Gate | pHaSe |",
+        "|---|---|---|---|---|---|---|",
+        "| FR-006 | Normalized phase 1 | unit | src/a.test.ts | yes | | Phase 1 |",
+        "| TR-006 | Normalized phase 2 | unit | src/b.test.ts | yes | | phase-2 |",
+        "| US-004 | Normalized phase 3 | unit | src/c.test.ts | yes | | 3 |",
+        "| TC-007 | Dash phase is null | unit | src/d.test.ts | yes | | — |",
+      ].join("\n"),
+    );
+
+    const rows = parseGapMatrix(matrixPath) as Array<
+      ReturnType<typeof parseGapMatrix>[number] & { phase?: string | null }
+    >;
+
+    expect(rows.map((row) => row.phase)).toEqual([
+      "phase-01",
+      "phase-02",
+      "phase-03",
+      null,
+    ]);
+  });
+
+  it("TR-006 / US-004: resolves empty Gate cells by phase and FR-###, TR-###, US-###, and TC-### IDs when test and source basenames differ", () => {
+    const matrixPath = path.join(featureDir, "gap-matrix.md");
+    fs.writeFileSync(
+      matrixPath,
+      [
+        "| AC | Acceptance Criterion | Test Type | Test File | Test Exists | Gate | Phase |",
+        "|---|---|---|---|---|---|---|",
+        "| FR-006 | Phase 1 parser check | unit | src/contracts/alpha-check.test.ts | yes | | phase-01 |",
+        "| FR-006 | Phase 2 parser check | unit | src/contracts/beta-check.test.ts | yes | | phase-02 |",
+        "| TR-006 | Validator requirement check | unit | tests/portal/test_link_integrity.py | yes | | phase-02 |",
+        "| US-004 | Done-when requirement check | integration | src/engine/handoff-verify.test.ts | yes | | phase-02 |",
+        "| TC-007 | Policy constraint check | unit | src/checks/constraint-guard.test.ts | yes | | phase-02 |",
+      ].join("\n"),
+    );
+
+    const phases = [
+      {
+        id: "phase-01",
+        title: "Phase 1",
+        tasks: [
+          {
+            id: "T001",
+            title: "Implement src/core/parser.ts",
+            description: "Covers FR-006 baseline",
+            status: "open" as const,
+            gateScript: "gates/T001-gate.sh",
+          },
+        ],
+      },
+      {
+        id: "phase-02",
+        title: "Phase 2",
+        tasks: [
+          {
+            id: "T002",
+            title: "Create src/domain/resolver.ts",
+            description: "Implements FR-006 phase 2 matching",
+            status: "open" as const,
+            gateScript: "gates/T002-gate.sh",
+          },
+          {
+            id: "T003",
+            title: "Update src/core/validator.ts (TR-006)",
+            description: "Validates requirement links",
+            status: "open" as const,
+            gateScript: "gates/T003-gate.sh",
+          },
+          {
+            id: "T004",
+            title: "Update src/core/policy.ts",
+            description: "Enforces TC-007 gate checks",
+            status: "open" as const,
+            gateScript: "gates/T004-gate.sh",
+          },
+        ],
+        doneWhen: ["Confirm US-004 handoff verification"],
+      },
+    ];
+
+    const result = GateGenResultSchema.parse(
+      generateDeterministicGates(featureDir, matrixPath, phases),
+    );
+
+    expect(result.generated).toBe(5);
+    expect(result.unmapped).toBe(0);
+    expect(result.unmappedRows).toEqual([]);
+    expect(
+      fs.readFileSync(path.join(featureDir, "gates", "T001-gate.sh"), "utf-8"),
+    ).toContain("src/contracts/alpha-check.test.ts");
+    expect(
+      fs.readFileSync(path.join(featureDir, "gates", "T002-gate.sh"), "utf-8"),
+    ).toContain("src/contracts/beta-check.test.ts");
+    expect(
+      fs.readFileSync(path.join(featureDir, "gates", "T003-gate.sh"), "utf-8"),
+    ).toContain("tests/portal/test_link_integrity.py");
+    expect(
+      fs.readFileSync(path.join(featureDir, "gates", "T004-gate.sh"), "utf-8"),
+    ).toContain("src/checks/constraint-guard.test.ts");
+  });
+
+  it("TR-006 / US-004: resolves empty Gate rows via direct test file mention and polyglot source-stem fallback", () => {
+    const matrixPath = path.join(featureDir, "gap-matrix.md");
+    fs.writeFileSync(
+      matrixPath,
+      [
+        "| AC | Acceptance Criterion | Test Type | Test File | Test Exists | Gate | Phase |",
+        "|---|---|---|---|---|---|---|",
+        "| US-011 | Direct file mention | integration | tests/portal/test_portal.py | yes | | phase-01 |",
+        "| US-012 | Go source stem match | unit | cmd/runner/status_test.go | yes | | phase-01 |",
+      ].join("\n"),
+    );
+
+    const phases = [
+      {
+        id: "phase-01",
+        title: "Phase 1",
+        tasks: [
+          {
+            id: "T001",
+            title: "Implement portal checks",
+            description: "Covered by tests/portal/test_portal.py",
+            status: "open" as const,
+            gateScript: "gates/T001-gate.sh",
+          },
+          {
+            id: "T002",
+            title: "Implement cmd/runner/status.go",
+            description: "Runner status logic",
+            status: "open" as const,
+            gateScript: "gates/T002-gate.sh",
+          },
+        ],
+      },
+    ];
+
+    const result = GateGenResultSchema.parse(
+      generateDeterministicGates(featureDir, matrixPath, phases),
+    );
+
+    expect(result.generated).toBe(2);
+    expect(result.unmapped).toBe(0);
+    expect(fs.existsSync(path.join(featureDir, "gates", "T001-gate.sh"))).toBe(
+      true,
+    );
+    expect(fs.existsSync(path.join(featureDir, "gates", "T002-gate.sh"))).toBe(
+      true,
+    );
+  });
+
+  it("TR-006 / US-004: counts unresolvable behavioral rows as unmapped and records invalid explicit Gate IDs", () => {
+    const matrixPath = path.join(featureDir, "gap-matrix.md");
+    fs.writeFileSync(
+      matrixPath,
+      [
+        "| AC | Acceptance Criterion | Test Type | Test File | Test Exists | Gate | Phase |",
+        "|---|---|---|---|---|---|---|",
+        "| FR-098 | Unmatched behavioral row | unit | src/orphan.test.ts | yes | | phase-01 |",
+        "| FR-099 | Invalid explicit gate ID | unit | src/bad-gate.test.ts | yes | T999 | phase-01 |",
+      ].join("\n"),
+    );
+
+    const phases = [
+      {
+        id: "phase-01",
+        title: "Phase 1",
+        tasks: [
+          {
+            id: "T001",
+            title: "Create src/alpha.ts",
+            description: "Alpha logic",
+            status: "open" as const,
+            gateScript: "gates/T001-gate.sh",
+          },
+          {
+            id: "T002",
+            title: "Create src/beta.ts",
+            description: "Beta logic",
+            status: "open" as const,
+            gateScript: "gates/T002-gate.sh",
+          },
+        ],
+      },
+    ];
+
+    const result = GateGenResultSchema.parse(
+      generateDeterministicGates(featureDir, matrixPath, phases),
+    );
+
+    expect(result.generated).toBe(0);
+    expect(result.unmapped).toBe(2);
+    expect(result.invalidGateIds).toEqual(["T999"]);
+    expect(result.unmappedRows).toHaveLength(2);
+    expect(result.unmappedRows.join("\n")).toContain("FR-098");
+    expect(result.unmappedRows.join("\n")).toContain("src/orphan.test.ts");
+    expect(result.unmappedRows.join("\n")).toContain("FR-099");
+    expect(fs.existsSync(path.join(featureDir, "gates", "T999-gate.sh"))).toBe(
+      false,
+    );
+  });
+});
+
+describe("FR-007: syncPhaseTestTargetsFromGapMatrix merges gap-matrix test files into phase.testTargets", () => {
+  let tempDir: string;
+
+  beforeEach(() => {
+    tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "gate-gen-fr007-"));
+  });
+
+  afterEach(() => {
+    fs.rmSync(tempDir, { recursive: true, force: true });
+  });
+
+  type SyncFn = (
+    gapMatrixPath: string,
+    phases: Array<{
+      id: string;
+      title: string;
+      tasks: Array<{
+        id: string;
+        title: string;
+        description: string;
+        status: "open";
+        gateScript: string;
+      }>;
+      testTargets?: string[];
+    }>,
+  ) => boolean;
+
+  function requireSyncFn(): SyncFn {
+    const fn = (
+      gateGen as unknown as { syncPhaseTestTargetsFromGapMatrix?: SyncFn }
+    ).syncPhaseTestTargetsFromGapMatrix;
+    expect(typeof fn).toBe("function");
+    return fn as SyncFn;
+  }
+
+  it("TR-007 / US-004: merges behavioral test files into matching phases without duplicates and is idempotent", () => {
+    const syncPhaseTestTargetsFromGapMatrix = requireSyncFn();
+    const matrixPath = path.join(tempDir, "gap-matrix.md");
+    fs.writeFileSync(
+      matrixPath,
+      [
+        "| AC | Acceptance Criterion | Test Type | Test File | Test Exists | Gate | Phase |",
+        "|---|---|---|---|---|---|---|",
+        "| FR-001 | Duplicate existing target | unit | src/existing.test.ts | yes | | phase-01 |",
+        "| FR-002 | Added phase 1 target | unit | src/new-phase1.test.ts | yes | | phase-01 |",
+        "| FR-006 | Added phase 2 target | unit | src/domain/gap-matrix.test.ts | yes | | phase-02 |",
+        "| TR-012 | Structural row ignored | structural | src/architecture.test.ts | yes | | phase-02 |",
+        "| FR-008 | Deferred row ignored | unit | src/deferred.test.ts | no | | phase-02 |",
+      ].join("\n"),
+    );
+
+    const phases = [
+      {
+        id: "phase-01",
+        title: "Phase 1",
+        tasks: [
+          {
+            id: "T001",
+            title: "Implement src/existing.ts",
+            description: "FR-001 FR-002",
+            status: "open" as const,
+            gateScript: "gates/T001-gate.sh",
+          },
+        ],
+        testTargets: ["src/existing.test.ts"],
+      },
+      {
+        id: "phase-02",
+        title: "Phase 2",
+        tasks: [
+          {
+            id: "T002",
+            title: "Create src/domain/gap-matrix.ts",
+            description: "FR-006",
+            status: "open" as const,
+            gateScript: "gates/T002-gate.sh",
+          },
+        ],
+      },
+    ];
+
+    expect(syncPhaseTestTargetsFromGapMatrix(matrixPath, phases)).toBe(true);
+    expect(phases[0].testTargets).toEqual([
+      "src/existing.test.ts",
+      "src/new-phase1.test.ts",
+    ]);
+    expect(phases[1].testTargets).toEqual(["src/domain/gap-matrix.test.ts"]);
+    // Second pass with identical state reports no mutation.
+    expect(syncPhaseTestTargetsFromGapMatrix(matrixPath, phases)).toBe(false);
+  });
+
+  it("TR-007 / US-004: returns false and leaves phase testTargets untouched when gap-matrix.md is absent", () => {
+    const syncPhaseTestTargetsFromGapMatrix = requireSyncFn();
+    const phases = [
+      {
+        id: "phase-01",
+        title: "Phase 1",
+        tasks: [
+          {
+            id: "T001",
+            title: "Implement src/existing.ts",
+            description: "FR-001",
+            status: "open" as const,
+            gateScript: "gates/T001-gate.sh",
+          },
+        ],
+        testTargets: ["src/plan-only.test.ts"],
+      },
+    ];
+
+    expect(
+      syncPhaseTestTargetsFromGapMatrix(
+        path.join(tempDir, "missing-gap-matrix.md"),
+        phases,
+      ),
+    ).toBe(false);
+    expect(phases[0].testTargets).toEqual(["src/plan-only.test.ts"]);
+  });
+});
+
+describe("FR-008: reports generated, inline, preserved, and unmapped counts separately and fails loudly on unmapped behavioral rows", () => {
+  let tempDir: string;
+  let featureDir: string;
+
+  beforeEach(() => {
+    tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "gate-gen-fr008-"));
+    featureDir = path.join(tempDir, "specs", "059-counts");
+    fs.mkdirSync(path.join(featureDir, "gates"), { recursive: true });
+  });
+
+  afterEach(() => {
+    fs.rmSync(tempDir, { recursive: true, force: true });
+  });
+
+  it("TR-008 / US-005: separates generated, inline, preserved, unmapped, and skipped counts in GateGenResult", () => {
+    const authoredGate =
+      "#!/bin/bash\n# AUTHORED\n# Hand-authored gate\npnpm vitest run src/preserved.test.ts\n";
+    fs.writeFileSync(
+      path.join(featureDir, "gates", "T003-gate.sh"),
+      authoredGate,
+      { mode: 0o755 },
+    );
+
+    const matrixPath = path.join(featureDir, "gap-matrix.md");
+    fs.writeFileSync(
+      matrixPath,
+      [
+        "| AC | Acceptance Criterion | Test Type | Test File | Test Exists | Gate | Phase |",
+        "|---|---|---|---|---|---|---|",
+        "| FR-006 | Generates deterministic gate | unit | src/generated.test.ts | yes | T001 | phase-01 |",
+        "| FR-007 | Satisfied by inline gateScript | unit | src/inline.test.ts | yes | T002 | phase-01 |",
+        "| FR-008 | Preserves # AUTHORED gate | unit | src/preserved.test.ts | yes | T003 | phase-01 |",
+        "| TR-012 | Structural doc check | structural | — | no | | phase-01 |",
+        "| TR-013 | Deferred behavioral test | unit | src/deferred.test.ts | no | T001 | phase-01 |",
+        "| FR-099 | Unmapped behavioral row | unit | src/orphan.test.ts | yes | | phase-02 |",
+      ].join("\n"),
+    );
+
+    const phases = [
+      {
+        id: "phase-01",
+        title: "Phase 1",
+        tasks: [
+          {
+            id: "T001",
+            title: "Implement src/generated.ts",
+            description: "Generated gate task",
+            status: "open" as const,
+            gateScript: "gates/T001-gate.sh",
+          },
+          {
+            id: "T002",
+            title: "Implement src/inline.ts",
+            description: "Inline gate task",
+            status: "open" as const,
+            gateScript: "pnpm vitest run src/inline.test.ts",
+          },
+          {
+            id: "T003",
+            title: "Implement src/preserved.ts",
+            description: "Preserved authored gate task",
+            status: "open" as const,
+            gateScript: "gates/T003-gate.sh",
+          },
+        ],
+      },
+      {
+        id: "phase-02",
+        title: "Phase 2",
+        tasks: [
+          {
+            id: "T004",
+            title: "Implement src/other-a.ts",
+            description: "Unrelated task A",
+            status: "open" as const,
+            gateScript: "gates/T004-gate.sh",
+          },
+          {
+            id: "T005",
+            title: "Implement src/other-b.ts",
+            description: "Unrelated task B",
+            status: "open" as const,
+            gateScript: "gates/T005-gate.sh",
+          },
+        ],
+      },
+    ];
+
+    const result = GateGenResultSchema.parse(
+      generateDeterministicGates(featureDir, matrixPath, phases),
+    );
+
+    expect(result.generated).toBe(1);
+    expect(result.inline).toBe(1);
+    expect(result.preserved).toBe(1);
+    expect(result.unmapped).toBe(1);
+    expect(result.skipped).toBe(2);
+    expect(result.invalidGateIds).toEqual([]);
+    expect(result.unmappedRows).toEqual([
+      "FR-099 (src/orphan.test.ts, phase=phase-02)",
+    ]);
+    expect(fs.existsSync(path.join(featureDir, "gates", "T001-gate.sh"))).toBe(
+      true,
+    );
+    expect(fs.existsSync(path.join(featureDir, "gates", "T002-gate.sh"))).toBe(
+      false,
+    );
+    expect(
+      fs.readFileSync(path.join(featureDir, "gates", "T003-gate.sh"), "utf-8"),
+    ).toBe(authoredGate);
+  });
+
+  it("TR-008 / US-005: counts invalid explicit Gate IDs on behavioral rows in unmapped and invalidGateIds rather than skipped", () => {
+    const matrixPath = path.join(featureDir, "gap-matrix.md");
+    fs.writeFileSync(
+      matrixPath,
+      [
+        "| AC | Acceptance Criterion | Test Type | Test File | Test Exists | Gate | Phase |",
+        "|---|---|---|---|---|---|---|",
+        "| FR-050 | Explicit invalid task ID | unit | src/bad.test.ts | yes | T999 | phase-01 |",
+      ].join("\n"),
+    );
+
+    const phases = [
+      {
+        id: "phase-01",
+        title: "Phase 1",
+        tasks: [
+          {
+            id: "T001",
+            title: "Implement src/good.ts",
+            description: "Good task",
+            status: "open" as const,
+            gateScript: "gates/T001-gate.sh",
+          },
+        ],
+      },
+    ];
+
+    const result = GateGenResultSchema.parse(
+      generateDeterministicGates(featureDir, matrixPath, phases),
+    );
+
+    expect(result.generated).toBe(0);
+    expect(result.inline).toBe(0);
+    expect(result.preserved).toBe(0);
+    expect(result.unmapped).toBe(1);
+    expect(result.skipped).toBe(0);
+    expect(result.invalidGateIds).toEqual(["T999"]);
+    expect(result.unmappedRows[0]).toContain("FR-050");
+    expect(result.unmappedRows[0]).toContain("src/bad.test.ts");
+  });
+
+  it("TR-008 / US-005: returns zeroed separate counts when gap-matrix.md is missing", () => {
+    const result = GateGenResultSchema.parse(
+      generateDeterministicGates(
+        featureDir,
+        path.join(featureDir, "missing-gap-matrix.md"),
+        [],
+      ),
+    );
+
+    expect(result).toEqual({
+      generated: 0,
+      inline: 0,
+      preserved: 0,
+      unmapped: 0,
+      unmappedRows: [],
+      skipped: 0,
+      invalidGateIds: [],
+    });
   });
 });

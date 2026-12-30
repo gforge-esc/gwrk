@@ -30,6 +30,8 @@ export interface FailureContext {
   digest: string[];
 }
 
+export type ShipCiStatus = "passed" | "skipped" | "failed";
+
 export interface ShipState {
   stage: ShipStage;
   iteration: number;
@@ -51,6 +53,7 @@ export interface ShipState {
   prUrl?: string;
   gateResult?: "PASS" | "FAIL";
   reviewVerdict?: "GO" | "NO-GO";
+  ciStatus?: ShipCiStatus;
   reviewGateDivergence?: string[];
   usage?: {
     inputTokens?: number;

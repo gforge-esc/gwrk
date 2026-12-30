@@ -12,6 +12,7 @@ export function resolveCheckoutShipPolicy(input: {
   branchPrefix?: string;
   baseRef?: string;
   preserveActiveBranch?: boolean;
+  worktree?: boolean;
 }) {
   const git = (...args: string[]) =>
     execFileSync("git", args, {
@@ -51,8 +52,16 @@ export function resolveCheckoutShipPolicy(input: {
     throw new Error(
       "No trunk branch found. Enroll this project with its trunk branch.",
     );
-  git("cat-file", "-e", `${baseRef}:specs/${input.feature}/spec.md`);
   const policy = resolveShipBranchPolicy({ ...input, trunkBranch, baseRef });
+  let hasSpecOnBaseRef = true;
+  try {
+    git("cat-file", "-e", `${baseRef}:specs/${input.feature}/spec.md`);
+  } catch (baseSpecErr) {
+    hasSpecOnBaseRef = false;
+    if (!input.worktree) {
+      throw baseSpecErr;
+    }
+  }
   if (input.preserveActiveBranch) {
     const current = git("branch", "--show-current");
     if (current !== policy.trunkBranch && current !== policy.branchName) {
@@ -64,16 +73,30 @@ export function resolveCheckoutShipPolicy(input: {
   git("check-ref-format", "--branch", policy.trunkBranch);
   git("check-ref-format", "--branch", policy.branchName);
   git("rev-parse", "--verify", `${policy.trunkBranch}^{commit}`);
+  let branchExists = false;
   try {
     git("show-ref", "--verify", `refs/heads/${policy.branchName}`);
+    branchExists = true;
   } catch {
-    return policy;
+    branchExists = false;
   }
-  try {
-    git("merge-base", "--is-ancestor", baseRef, policy.branchName);
-  } catch {
-    throw new Error(
-      "Existing ship branch omits approved source commits. Reconcile it before shipping.",
+  if (branchExists) {
+    try {
+      git("merge-base", "--is-ancestor", baseRef, policy.branchName);
+    } catch {
+      throw new Error(
+        "Existing ship branch omits approved source commits. Reconcile it before shipping.",
+      );
+    }
+  }
+  if (!hasSpecOnBaseRef) {
+    if (!branchExists) {
+      throw new Error(`Feature spec not found: specs/${input.feature}/spec.md`);
+    }
+    git(
+      "cat-file",
+      "-e",
+      `refs/heads/${policy.branchName}:specs/${input.feature}/spec.md`,
     );
   }
   return policy;

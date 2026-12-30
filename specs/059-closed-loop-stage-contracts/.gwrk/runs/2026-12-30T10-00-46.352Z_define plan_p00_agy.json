@@ -1,0 +1,21 @@
+{
+  "runId": "2026-12-30T10:00:46.352Z_define_p00",
+  "feature": "059-closed-loop-stage-contracts",
+  "phase": "p00",
+  "command": "define plan",
+  "agent": "agy",
+  "model": "unknown",
+  "startedAt": "2026-12-30T10:00:46.352Z",
+  "finishedAt": "2026-12-30T10:06:43.882Z",
+  "durationS": 358,
+  "exitCode": 0,
+  "attempt": 1,
+  "filesChanged": 4,
+  "linesAdded": 802,
+  "linesDeleted": 0,
+  "gitCommit": "e26da925e74bd18e4e041b0d8db2acabbb9f9986",
+  "gitBranch": "feat/059-define",
+  "digest": [],
+  "requestedModel": "unknown",
+  "observedModel": "unknown"
+}

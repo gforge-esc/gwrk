@@ -111,6 +111,64 @@ export function resolveBuildCommand(
   return null;
 }
 
+export type SupportedFormatterTool =
+  | "biome"
+  | "prettier"
+  | "black"
+  | "rustfmt"
+  | "gofmt"
+  | "ruff";
+
+export function getFormatCommand(
+  profile: ProjectProfile,
+  files: string[],
+): string | null {
+  if (files.length === 0) return null;
+
+  const formatter = profile.toolchain?.formatter;
+  const primary = profile.toolchain?.primary;
+  if (!formatter && !primary && profile.toolchain?.test === "node-test") {
+    return null;
+  }
+
+  const lang =
+    profile.stack?.language?.toLowerCase() ||
+    profile.stack?.languages?.[0]?.toLowerCase();
+
+  const tool: SupportedFormatterTool | null =
+    formatter ??
+    (primary === "biome"
+      ? "biome"
+      : primary === "ruff"
+        ? "ruff"
+        : lang === "typescript" && primary !== "eslint"
+          ? "biome"
+          : lang === "python"
+            ? "ruff"
+            : lang === "rust"
+              ? "rustfmt"
+              : lang === "go"
+                ? "gofmt"
+                : null);
+
+  switch (tool) {
+    case "biome":
+      return `pnpm biome format --write ${files.join(" ")} --no-errors-on-unmatched`;
+    case "prettier":
+      return `npx prettier --write ${files.join(" ")}`;
+    case "black":
+      return `black ${files.join(" ")}`;
+    case "rustfmt":
+      return `rustfmt ${files.join(" ")}`;
+    case "gofmt":
+      return `gofmt -w ${files.join(" ")}`;
+    case "ruff":
+      return `ruff format ${files.join(" ")}`;
+    default:
+      return null;
+  }
+}
+
 export function getLintCommand(
   profile: ProjectProfile,
   files: string[],

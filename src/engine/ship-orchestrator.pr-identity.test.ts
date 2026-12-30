@@ -3,6 +3,10 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
+ * @phase 3
+ */
+
+/**
  * PR identity across a multi-phase ship run.
  *
  * `gwrk ship <feature>` with no phase argument ships every open phase
@@ -20,11 +24,14 @@
  * merge closes the previous PR.
  */
 
-import { describe, it, expect, vi, beforeEach } from "vitest";
-import { ShipOrchestrator } from "./ship-orchestrator";
-import * as fs from "node:fs";
-import * as state from "../utils/state";
 import { execSync } from "node:child_process";
+import * as fs from "node:fs";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { z } from "zod";
+import { ExecutionManifestSchema } from "../utils/manifest.js";
+import * as state from "../utils/state";
+import { ShipOrchestrator } from "./ship-orchestrator";
+import { ShipStage } from "./ship-types.js";
 
 vi.mock("node:fs");
 vi.mock("node:child_process", async (importOriginal) => {
@@ -130,14 +137,19 @@ async function runPrCi(opts: {
       return opts.existingBody ?? "";
     if (c.includes("gh pr view") && c.includes("--json url"))
       return "https://github.com/o/r/pull/21";
-    if (c.includes("gh pr create") && opts.noDiff) throw new Error("No commits between main and branch");
-    if (c.includes("gh pr create"))
-      return "https://github.com/o/r/pull/99";
+    if (c.includes("gh pr create") && opts.noDiff)
+      throw new Error("No commits between main and branch");
+    if (c.includes("gh pr create")) return "https://github.com/o/r/pull/99";
     return "";
   }) as unknown as typeof execSync);
 
-  const orchestrator = new ShipOrchestrator({ ...config, phaseId: opts.phaseId, trunkBranch: opts.trunkBranch });
-  const s = (orchestrator as unknown as { state: Record<string, unknown> }).state;
+  const orchestrator = new ShipOrchestrator({
+    ...config,
+    phaseId: opts.phaseId,
+    trunkBranch: opts.trunkBranch,
+  });
+  const s = (orchestrator as unknown as { state: Record<string, unknown> })
+    .state;
   s.branchName = "feat/005-dashboard-api";
   if (opts.gateResult) s.gateResult = opts.gateResult;
   if (opts.reviewVerdict) s.reviewVerdict = opts.reviewVerdict;
@@ -166,14 +178,25 @@ describe("ship PR identity across a multi-phase run", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     vi.mocked(fs.existsSync).mockReturnValue(true);
+    vi.mocked(fs.readFileSync).mockReturnValue("");
+    vi.mocked(fs.writeFileSync).mockImplementation(() => undefined);
     vi.mocked(state.loadTaskState).mockReturnValue(taskState());
   });
 
   it("targets enrolled main and performs no merge when no diff remains", async () => {
-    const { commands, result } = await runPrCi({ phaseId: "phase-02", existingPr: "", trunkBranch: "main", noDiff: true });
+    const { commands, result } = await runPrCi({
+      phaseId: "phase-02",
+      existingPr: "",
+      trunkBranch: "main",
+      noDiff: true,
+    });
     expect(result.success).toBe(true);
-    expect(commands.find(command => command.includes("gh pr create"))).toContain('--base "main"');
-    expect(commands.some(command => /git (checkout|merge)/.test(command))).toBe(false);
+    expect(
+      commands.find((command) => command.includes("gh pr create")),
+    ).toContain('--base "main"');
+    expect(
+      commands.some((command) => /git (checkout|merge)/.test(command)),
+    ).toBe(false);
   });
 
   it("retitles a reused PR to span every phase it carries", async () => {
@@ -266,7 +289,9 @@ describe("ship PR identity across a multi-phase run", () => {
     });
 
     expect(titleOf("edit")).toBe("feat(dashboard-api): Phases 1–2");
-    expect(JSON.parse(body.match(/<!-- gwrk:pr (.*?) -->/)![1]).phases).toHaveLength(2);
+    expect(
+      JSON.parse(body.match(/<!-- gwrk:pr (.*?) -->/)![1]).phases,
+    ).toHaveLength(2);
     expect(body.match(/### Phase 2 /g)).toHaveLength(1);
   });
 
@@ -282,5 +307,379 @@ describe("ship PR identity across a multi-phase run", () => {
 
     expect(body).not.toContain("Code review: GO");
     expect(body).toContain("NO-GO");
+  });
+});
+
+// ─── Feature 059 Phase 3: Single Pre-CI Manifest Push & CI Status ───────────
+
+const ShipCiStatusSchema = z.enum(["passed", "skipped", "failed"]);
+
+const ShipResultContractSchema = z.object({
+  prNumber: z.number().int().positive().optional(),
+  prUrl: z.string().optional(),
+  stage: z.nativeEnum(ShipStage),
+  gateResult: z.enum(["PASS", "FAIL"]).optional(),
+  reviewVerdict: z.enum(["GO", "NO-GO"]).optional(),
+  ciStatus: ShipCiStatusSchema.optional(),
+  usage: z
+    .object({
+      inputTokens: z.number().optional(),
+      outputTokens: z.number().optional(),
+      totalTokens: z.number().optional(),
+      costUsd: z.number().optional(),
+    })
+    .optional(),
+});
+
+interface TracedPrCiResult {
+  stageResult: {
+    success: boolean;
+    exitCode: number;
+    error?: string;
+    nextStage?: ShipStage;
+  };
+  orchestratorResult: ReturnType<ShipOrchestrator["getResult"]> & {
+    ciStatus?: string;
+  };
+  commands: string[];
+  events: string[];
+  manifestWrites: Array<{ filePath: string; content: string }>;
+}
+
+async function runStagePrCiWithTrace(opts: {
+  phaseId?: string;
+  selectedModel?: string;
+  iteration?: number;
+  gateResult?: "PASS" | "FAIL";
+  reviewVerdict?: "GO" | "NO-GO";
+  usage?: {
+    inputTokens?: number;
+    outputTokens?: number;
+    totalTokens?: number;
+    costUsd?: number;
+  };
+  existingPr?: string;
+  porcelainAfterManifest?: string;
+  manifestWriteError?: Error;
+  pushError?: Error;
+  requiredChecksError?: Error;
+  allChecksError?: Error;
+}): Promise<TracedPrCiResult> {
+  const commands: string[] = [];
+  const events: string[] = [];
+  const manifestWrites: Array<{ filePath: string; content: string }> = [];
+  let manifestWritten = false;
+
+  vi.mocked(fs.existsSync).mockReturnValue(true);
+  vi.mocked(fs.readFileSync).mockReturnValue("");
+  vi.mocked(fs.mkdirSync).mockImplementation(() => undefined);
+  vi.mocked(fs.writeFileSync).mockImplementation(((
+    filePath: fs.PathOrFileDescriptor,
+    data: string | NodeJS.ArrayBufferView,
+  ) => {
+    const target = String(filePath);
+    const text = typeof data === "string" ? data : String(data);
+    if (
+      target.includes(".gwrk/runs/") &&
+      !target.endsWith("feature-report.json")
+    ) {
+      if (opts.manifestWriteError) {
+        events.push(`manifest:error:${target}`);
+        throw opts.manifestWriteError;
+      }
+      manifestWritten = true;
+      manifestWrites.push({ filePath: target, content: text });
+      events.push(`manifest:write:${target}`);
+      return;
+    }
+    events.push(`fs:write:${target}`);
+  }) as typeof fs.writeFileSync);
+
+  vi.mocked(execSync).mockImplementation(((cmd: string) => {
+    const c = String(cmd);
+    commands.push(c);
+    events.push(`exec:${c}`);
+    if (c.includes("git status --porcelain")) {
+      return manifestWritten ? (opts.porcelainAfterManifest ?? "") : "";
+    }
+    if (c.includes("git push") && opts.pushError) {
+      throw opts.pushError;
+    }
+    if (c.includes("gh pr list")) {
+      return opts.existingPr ?? "";
+    }
+    if (c.includes("gh pr create")) {
+      return "https://github.com/o/r/pull/99";
+    }
+    if (c.includes("gh pr view") && c.includes("--json url")) {
+      return "https://github.com/o/r/pull/99";
+    }
+    if (c.includes("gh pr view") && c.includes("--json body")) {
+      return "";
+    }
+    if (c.includes("gh pr checks") && c.includes("--required")) {
+      if (opts.requiredChecksError) throw opts.requiredChecksError;
+      return "";
+    }
+    if (c.includes("gh pr checks")) {
+      if (opts.allChecksError) throw opts.allChecksError;
+      return "";
+    }
+    return "";
+  }) as unknown as typeof execSync);
+
+  const orchestrator = new ShipOrchestrator({
+    ...config,
+    phaseId: opts.phaseId ?? "phase-02",
+    selectedModel: opts.selectedModel ?? "claude-sonnet-4-6",
+  });
+  (orchestrator as unknown as { sleep: () => Promise<void> }).sleep = vi
+    .fn()
+    .mockResolvedValue(undefined);
+
+  const s = (orchestrator as unknown as { state: Record<string, unknown> })
+    .state;
+  s.stage = ShipStage.PR_CI;
+  s.branchName = "feat/005-dashboard-api";
+  s.iteration = opts.iteration ?? 1;
+  if (opts.gateResult) s.gateResult = opts.gateResult;
+  if (opts.reviewVerdict) s.reviewVerdict = opts.reviewVerdict;
+  if (opts.usage) s.usage = opts.usage;
+
+  const stageResult = await (
+    orchestrator as unknown as {
+      stagePrCi: () => Promise<TracedPrCiResult["stageResult"]>;
+    }
+  ).stagePrCi();
+
+  const orchestratorResult = orchestrator.getResult() as ReturnType<
+    ShipOrchestrator["getResult"]
+  > & {
+    ciStatus?: string;
+  };
+
+  return {
+    stageResult,
+    orchestratorResult,
+    commands,
+    events,
+    manifestWrites,
+  };
+}
+
+describe("FR-009: commits phase manifest pre-CI in a single push and removes post-CI evidence commit", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(fs.existsSync).mockReturnValue(true);
+    vi.mocked(fs.readFileSync).mockReturnValue("");
+    vi.mocked(fs.writeFileSync).mockImplementation(() => undefined);
+    vi.mocked(state.loadTaskState).mockReturnValue(taskState());
+  });
+
+  afterEach(() => {
+    vi.mocked(fs.writeFileSync).mockImplementation(() => undefined);
+  });
+
+  it("TR-009 / US-006: writes ExecutionManifest with local verdicts and commits before the single PR_CI push", async () => {
+    const trace = await runStagePrCiWithTrace({
+      phaseId: "phase-02",
+      selectedModel: "claude-sonnet-4-6",
+      iteration: 2,
+      gateResult: "PASS",
+      reviewVerdict: "GO",
+      usage: {
+        inputTokens: 1200,
+        outputTokens: 300,
+        totalTokens: 1500,
+        costUsd: 0.18,
+      },
+      porcelainAfterManifest:
+        "?? specs/005-dashboard-api/.gwrk/runs/2026-12-30T00-00-00.000Z_ship_phase-02_claude.json",
+    });
+
+    expect(trace.stageResult.success).toBe(true);
+    expect(trace.stageResult.exitCode).toBe(0);
+    expect(trace.stageResult.nextStage).toBe(ShipStage.DONE);
+
+    expect(trace.manifestWrites).toHaveLength(1);
+    expect(trace.manifestWrites[0]?.filePath).toMatch(
+      /specs\/005-dashboard-api\/\.gwrk\/runs\/.*_ship_phase-02_claude\.json$/,
+    );
+
+    const parsedManifest = ExecutionManifestSchema.parse(
+      JSON.parse(trace.manifestWrites[0]!.content),
+    );
+    expect(parsedManifest).toMatchObject({
+      feature: "005-dashboard-api",
+      phase: "phase-02",
+      command: "ship",
+      agent: "claude",
+      model: "claude-sonnet-4-6",
+      exitCode: 0,
+      attempt: 2,
+      gateResult: "PASS",
+      reviewVerdict: "GO",
+      gitBranch: "feat/005-dashboard-api",
+      usage: {
+        inputTokens: 1200,
+        outputTokens: 300,
+        totalTokens: 1500,
+        costUsd: 0.18,
+      },
+    });
+
+    const manifestIdx = trace.events.findIndex((e) =>
+      e.startsWith("manifest:write:"),
+    );
+    const gitAddIdx = trace.events.findIndex((e) => e.includes("git add"));
+    const gitCommitIdx = trace.events.findIndex((e) =>
+      e.includes("git commit"),
+    );
+    const gitPushIdx = trace.events.findIndex((e) => e.includes("git push"));
+    const ghPrCreateIdx = trace.events.findIndex((e) =>
+      e.includes("gh pr create"),
+    );
+    const ghChecksIdx = trace.events.findIndex((e) =>
+      e.includes("gh pr checks"),
+    );
+
+    expect(manifestIdx).toBeGreaterThanOrEqual(0);
+    expect(gitAddIdx).toBeGreaterThan(manifestIdx);
+    expect(gitCommitIdx).toBeGreaterThan(gitAddIdx);
+    expect(gitPushIdx).toBeGreaterThan(gitCommitIdx);
+    expect(ghPrCreateIdx).toBeGreaterThan(gitPushIdx);
+    expect(ghChecksIdx).toBeGreaterThan(ghPrCreateIdx);
+
+    const pushCommands = trace.commands.filter((c) => c.includes("git push"));
+    expect(pushCommands).toHaveLength(1);
+    expect(pushCommands[0]).toContain("feat/005-dashboard-api");
+    expect(
+      trace.commands.some((c) => c.includes("record ship evidence")),
+    ).toBe(false);
+
+    const parsedResult = ShipResultContractSchema.parse(
+      trace.orchestratorResult,
+    );
+    expect(parsedResult.ciStatus).toBe("passed");
+    expect(parsedResult.prNumber).toBe(99);
+    expect(parsedResult.gateResult).toBe("PASS");
+    expect(parsedResult.reviewVerdict).toBe("GO");
+  });
+
+  it("TR-009 / US-006 (negative): fails stagePrCi closed with exitCode 1 before pushing when manifest write throws", async () => {
+    const trace = await runStagePrCiWithTrace({
+      phaseId: "phase-02",
+      gateResult: "PASS",
+      reviewVerdict: "GO",
+      manifestWriteError: new Error("EACCES: cannot write execution manifest"),
+      porcelainAfterManifest: "?? specs/005-dashboard-api/.gwrk/runs/run.json",
+    });
+
+    expect(trace.stageResult.success).toBe(false);
+    expect(trace.stageResult.exitCode).toBe(1);
+    expect(trace.stageResult.error ?? "").toMatch(
+      /manifest|EACCES|cannot write/i,
+    );
+    expect(trace.commands.some((c) => c.includes("git commit"))).toBe(false);
+    expect(trace.commands.some((c) => c.includes("git push"))).toBe(false);
+    expect(trace.commands.some((c) => c.includes("gh pr"))).toBe(false);
+  });
+
+  it("TR-009 / US-006 (negative): fails stagePrCi on rejected git push and emits no follow-up push", async () => {
+    const trace = await runStagePrCiWithTrace({
+      phaseId: "phase-02",
+      gateResult: "PASS",
+      reviewVerdict: "GO",
+      pushError: new Error("remote rejected: non-fast-forward"),
+      porcelainAfterManifest: "?? specs/005-dashboard-api/.gwrk/runs/run.json",
+    });
+
+    expect(trace.stageResult.success).toBe(false);
+    expect(trace.stageResult.exitCode).toBe(1);
+    expect(trace.stageResult.error ?? "").toContain("non-fast-forward");
+    expect(trace.commands.filter((c) => c.includes("git push"))).toHaveLength(
+      1,
+    );
+    expect(trace.commands.some((c) => c.includes("gh pr"))).toBe(false);
+    expect(trace.orchestratorResult.ciStatus).toBeUndefined();
+  });
+});
+
+describe("FR-010: exposes final ciStatus in ShipOrchestrator.getResult() from waitForChecks", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(fs.existsSync).mockReturnValue(true);
+    vi.mocked(fs.readFileSync).mockReturnValue("");
+    vi.mocked(fs.writeFileSync).mockImplementation(() => undefined);
+    vi.mocked(state.loadTaskState).mockReturnValue(taskState());
+  });
+
+  afterEach(() => {
+    vi.mocked(fs.writeFileSync).mockImplementation(() => undefined);
+  });
+
+  it("TR-009 / US-006: sets ciStatus to passed when required checks pass and when fallback all-checks pass", async () => {
+    const requiredPass = await runStagePrCiWithTrace({
+      phaseId: "phase-02",
+      gateResult: "PASS",
+      reviewVerdict: "GO",
+    });
+    expect(requiredPass.stageResult.success).toBe(true);
+    expect(
+      ShipResultContractSchema.parse(requiredPass.orchestratorResult).ciStatus,
+    ).toBe("passed");
+
+    const allChecksPass = await runStagePrCiWithTrace({
+      phaseId: "phase-02",
+      gateResult: "PASS",
+      reviewVerdict: "GO",
+      requiredChecksError: new Error(
+        "no required checks reported on the 'feat/005-dashboard-api' branch",
+      ),
+    });
+    expect(allChecksPass.stageResult.success).toBe(true);
+    expect(
+      ShipResultContractSchema.parse(allChecksPass.orchestratorResult).ciStatus,
+    ).toBe("passed");
+  });
+
+  it("TR-009 / US-006: sets ciStatus to skipped when GitHub reports no CI checks configured", async () => {
+    const trace = await runStagePrCiWithTrace({
+      phaseId: "phase-02",
+      gateResult: "PASS",
+      reviewVerdict: "GO",
+      requiredChecksError: new Error(
+        "no required checks reported on the 'feat/005-dashboard-api' branch",
+      ),
+      allChecksError: new Error(
+        "no checks reported on the 'feat/005-dashboard-api' branch",
+      ),
+    });
+
+    expect(trace.stageResult.success).toBe(true);
+    expect(trace.stageResult.exitCode).toBe(0);
+    expect(trace.stageResult.nextStage).toBe(ShipStage.DONE);
+    expect(
+      ShipResultContractSchema.parse(trace.orchestratorResult).ciStatus,
+    ).toBe("skipped");
+  });
+
+  it("TR-009 / US-006 (negative): sets ciStatus to failed before returning failure when CI checks fail", async () => {
+    const trace = await runStagePrCiWithTrace({
+      phaseId: "phase-02",
+      gateResult: "PASS",
+      reviewVerdict: "GO",
+      requiredChecksError: new Error("check run 'ci / unit-tests' failed"),
+    });
+
+    expect(trace.stageResult.success).toBe(false);
+    expect(trace.stageResult.exitCode).toBe(1);
+    expect(trace.stageResult.error ?? "").toContain("failed");
+    expect(
+      ShipResultContractSchema.parse(trace.orchestratorResult).ciStatus,
+    ).toBe("failed");
+    expect(trace.commands.filter((c) => c.includes("git push"))).toHaveLength(
+      1,
+    );
   });
 });

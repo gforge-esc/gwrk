@@ -9,6 +9,14 @@
 import fs from "node:fs";
 import path from "node:path";
 import {
+  GapMatrixHeaderError,
+  type GapMatrixRow,
+  collectPhaseTestTargets,
+  normalizeTestType,
+  parseGapMatrixMarkdown,
+  resolveGapMatrixRowTask,
+} from "../domain/gap-matrix.js";
+import {
   getColocatedTestCandidates,
   isPolyglotSourceFile,
   isPolyglotTestFile,
@@ -361,63 +369,18 @@ function lintAllGates(gatesDir: string): Map<string, string[]> {
 
 // ─── Gap Matrix types and parser (ADR-005 §8) ────────────────────────────────
 
-interface GapMatrixRow {
-  ac: string; // e.g., "FR-001"
-  criterion: string; // human-readable description
-  testType: "unit" | "functional" | "integration" | "e2e" | "structural";
-  testFile: string | null; // relative path or null if "—"
-  testExists: boolean; // ✅ = true, ❌ = false
-  gate: string | null; // e.g., "T001" or null if "—" / empty
-}
+export { GapMatrixHeaderError, normalizeTestType };
+export type { GapMatrixRow };
 
-/**
- * The canonical gap-matrix columns (contracts/gap-matrix.md).
- *
- * Matched by NAME, never by position: an authored matrix may legitimately carry
- * extra columns (`Phase` is common) in any order. Positional parsing is what
- * produced `2, 3-gate.sh` — a `Phase` value read as a gate id.
- */
-import { GAP_MATRIX_COLUMNS } from "../domain/test-generation.js";
-
-/** Outcome of a gate-generation pass. `invalidGateIds` are gap-matrix Gate
- *  values that match no task id — reported so a mis-authored matrix is visible
- *  instead of yielding an orphan `<id>-gate.sh` no task ever runs. */
+/** Outcome of a gate-generation pass with separate buckets per disposition. */
 export interface GateGenResult {
   generated: number;
+  inline: number;
+  preserved: number;
+  unmapped: number;
+  unmappedRows: string[];
   skipped: number;
   invalidGateIds: string[];
-}
-
-/** Thrown when a gap-matrix table exists but lacks a required column. Fatal by
- *  design — a silently mis-parsed matrix generates no gates and reports success. */
-export class GapMatrixHeaderError extends Error {
-  constructor(
-    readonly header: string[],
-    readonly missing: string[],
-  ) {
-    super(
-      `unrecognized gap-matrix header — missing required column(s): ${missing.join(", ")}\n` +
-        `    got:      | ${header.join(" | ")} |\n` +
-        `    expected: | ${GAP_MATRIX_COLUMNS.join(" | ")} |  (extra columns are allowed, in any order)`,
-    );
-    this.name = "GapMatrixHeaderError";
-  }
-}
-
-/** Split a markdown table row into cells, PRESERVING empty cells. Dropping them
- *  (the pre-028 behaviour) silently shifts every column to its left. */
-function splitTableRow(line: string): string[] {
-  return line
-    .trim()
-    .replace(/^\|/, "")
-    .replace(/\|$/, "")
-    .split("|")
-    .map((c) => c.trim());
-}
-
-/** A `|---|:--:|---|` separator row. */
-function isSeparatorRow(trimmed: string): boolean {
-  return /^\|[\s:|-]*\|?$/.test(trimmed) && trimmed.includes("-");
 }
 
 /**
@@ -440,45 +403,10 @@ function hasSubstantiveInlineGate(task: Task, featureDir: string): boolean {
   return !isHollowGate(gs) && !isUnauthoredGate(gs);
 }
 
-const BEHAVIORAL_TEST_TYPES = [
-  "unit",
-  "functional",
-  "integration",
-  "e2e",
-] as const;
-
-/**
- * normalizeTestType — map an authored Test Type cell onto the canonical enum.
- *
- * Authored matrices use compound and decorated values (`unit + gate`,
- * `gate + integration`, `` `[integration]` ``). The first recognized behavioral
- * type wins. A cell naming no behavioral type (bare `gate`, empty, a restated
- * header) is `structural` — which generateDeterministicGates skips and counts,
- * rather than the row disappearing before it can be audited.
- */
-export function normalizeTestType(raw: string): GapMatrixRow["testType"] {
-  const tokens = raw
-    .toLowerCase()
-    .replace(/[`*[\]()]/g, "")
-    .split(/[+,/]/)
-    .map((t) => t.trim())
-    .filter(Boolean);
-
-  for (const token of tokens) {
-    if ((BEHAVIORAL_TEST_TYPES as readonly string[]).includes(token)) {
-      return token as GapMatrixRow["testType"];
-    }
-  }
-  return "structural";
-}
-
 /**
  * parseGapMatrix — read and parse a gap-matrix.md file.
  *
- * Resolves the required columns by name from the header row, then reads every
- * data row at those indices. Rows whose width differs from the header belong to
- * a different table in the same document and are skipped.
- *
+ * Delegates pure markdown parsing to `parseGapMatrixMarkdown`.
  * Returns [] when the file is absent or contains no gap-matrix table.
  * Throws GapMatrixHeaderError when a table is present but a required column is
  * missing — never returns a partial parse.
@@ -488,56 +416,56 @@ export function parseGapMatrix(gapMatrixPath: string): GapMatrixRow[] {
     return [];
   }
 
-  const lines = fs.readFileSync(gapMatrixPath, "utf-8").split("\n");
+  const content = fs.readFileSync(gapMatrixPath, "utf-8");
+  return parseGapMatrixMarkdown(content);
+}
 
-  // Find the table — look for the header row with "AC" column
-  const headerIdx = lines.findIndex(
-    (line) => line.includes("| AC") && line.includes("Test Type"),
-  );
-  if (headerIdx === -1) return [];
-
-  const header = splitTableRow(lines[headerIdx]);
-
-  const columnIndex = new Map<string, number>();
-  const missing: string[] = [];
-  for (const col of GAP_MATRIX_COLUMNS) {
-    const i = header.findIndex((h) => h.toLowerCase() === col.toLowerCase());
-    if (i === -1) missing.push(col);
-    else columnIndex.set(col, i);
-  }
-  if (missing.length > 0) throw new GapMatrixHeaderError(header, missing);
-
-  const at = (cells: string[], col: string): string =>
-    cells[columnIndex.get(col) as number] ?? "";
-  const orNull = (v: string): string | null =>
-    v === "" || v === "—" || v === "-" ? null : v;
-
-  const rows: GapMatrixRow[] = [];
-  for (const line of lines.slice(headerIdx + 1)) {
-    const trimmed = line.trim();
-    if (!trimmed.startsWith("|")) continue;
-    if (isSeparatorRow(trimmed)) continue;
-
-    const cells = splitTableRow(line);
-    // A row of a different width belongs to another table in this document.
-    if (cells.length !== header.length) continue;
-    // A repeated header row (authored matrices sometimes restate it per phase).
-    if (cells.every((c, i) => c.toLowerCase() === header[i].toLowerCase()))
-      continue;
-
-    const testType = normalizeTestType(at(cells, "Test Type"));
-
-    rows.push({
-      ac: at(cells, "AC"),
-      criterion: at(cells, "Acceptance Criterion"),
-      testType,
-      testFile: orNull(at(cells, "Test File")),
-      testExists: /^(?:✅|yes|true)$/i.test(at(cells, "Test Exists")),
-      gate: orNull(at(cells, "Gate")),
-    });
+/**
+ * syncPhaseTestTargetsFromGapMatrix — merge behavioral gap-matrix test files
+ * into each matching phase's `testTargets` array without duplicates.
+ *
+ * Returns true when any phase's `testTargets` array changed.
+ */
+export function syncPhaseTestTargetsFromGapMatrix(
+  gapMatrixPath: string,
+  phases: Phase[],
+): boolean {
+  if (!fs.existsSync(gapMatrixPath)) {
+    return false;
   }
 
-  return rows;
+  const rows = parseGapMatrix(gapMatrixPath);
+  if (rows.length === 0) {
+    return false;
+  }
+
+  const collected = collectPhaseTestTargets(rows, phases);
+  let changed = false;
+
+  for (const phase of phases) {
+    const extraTargets = collected.get(phase.id);
+    if (!extraTargets || extraTargets.length === 0) continue;
+
+    const existing = phase.testTargets ?? [];
+    const seen = new Set(existing);
+    const merged = [...existing];
+    let phaseChanged = false;
+
+    for (const target of extraTargets) {
+      if (!seen.has(target)) {
+        seen.add(target);
+        merged.push(target);
+        phaseChanged = true;
+      }
+    }
+
+    if (phaseChanged) {
+      phase.testTargets = merged;
+      changed = true;
+    }
+  }
+
+  return changed;
 }
 
 // ─── Deterministic vitest gate generation (ADR-005 §8) ───────────────────────
@@ -546,11 +474,11 @@ export function parseGapMatrix(gapMatrixPath: string): GapMatrixRow[] {
  * generateDeterministicGates — produce deterministic gate scripts from a gap matrix.
  *
  * For each gap matrix row where testExists is true and testType is
- * unit/functional/e2e, generates a gate script that invokes
- * the profile-driven test command (e.g. vitest, pytest).
+ * unit/functional/integration/e2e, resolves the owning task by phase and
+ * requirement ID and generates a profile-driven gate script.
  *
- * Respects # AUTHORED preservation — existing gates are never overwritten.
- * Returns counts of generated and skipped gates.
+ * Respects # AUTHORED preservation and inline gate precedence, reporting
+ * generated, inline, preserved, unmapped, and skipped counts separately.
  */
 export function generateDeterministicGates(
   featureDir: string,
@@ -574,102 +502,46 @@ export function generateDeterministicGates(
     }
   }
   const invalidGateIds = new Set<string>();
+  const unmappedRows: string[] = [];
 
   let generated = 0;
+  let inline = 0;
+  let preserved = 0;
+  let unmapped = 0;
   let skipped = 0;
 
-  // Build a map of source file → task ID from tasks.json phases.
-  // This allows auto-assigning gate IDs when the gap-matrix Gate column is empty.
-  const sourceFileToTaskId = new Map<string, string>();
-  for (const phase of phases) {
-    for (const task of phase.tasks) {
-      const text = `${task.title} ${task.description ?? ""}`;
-      const rawFile =
-        text.match(/(?:src|tests|docs|scripts|packages)\/[^\s),]+/)?.[0] ??
-        text.match(
-          /\b([\w./-]+\.(?:ts|js|sql|sh|yml|yaml|json|md|py|go|rs))\b/,
-        )?.[0] ??
-        null;
-      const primaryFile = rawFile?.replace(/[,;.]$/, "") ?? null;
-      if (primaryFile) {
-        sourceFileToTaskId.set(primaryFile, task.id);
-      }
-    }
-  }
-
-  // Resolve gate IDs for rows that have no explicit Gate column.
-  // Match test file (e.g., src/utils/manifest.test.ts) to source file
-  // (e.g., src/utils/manifest.ts) and find the task that owns that source.
-  const resolvedRows = rows.map((row) => {
-    if (row.gate) return row; // Already has explicit gate ID
-    if (!row.testFile || !row.testExists) return row;
-
-    // Derive source file from test file: foo.test.ts → foo.ts
-    let sourceFile = row.testFile.replace(
-      /\.(?:test|spec)\.([cm]?[jt]sx?)$/,
-      ".$1",
-    );
-    sourceFile = sourceFile.replace(/_test\.go$/, ".go");
-    if (path.basename(sourceFile).startsWith("test_")) {
-      sourceFile = path.join(
-        path.dirname(sourceFile),
-        path.basename(sourceFile).replace(/^test_/, ""),
-      );
-    }
-
-    const taskId = sourceFileToTaskId.get(sourceFile);
-    if (taskId) {
-      return { ...row, gate: taskId };
-    }
-
-    // Fallback: try matching test file basename to any task
-    const testBasename = path
-      .basename(row.testFile)
-      .replace(/\.(?:test|spec)\.([cm]?[jt]sx?)$/, "")
-      .replace(/_test\.go$/, "")
-      .replace(/^test_/, "")
-      .replace(/\.(py|rs)$/, "");
-    for (const [file, id] of sourceFileToTaskId) {
-      if (
-        path.basename(file).replace(/\.([cm]?[jt]sx?|py|go|rs)$/, "") ===
-        testBasename
-      ) {
-        return { ...row, gate: id };
-      }
-    }
-
-    return row;
-  });
-
-  // Group rows by gate ID to combine multiple AC assertions into one gate
+  // Group behavioral rows by resolved task ID to combine multiple AC assertions into one gate
   const gateGroups = new Map<string, GapMatrixRow[]>();
-  for (const row of resolvedRows) {
-    if (!row.gate || !row.testExists || !row.testFile) {
-      skipped++;
-      continue;
-    }
-    if (row.testType === "structural") {
-      skipped++;
-      continue;
-    }
-    // A Gate value must name a real task. Writing `${gateId}-gate.sh` for
-    // anything else produces an orphan file that lintAllGates never matches
-    // (/^T\d+-gate\.sh$/) and no task's gateScript ever resolves to.
-    if (!validTaskIds.has(row.gate)) {
-      invalidGateIds.add(row.gate);
-      skipped++;
-      continue;
-    }
-    // Never shadow an authored inline gate with a generated convention file.
-    const ownerTask = tasksById.get(row.gate);
-    if (ownerTask && hasSubstantiveInlineGate(ownerTask, featureDir)) {
+  for (const row of rows) {
+    if (row.testType === "structural" || !row.testExists || !row.testFile) {
       skipped++;
       continue;
     }
 
-    const existing = gateGroups.get(row.gate) ?? [];
-    existing.push(row);
-    gateGroups.set(row.gate, existing);
+    const resolvedGate = resolveGapMatrixRowTask(row, phases);
+    if (!resolvedGate || !validTaskIds.has(resolvedGate)) {
+      if (row.gate && !validTaskIds.has(row.gate)) {
+        invalidGateIds.add(row.gate);
+      } else if (resolvedGate && !validTaskIds.has(resolvedGate)) {
+        invalidGateIds.add(resolvedGate);
+      }
+      unmapped++;
+      unmappedRows.push(
+        `${row.ac} (${row.testFile}, phase=${row.phase ?? "unspecified"})`,
+      );
+      continue;
+    }
+
+    // Never shadow an authored inline gate with a generated convention file.
+    const ownerTask = tasksById.get(resolvedGate);
+    if (ownerTask && hasSubstantiveInlineGate(ownerTask, featureDir)) {
+      inline++;
+      continue;
+    }
+
+    const existing = gateGroups.get(resolvedGate) ?? [];
+    existing.push({ ...row, gate: resolvedGate });
+    gateGroups.set(resolvedGate, existing);
   }
 
   for (const [gateId, gateRows] of gateGroups) {
@@ -684,7 +556,7 @@ export function generateDeterministicGates(
         existingContent.includes("# AUTHORED") &&
         !existingContent.includes("# Generated from gap-matrix.md")
       ) {
-        skipped += gateRows.length;
+        preserved += gateRows.length;
         continue;
       }
     }
@@ -759,7 +631,15 @@ echo "PASS: ${gateId} — tests pass + lint clean"
     generated += gateRows.length;
   }
 
-  return { generated, skipped, invalidGateIds: [...invalidGateIds] };
+  return {
+    generated,
+    inline,
+    preserved,
+    unmapped,
+    unmappedRows,
+    skipped,
+    invalidGateIds: [...invalidGateIds],
+  };
 }
 
 // ─── Filesystem-convention gate generation (FM-1/2/3 fallback) ───────────────
@@ -998,5 +878,13 @@ echo "PASS: ${testStrategyTask.id} — ${testStrategyTask.title}"
     }
   }
 
-  return { generated, skipped, invalidGateIds: [] };
+  return {
+    generated,
+    inline: 0,
+    preserved: 0,
+    unmapped: 0,
+    unmappedRows: [],
+    skipped,
+    invalidGateIds: [],
+  };
 }
