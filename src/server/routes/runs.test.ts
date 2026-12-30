@@ -55,7 +55,7 @@ function initGitRepo(dir: string, repoSlug: string): string {
   return root;
 }
 
-describe.skip("FR-007 / US-006 / TR-007: GET and POST /api/runs routes", () => {
+describe("FR-007 / US-006 / TR-007: GET and POST /api/runs routes", () => {
   it("FR-007: ingests remote runs and serves bounded redacted run detail", async () => {
     const runsModule = "./runs.js";
     const { runsRoutes } = await import(runsModule);

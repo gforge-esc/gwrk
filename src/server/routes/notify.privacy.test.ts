@@ -81,7 +81,7 @@ function makeRegistry(
   };
 }
 
-describe.skip("FR-008 / US-002 / TR-008: POST /api/notify metadata-only privacy enforcement", () => {
+describe("FR-008 / US-002 / TR-008: POST /api/notify metadata-only privacy enforcement", () => {
   beforeEach(() => {
     vi.resetAllMocks();
   });
