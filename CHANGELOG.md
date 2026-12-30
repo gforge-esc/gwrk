@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.6.0-beta.27](https://github.com/gforge-esc/gwrk/compare/cli-v1.6.0-beta.26...cli-v1.6.0-beta.27) (2026-12-30)
+
+
+### Features
+
+* closed-loop stage contracts and define/ship handoff hardening (059) ([#355](https://github.com/gforge-esc/gwrk/issues/355)) ([51e3be5](https://github.com/gforge-esc/gwrk/commit/51e3be509f2bdc62201bcab455b049460dc349e2))
+
 ## [1.6.0-beta.26](https://github.com/gforge-esc/gwrk/compare/cli-v1.6.0-beta.25...cli-v1.6.0-beta.26) (2026-12-30)
 
 
