@@ -2116,7 +2116,7 @@ function makeAuthenticatedFeature057Fetch(
   };
 }
 
-describe.skip("FR-008 / US-005 / TR-008: Query-parameter router, splash auto-dismiss, and OAuth target preservation", () => {
+describe("FR-008 / US-005 / TR-008: Query-parameter router, splash auto-dismiss, and OAuth target preservation", () => {
   it("FR-008: routes query-param deep links, auto-dismisses splash, and preserves target across OAuth via sessionStorage", async () => {
     const mocks = buildFeature057Mocks();
 
@@ -2349,7 +2349,7 @@ describe.skip("FR-008 / US-005 / TR-008: Query-parameter router, splash auto-dis
   });
 });
 
-describe.skip("FR-009 / US-006 / TR-009: Authenticated Level 0 Portfolio and Level 1 Project Workspace views", () => {
+describe("FR-009 / US-006 / TR-009: Authenticated Level 0 Portfolio and Level 1 Project Workspace views", () => {
   it("FR-009: renders authenticated Level 0 Portfolio and Level 1 Project Workspace views from Feature 057 APIs", async () => {
     const mocks = buildFeature057Mocks();
 
