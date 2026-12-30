@@ -1054,7 +1054,7 @@ describe("FR-012 / TR-012: Feature 058 deep-link and Slack formatter domain puri
   });
 });
 
-describe.skip("FR-014 / TR-012: Feature 059 closed-loop stage contracts domain purity and barrel boundaries", () => {
+describe("FR-014 / TR-012: Feature 059 closed-loop stage contracts domain purity and barrel boundaries", () => {
   it("TR-012 / US-008: keeps gap-matrix.ts, test-generation.ts, toolchain.ts, and ship-types.ts pure under ADR-011 and rejects ambient or adapter injections", () => {
     const guardedDomainModules = [
       "domain/gap-matrix.ts",

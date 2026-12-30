@@ -67,7 +67,7 @@ type ValidateIntentsWithContext = (
   },
 ) => string[];
 
-describe.skip("FR-013: offline closed-loop pipeline handoff contract (TR-011)", () => {
+describe("FR-013: offline closed-loop pipeline handoff contract (TR-011)", () => {
   const featureId = "059-handoff";
   const branchName = "feat/059-handoff";
   const biomeBin = path.resolve("node_modules/.bin/biome");
