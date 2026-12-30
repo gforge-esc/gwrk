@@ -122,7 +122,7 @@ function writeInitiativeFixture(repoRoot: string): void {
   );
 }
 
-describe.skip("FR-005 / US-004 / TR-005: /api/plan/* read and sync routes", () => {
+describe("FR-005 / US-004 / TR-005: /api/plan/* read and sync routes", () => {
   it("FR-005: returns filtered features and ontology-aligned initiative detail", async () => {
     const planModule = "./plan.js";
     const { planRoutes } = await import(planModule);

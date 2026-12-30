@@ -68,7 +68,7 @@ function writeDecisionIndex(repoRoot: string, rows: string[]): void {
   );
 }
 
-describe.skip("FR-004 / US-003 / TR-004: GET /api/projects portfolio route", () => {
+describe("FR-004 / US-003 / TR-004: GET /api/projects portfolio route", () => {
   it("FR-004: returns authorized portfolio summaries with zero cross-project leaks", async () => {
     const projectsModule = "./projects.js";
     const { projectsRoutes } = await import(projectsModule);

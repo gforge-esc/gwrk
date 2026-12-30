@@ -111,7 +111,7 @@ async function writeAdrFixture(repoRoot: string): Promise<string> {
   return writeIndex(repoRoot, corpus);
 }
 
-describe.skip("FR-006 / US-005 / TR-006: GET /api/decisions route", () => {
+describe("FR-006 / US-005 / TR-006: GET /api/decisions route", () => {
   it("FR-006: returns filtered ADR rows and citation summary", async () => {
     const decisionsModule = "./decisions.js";
     const { decisionsRoutes } = await import(decisionsModule);
