@@ -360,7 +360,7 @@ describe("FR-013: offline closed-loop pipeline handoff contract (TR-011)", () =>
         "/** @phase 2 */",
         'import { describe, expect, it } from "vitest";',
         "",
-        'describe.skip("FR-002: deferred phase 2 handoff", () => {',        '  it("computes phase 2 value via dynamic import", async () => {',        '    const mod = await import("./feature-v2.js");',
+        'describe("FR-002: deferred phase 2 handoff", () => {',        '  it("computes phase 2 value via dynamic import", async () => {',        '    const mod = await import("./feature-v2.js");',
         '    expect(mod.computeV2("alpha")).toBe("v2:alpha");',
         "  });",
         "});",
@@ -550,7 +550,7 @@ describe("FR-013: offline closed-loop pipeline handoff contract (TR-011)", () =>
         path.join(repoDir, "src", "feature-v2.test.ts"),
         "utf-8",
       );
-      expect(activatedPhase2).not.toContain("describe.skip(");
+      expect(activatedPhase2).not.toContain("describe(");
       expect(activatedPhase2).toContain('describe("FR-002:');
 
       // 7. Implement Phase 2 module, verify GREEN, and complete Phase 2 task
@@ -694,7 +694,7 @@ describe("FR-013: offline closed-loop pipeline handoff contract (TR-011)", () =>
               filePath: "src/future-bad.test.ts",
               content: [
                 'import { describe, expect, it } from "vitest";',
-                'describe.skip("FR-002", () => {',                '  it("checks", () => expect(1).toBe(1));',
+                'describe("FR-002", () => {',                '  it("checks", () => expect(1).toBe(1));',
                 "});",
                 "",
               ].join("\n"),
@@ -730,7 +730,7 @@ describe("FR-013: offline closed-loop pipeline handoff contract (TR-011)", () =>
                 "/** @phase 2 */",
                 'import { describe, expect, it } from "vitest";',
                 'import { missingFn } from "./not-created-yet.js";',
-                'describe.skip("FR-002", () => {',                '  it("checks", () => expect(missingFn).toBeDefined());',
+                'describe("FR-002", () => {',                '  it("checks", () => expect(missingFn).toBeDefined());',
                 "});",
                 "",
               ].join("\n"),
