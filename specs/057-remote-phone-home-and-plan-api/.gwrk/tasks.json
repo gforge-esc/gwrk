@@ -1,0 +1,208 @@
+{
+  "featureId": "057-remote-phone-home-and-plan-api",
+  "createdAt": "2026-12-30T01:25:55.815Z",
+  "generatedFrom": {
+    "plan": {
+      "hash": "29ee9a08297f8d83ca15bb53c7b309f5c70a28b23ef4567a7b6227cb7e22c387",
+      "modifiedAt": "2026-12-30T01:18:20.394Z"
+    }
+  },
+  "phases": [
+    {
+      "id": "phase-01",
+      "title": "Hosted Route Policy and Pure Domain Contracts",
+      "tasks": [
+        {
+          "id": "T001",
+          "title": "Modify auth-policy.ts",
+          "description": "MODIFY src/domain/auth-policy.ts. Add ten hosted routes and method-aware `classifyHostedRoute` with traversal rejection for FR-001. Tests: src/domain/auth-policy.test.ts",
+          "status": "open",
+          "gateScript": "pnpm build\npnpm exec vitest run src/domain/auth-policy.test.ts src/domain/plan-api.test.ts src/domain/slack-delivery.test.ts src/architecture.test.ts",
+          "sp": 1
+        },
+        {
+          "id": "T002",
+          "title": "Create plan-api.ts",
+          "description": "NEW src/domain/plan-api.ts. Pure Zod schemas and types for four-level HTTP APIs for FR-002. Tests: src/domain/plan-api.test.ts",
+          "status": "open",
+          "gateScript": "pnpm build\npnpm exec vitest run src/domain/auth-policy.test.ts src/domain/plan-api.test.ts src/domain/slack-delivery.test.ts src/architecture.test.ts",
+          "sp": 2
+        },
+        {
+          "id": "T003",
+          "title": "Modify slack-delivery.ts",
+          "description": "MODIFY src/domain/slack-delivery.ts. Add pure `sanitizeNotifyPayloadForPolicy` for `metadata-only` redaction for FR-003. Tests: src/domain/slack-delivery.test.ts",
+          "status": "open",
+          "gateScript": "pnpm build\npnpm exec vitest run src/domain/auth-policy.test.ts src/domain/plan-api.test.ts src/domain/slack-delivery.test.ts src/architecture.test.ts",
+          "sp": 1
+        },
+        {
+          "id": "T004",
+          "title": "Modify index.ts",
+          "description": "MODIFY src/domain/index.ts. Re-export `src/domain/plan-api.ts` from the domain barrel for FR-002",
+          "status": "open",
+          "gateScript": "pnpm build\npnpm exec vitest run src/domain/auth-policy.test.ts src/domain/plan-api.test.ts src/domain/slack-delivery.test.ts src/architecture.test.ts",
+          "sp": 1
+        }
+      ],
+      "sp_estimate": 5,
+      "testTargets": [
+        "src/domain/auth-policy.test.ts",
+        "src/domain/plan-api.test.ts",
+        "src/domain/slack-delivery.test.ts",
+        "src/architecture.test.ts"
+      ]
+    },
+    {
+      "id": "phase-02",
+      "title": "Portfolio, Plan, and Decisions Routes",
+      "tasks": [
+        {
+          "id": "T005",
+          "title": "Create projects.ts",
+          "description": "NEW src/server/routes/projects.ts. Implement `GET /api/projects` with per-project RBAC and portfolio counts for FR-004. Tests: src/server/routes/projects.test.ts",
+          "status": "open",
+          "gateScript": "pnpm build\npnpm exec vitest run src/server/routes/projects.test.ts src/server/routes/plan.test.ts src/server/routes/decisions.test.ts",
+          "sp": 2
+        },
+        {
+          "id": "T006",
+          "title": "Create plan.ts",
+          "description": "NEW src/server/routes/plan.ts. Implement six `/api/plan/*` read and sync endpoints with RBAC for FR-005. Tests: src/server/routes/plan.test.ts",
+          "status": "open",
+          "gateScript": "pnpm build\npnpm exec vitest run src/server/routes/projects.test.ts src/server/routes/plan.test.ts src/server/routes/decisions.test.ts",
+          "sp": 2
+        },
+        {
+          "id": "T007",
+          "title": "Create decisions.ts",
+          "description": "NEW src/server/routes/decisions.ts. Implement read-only `GET /api/decisions` confined to verified checkout for FR-006. Tests: src/server/routes/decisions.test.ts",
+          "status": "open",
+          "gateScript": "pnpm build\npnpm exec vitest run src/server/routes/projects.test.ts src/server/routes/plan.test.ts src/server/routes/decisions.test.ts",
+          "sp": 2
+        }
+      ],
+      "sp_estimate": 6,
+      "testTargets": [
+        "src/server/routes/projects.test.ts",
+        "src/server/routes/plan.test.ts",
+        "src/server/routes/decisions.test.ts"
+      ]
+    },
+    {
+      "id": "phase-03",
+      "title": "Runs Routes, Notify Privacy, and Server Wiring",
+      "tasks": [
+        {
+          "id": "T008",
+          "title": "Modify runs.ts",
+          "description": "MODIFY src/db/runs.ts. Add project-scoped `listProjectRuns` and `getProjectRunById` helpers for FR-007. Tests: src/server/routes/runs.test.ts",
+          "status": "open",
+          "gateScript": "pnpm build\npnpm exec vitest run src/server/routes/runs.test.ts src/server/routes/notify.test.ts src/server/auth-route-policy.test.ts",
+          "sp": 1
+        },
+        {
+          "id": "T009",
+          "title": "Create runs.ts",
+          "description": "NEW src/server/routes/runs.ts. Implement `GET /api/runs` and `POST /api/runs` with bounded redacted logs for FR-007. Tests: src/server/routes/runs.test.ts",
+          "status": "open",
+          "gateScript": "pnpm build\npnpm exec vitest run src/server/routes/runs.test.ts src/server/routes/notify.test.ts src/server/auth-route-policy.test.ts",
+          "sp": 2
+        },
+        {
+          "id": "T010",
+          "title": "Modify notify.ts",
+          "description": "MODIFY src/server/routes/notify.ts. Enforce `sanitizeNotifyPayloadForPolicy` before `MessageBuilder` and `notifySlack` for FR-008. Tests: src/server/routes/notify.test.ts",
+          "status": "open",
+          "gateScript": "pnpm build\npnpm exec vitest run src/server/routes/runs.test.ts src/server/routes/notify.test.ts src/server/auth-route-policy.test.ts",
+          "sp": 1
+        },
+        {
+          "id": "T011",
+          "title": "Modify index.ts",
+          "description": "MODIFY src/server/index.ts. Register projects and plan and decisions and runs routes with auth and slot tracking for FR-008",
+          "status": "open",
+          "gateScript": "pnpm build\npnpm exec vitest run src/server/routes/runs.test.ts src/server/routes/notify.test.ts src/server/auth-route-policy.test.ts",
+          "sp": 1
+        }
+      ],
+      "sp_estimate": 5,
+      "testTargets": [
+        "src/server/routes/runs.test.ts",
+        "src/server/routes/notify.test.ts",
+        "src/server/auth-route-policy.test.ts"
+      ]
+    },
+    {
+      "id": "phase-04",
+      "title": "Shared Outbound Client and `ShipBridge` Phone-Home",
+      "tasks": [
+        {
+          "id": "T012",
+          "title": "Modify config.ts",
+          "description": "MODIFY src/utils/config.ts. Add optional `remoteUrl` and `credentialFile` and `credentialOrigin` to `GwrkConfigSchema.server` for FR-009",
+          "status": "open",
+          "gateScript": "pnpm build\npnpm exec vitest run src/adapters/http/remote-client.test.ts src/server/ship-bridge.test.ts src/architecture.test.ts",
+          "sp": 1
+        },
+        {
+          "id": "T013",
+          "title": "Create remote-client.ts",
+          "description": "NEW src/adapters/http/remote-client.ts. Implement `RemoteServerClient` and `RemoteClientError` and `resolveRemoteServerConfig` for FR-009 and FR-012. Tests: src/adapters/http/remote-client.test.ts",
+          "status": "open",
+          "gateScript": "pnpm build\npnpm exec vitest run src/adapters/http/remote-client.test.ts src/server/ship-bridge.test.ts src/architecture.test.ts",
+          "sp": 2
+        },
+        {
+          "id": "T014",
+          "title": "Modify ship-bridge.ts",
+          "description": "MODIFY src/server/ship-bridge.ts. Route runs to `POST /api/runs` and alerts to `POST /api/notify` via `RemoteServerClient` for FR-010. Tests: src/server/ship-bridge.test.ts",
+          "status": "open",
+          "gateScript": "pnpm build\npnpm exec vitest run src/adapters/http/remote-client.test.ts src/server/ship-bridge.test.ts src/architecture.test.ts",
+          "sp": 1
+        }
+      ],
+      "sp_estimate": 4,
+      "testTargets": [
+        "src/adapters/http/remote-client.test.ts",
+        "src/server/ship-bridge.test.ts"
+      ]
+    },
+    {
+      "id": "phase-05",
+      "title": "CLI Phone-Home Wiring and Full Gates",
+      "tasks": [
+        {
+          "id": "T015",
+          "title": "Create index.ts",
+          "description": "NEW src/adapters/http/index.ts. Export `createConfiguredRemoteClient` composing config and credential provider and `RemoteServerClient` for FR-009 and FR-011",
+          "status": "open",
+          "gateScript": "pnpm build\npnpm lint\npnpm exec vitest run src/domain/auth-policy.test.ts src/domain/plan-api.test.ts src/domain/slack-delivery.test.ts src/server/routes/projects.test.ts src/server/routes/plan.test.ts src/server/routes/decisions.test.ts src/server/routes/runs.test.ts src/server/routes/notify.test.ts src/server/auth-route-policy.test.ts src/adapters/http/remote-client.test.ts src/server/ship-bridge.test.ts src/commands/plan.remote.test.ts src/commands/ship.remote.test.ts src/architecture.test.ts\nnode dist/cli.js define adr --check",
+          "sp": 2
+        },
+        {
+          "id": "T016",
+          "title": "Modify plan.ts",
+          "description": "MODIFY src/commands/plan.ts. Add remote options and `sync` subcommand plus remote execution and local SQLite fallback for FR-011. Tests: src/commands/plan.remote.test.ts",
+          "status": "open",
+          "gateScript": "pnpm build\npnpm lint\npnpm exec vitest run src/domain/auth-policy.test.ts src/domain/plan-api.test.ts src/domain/slack-delivery.test.ts src/server/routes/projects.test.ts src/server/routes/plan.test.ts src/server/routes/decisions.test.ts src/server/routes/runs.test.ts src/server/routes/notify.test.ts src/server/auth-route-policy.test.ts src/adapters/http/remote-client.test.ts src/server/ship-bridge.test.ts src/commands/plan.remote.test.ts src/commands/ship.remote.test.ts src/architecture.test.ts\nnode dist/cli.js define adr --check",
+          "sp": 1
+        },
+        {
+          "id": "T017",
+          "title": "Modify ship.ts",
+          "description": "MODIFY src/commands/ship.ts. Wire `RemoteServerClient` into `ShipBridge` and best-effort `reportRun` with local fallback for FR-011. Tests: src/commands/ship.remote.test.ts",
+          "status": "open",
+          "gateScript": "pnpm build\npnpm lint\npnpm exec vitest run src/domain/auth-policy.test.ts src/domain/plan-api.test.ts src/domain/slack-delivery.test.ts src/server/routes/projects.test.ts src/server/routes/plan.test.ts src/server/routes/decisions.test.ts src/server/routes/runs.test.ts src/server/routes/notify.test.ts src/server/auth-route-policy.test.ts src/adapters/http/remote-client.test.ts src/server/ship-bridge.test.ts src/commands/plan.remote.test.ts src/commands/ship.remote.test.ts src/architecture.test.ts\nnode dist/cli.js define adr --check",
+          "sp": 1
+        }
+      ],
+      "sp_estimate": 4,
+      "testTargets": [
+        "src/commands/plan.remote.test.ts",
+        "src/commands/ship.remote.test.ts",
+        "src/architecture.test.ts"
+      ]
+    }
+  ]
+}
