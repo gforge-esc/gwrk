@@ -2,6 +2,10 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+/**
+ * @phase 1
+ */
+
 import { execFileSync } from "node:child_process";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { DefineOrchestrator } from "./define-orchestrator.js";
@@ -229,5 +233,316 @@ describe("DefineOrchestrator (Integration)", () => {
     expect(fs.existsSync(statePath)).toBe(true);
     const savedState = JSON.parse(fs.readFileSync(statePath, "utf-8"));
     expect(savedState.stage).toBe(DefineStage.SPECIFY);
+  });
+});
+
+describe("FR-005: formats generated test files via ProjectProfile and rejects unformatted or lint-failing output", () => {
+  const biomeBin = path.resolve("node_modules/.bin/biome");
+  const featureId = "059-fixture";
+  let repoDir: string;
+  let binDir: string;
+  let originalPath: string | undefined;
+
+  function git(...args: string[]): string {
+    return execFileSync("git", args, {
+      cwd: repoDir,
+      encoding: "utf-8",
+    }).trim();
+  }
+
+  function installPnpmShim(mode: "real-biome" | "noop-format" | "fail-format"):
+    void {
+    const script = [
+      "#!/bin/sh",
+      'if [ "$1" = "biome" ]; then',
+      "  shift",
+      mode === "noop-format"
+        ? '  if [ "$1" = "format" ]; then exit 0; fi'
+        : mode === "fail-format"
+          ? '  if [ "$1" = "format" ]; then echo "synthetic format failure" >&2; exit 1; fi'
+          : "  :",
+      `  exec "${biomeBin}" "$@"`,
+      "fi",
+      "exit 127",
+      "",
+    ].join("\n");
+    fs.writeFileSync(path.join(binDir, "pnpm"), script, { mode: 0o755 });
+  }
+
+  function createOrchestrator(): DefineOrchestrator {
+    return new DefineOrchestrator(
+      { featureId, backend: "agy", cwd: repoDir },
+      {
+        stage: DefineStage.DEFINE_TESTS,
+        featureId,
+        startedAt: new Date().toISOString(),
+        runId: "define-tests-gate-fixture",
+        backend: "agy",
+      },
+      new WorkflowRuntime(),
+    );
+  }
+
+  beforeEach(() => {
+    originalPath = process.env.PATH;
+    repoDir = fs.mkdtempSync(path.join(os.tmpdir(), "define-tests-gate-"));
+    binDir = path.join(repoDir, ".test-bin");
+    fs.mkdirSync(binDir, { recursive: true });
+    installPnpmShim("real-biome");
+    process.env.PATH = `${binDir}:${originalPath ?? ""}`;
+
+    git("init", "-q");
+    git("config", "user.name", "Fixture");
+    git("config", "user.email", "fixture@example.invalid");
+    git("config", "commit.gpgsign", "false");
+
+    const workflowDir = path.join(
+      repoDir,
+      ".gwrk",
+      "plugins",
+      "workflows",
+      "gwrk-define-tests",
+    );
+    fs.mkdirSync(workflowDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(workflowDir, "manifest.yaml"),
+      [
+        "name: gwrk-define-tests",
+        "type: workflow",
+        "outputSchema:",
+        "  type: object",
+        "  required: [summary, intents]",
+        "  properties:",
+        "    summary:",
+        "      type: string",
+        "    intents:",
+        "      type: array",
+      ].join("\n"),
+    );
+    fs.writeFileSync(path.join(workflowDir, "PROMPT.md"), "Test prompt");
+
+    fs.writeFileSync(
+      path.join(repoDir, ".gwrkrc.json"),
+      JSON.stringify({
+        project: {
+          name: "fixture-ts",
+          type: "pnpm-monorepo",
+          stack: { language: "TypeScript", buildSystem: "pnpm" },
+          toolchain: {
+            primary: "biome",
+            formatter: "biome",
+            test: "vitest",
+            testExtension: ".test.ts",
+            sourceExtension: ".ts",
+          },
+        },
+      }),
+    );
+    fs.writeFileSync(
+      path.join(repoDir, "biome.json"),
+      JSON.stringify({
+        formatter: { enabled: true, indentStyle: "space", indentWidth: 2 },
+        linter: { enabled: true, rules: { recommended: true } },
+      }),
+    );
+    fs.mkdirSync(path.join(repoDir, "specs", featureId), { recursive: true });
+    fs.writeFileSync(path.join(repoDir, "README.md"), "seed\n");
+    git("add", "README.md", ".gwrkrc.json", "biome.json");
+    git("commit", "-qm", "Seed repo");
+  });
+
+  afterEach(() => {
+    process.env.PATH = originalPath;
+    fs.rmSync(repoDir, { recursive: true, force: true });
+    vi.clearAllMocks();
+  });
+
+  it("TR-005 / US-003: runs ProjectProfile formatter on generated tests and commits clean formatted output", async () => {
+    const unformatted =
+      "/** @phase 1 */\nexport const   value='unformatted';\n";
+    const matrix = [
+      "| AC | Acceptance Criterion | Test Type | Test File | Test Exists | Gate | Phase |",
+      "|---|---|---|---|---|---|---|",
+      "| FR-005 | Format generated tests | unit | src/sample.test.ts | yes | | phase-01 |",
+    ].join("\n");
+
+    vi.mocked(agent.dispatchToAgent).mockResolvedValueOnce({
+      exitCode: 0,
+      stdout: JSON.stringify({
+        summary: "Generated unformatted phase 1 test",
+        intents: [
+          {
+            action: "WRITE_FILE",
+            filePath: "src/sample.test.ts",
+            content: unformatted,
+          },
+          {
+            action: "WRITE_FILE",
+            filePath: `specs/${featureId}/gap-matrix.md`,
+            content: matrix,
+          },
+        ],
+      }),
+      stderr: "",
+      durationS: 1,
+    });
+
+    const commitsBefore = Number(git("rev-list", "--count", "HEAD"));
+    const exitCode = await createOrchestrator().runLoop(undefined, {
+      stopAfterOne: true,
+    });
+
+    expect(exitCode).toBe(0);
+    const written = fs.readFileSync(
+      path.join(repoDir, "src/sample.test.ts"),
+      "utf-8",
+    );
+    expect(written).not.toBe(unformatted);
+    expect(written).toContain('export const value = "unformatted";');
+    expect(Number(git("rev-list", "--count", "HEAD"))).toBe(commitsBefore + 1);
+    expect(git("show", "--format=", "--name-only", "HEAD")).toContain(
+      "src/sample.test.ts",
+    );
+  });
+
+  it("TR-005 / US-003: rejects non-formatting lint errors and refuses to commit", async () => {
+    const lintBroken = [
+      "/** @phase 1 */",
+      "export function bad(): number {",
+      "  debugger;",
+      "  return 1;",
+      "}",
+      "",
+    ].join("\n");
+    const matrix = [
+      "| AC | Acceptance Criterion | Test Type | Test File | Test Exists | Gate | Phase |",
+      "|---|---|---|---|---|---|---|",
+      "| FR-005 | Reject lint errors | unit | src/lint-fail.test.ts | yes | | phase-01 |",
+    ].join("\n");
+
+    vi.mocked(agent.dispatchToAgent).mockResolvedValueOnce({
+      exitCode: 0,
+      stdout: JSON.stringify({
+        summary: "Generated lint-failing test",
+        intents: [
+          {
+            action: "WRITE_FILE",
+            filePath: "src/lint-fail.test.ts",
+            content: lintBroken,
+          },
+          {
+            action: "WRITE_FILE",
+            filePath: `specs/${featureId}/gap-matrix.md`,
+            content: matrix,
+          },
+        ],
+      }),
+      stderr: "",
+      durationS: 1,
+    });
+
+    const commitsBefore = Number(git("rev-list", "--count", "HEAD"));
+    const exitCode = await createOrchestrator().runLoop(undefined, {
+      stopAfterOne: true,
+    });
+
+    expect(exitCode).toBe(1);
+    expect(Number(git("rev-list", "--count", "HEAD"))).toBe(commitsBefore);
+  });
+
+  it("TR-005 / US-003: rejects unformatted files when formatter fails or leaves files unformatted and refuses to commit", async () => {
+    const unformatted =
+      "/** @phase 1 */\nexport const   stillMessy='bad';\n";
+    const matrix = [
+      "| AC | Acceptance Criterion | Test Type | Test File | Test Exists | Gate | Phase |",
+      "|---|---|---|---|---|---|---|",
+      "| FR-005 | Reject unformatted tests | unit | src/unformatted.test.ts | yes | | phase-01 |",
+    ].join("\n");
+
+    const makeResponse = () => ({
+      exitCode: 0,
+      stdout: JSON.stringify({
+        summary: "Generated unformatted test",
+        intents: [
+          {
+            action: "WRITE_FILE",
+            filePath: "src/unformatted.test.ts",
+            content: unformatted,
+          },
+          {
+            action: "WRITE_FILE",
+            filePath: `specs/${featureId}/gap-matrix.md`,
+            content: matrix,
+          },
+        ],
+      }),
+      stderr: "",
+      durationS: 1,
+    });
+
+    const commitsBefore = Number(git("rev-list", "--count", "HEAD"));
+
+    installPnpmShim("noop-format");
+    vi.mocked(agent.dispatchToAgent).mockResolvedValueOnce(makeResponse());
+    expect(
+      await createOrchestrator().runLoop(undefined, { stopAfterOne: true }),
+    ).toBe(1);
+    expect(Number(git("rev-list", "--count", "HEAD"))).toBe(commitsBefore);
+
+    installPnpmShim("fail-format");
+    vi.mocked(agent.dispatchToAgent).mockResolvedValueOnce(makeResponse());
+    expect(
+      await createOrchestrator().runLoop(undefined, { stopAfterOne: true }),
+    ).toBe(1);
+    expect(Number(git("rev-list", "--count", "HEAD"))).toBe(commitsBefore);
+  });
+
+  it("FR-004 / TR-004 / US-003: rejects Phase > 1 static imports of uncreated modules in stageDefineTests before writing or committing", async () => {
+    const futureTest = [
+      "/** @phase 2 */",
+      'import { describe, expect, it } from "vitest";',
+      'import { missingSymbol } from "./not-created-yet.js";',
+      'describe.skip("FR-006", () => {',
+      '  it("fails statically", () => expect(missingSymbol).toBeDefined());',
+      "});",
+      "",
+    ].join("\n");
+    const matrix = [
+      "| AC | Acceptance Criterion | Test Type | Test File | Test Exists | Gate | Phase |",
+      "|---|---|---|---|---|---|---|",
+      "| FR-006 | Future phase parser | unit | src/domain/future.test.ts | yes | | phase-02 |",
+    ].join("\n");
+
+    vi.mocked(agent.dispatchToAgent).mockResolvedValueOnce({
+      exitCode: 0,
+      stdout: JSON.stringify({
+        summary: "Invalid future-phase static import",
+        intents: [
+          {
+            action: "WRITE_FILE",
+            filePath: "src/domain/future.test.ts",
+            content: futureTest,
+          },
+          {
+            action: "WRITE_FILE",
+            filePath: `specs/${featureId}/gap-matrix.md`,
+            content: matrix,
+          },
+        ],
+      }),
+      stderr: "",
+      durationS: 1,
+    });
+
+    const commitsBefore = Number(git("rev-list", "--count", "HEAD"));
+    const exitCode = await createOrchestrator().runLoop(undefined, {
+      stopAfterOne: true,
+    });
+
+    expect(exitCode).toBe(1);
+    expect(
+      fs.existsSync(path.join(repoDir, "src/domain/future.test.ts")),
+    ).toBe(false);
+    expect(Number(git("rev-list", "--count", "HEAD"))).toBe(commitsBefore);
   });
 });
