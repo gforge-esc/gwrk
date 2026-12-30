@@ -1,0 +1,30 @@
+{
+  "runId": "2026-12-30T01:59:31.023Z_ship_p02",
+  "feature": "057-remote-phone-home-and-plan-api",
+  "phase": "phase-02",
+  "command": "ship",
+  "agent": "agy",
+  "model": "default",
+  "deviceId": "1fe12b55-5096-40d7-bf54-efae5553c267",
+  "hostname": "mbp.local",
+  "usage": {
+    "inputTokens": 478424,
+    "outputTokens": 62936,
+    "totalTokens": 541360
+  },
+  "startedAt": "2026-12-30T01:59:31.023Z",
+  "finishedAt": "2026-12-30T02:14:32.781Z",
+  "durationS": 902,
+  "exitCode": 0,
+  "attempt": 1,
+  "gateResult": "PASS",
+  "reviewVerdict": "GO",
+  "filesChanged": 7,
+  "linesAdded": 1406,
+  "linesDeleted": 3,
+  "gitCommit": "5988daebd331ceb3ad3acea6d15f5b73a4ceae97",
+  "gitBranch": "feat/057-remote-phone-home-and-plan-api",
+  "digest": [],
+  "requestedModel": "default",
+  "observedModel": "unknown"
+}

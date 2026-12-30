@@ -61,7 +61,7 @@
           "id": "T005",
           "title": "Create projects.ts",
           "description": "NEW src/server/routes/projects.ts. Implement `GET /api/projects` with per-project RBAC and portfolio counts for FR-004. Tests: src/server/routes/projects.test.ts",
-          "status": "open",
+          "status": "completed",
           "gateScript": "pnpm build\npnpm exec vitest run src/server/routes/projects.test.ts src/server/routes/plan.test.ts src/server/routes/decisions.test.ts",
           "sp": 2
         },
@@ -69,7 +69,7 @@
           "id": "T006",
           "title": "Create plan.ts",
           "description": "NEW src/server/routes/plan.ts. Implement six `/api/plan/*` read and sync endpoints with RBAC for FR-005. Tests: src/server/routes/plan.test.ts",
-          "status": "open",
+          "status": "completed",
           "gateScript": "pnpm build\npnpm exec vitest run src/server/routes/projects.test.ts src/server/routes/plan.test.ts src/server/routes/decisions.test.ts",
           "sp": 2
         },
@@ -77,7 +77,7 @@
           "id": "T007",
           "title": "Create decisions.ts",
           "description": "NEW src/server/routes/decisions.ts. Implement read-only `GET /api/decisions` confined to verified checkout for FR-006. Tests: src/server/routes/decisions.test.ts",
-          "status": "open",
+          "status": "completed",
           "gateScript": "pnpm build\npnpm exec vitest run src/server/routes/projects.test.ts src/server/routes/plan.test.ts src/server/routes/decisions.test.ts",
           "sp": 2
         }
