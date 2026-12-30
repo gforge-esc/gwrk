@@ -1,6 +1,6 @@
-# Gap Matrix: 059 Closed-Loop Stage Contracts (Phases 1-4)
+# Gap Matrix: 059 Closed-Loop Stage Contracts (Phases 1-5)
 
-Coverage matrix mapping Phase 1 through Phase 4 requirements of `059-closed-loop-stage-contracts` to RED unit and integration test files.
+Coverage matrix mapping Phase 1 through Phase 5 requirements of `059-closed-loop-stage-contracts` to RED unit, integration, and offline end-to-end test files.
 
 | AC | Acceptance Criterion | Test Type | Test File | Test Exists | Gate | Phase |
 |---|---|---|---|---|---|---|
@@ -61,3 +61,9 @@ Coverage matrix mapping Phase 1 through Phase 4 requirements of `059-closed-loop
 | TR-010 | resolveCheckoutShipPolicy worktree target-branch spec lookup and ancestry integration tests in ship-policy.test.ts | integration | src/adapters/git/ship-policy.test.ts | yes | | phase-04 |
 | TR-010 | gwrk ship --worktree target-branch spec and tasks.json lookup, prefix resolution, JSON contract, and error navigation tests in ship.test.ts | integration | src/commands/ship.test.ts | yes | | phase-04 |
 | TR-010 | ShipOrchestrator detached HEAD stageBranchSetup, crash recovery, HEAD:refs/heads/<branch> push, and conditional git update-ref tests in ship-orchestrator.test.ts | integration | src/engine/ship-orchestrator.test.ts | yes | | phase-04 |
+| FR-013 | Offline end-to-end pipeline handoff contract test exercising direct JSON extraction, define tests formatting and validation, define tasks gate resolution and testTargets sync, baseline pass, ACTIVATE_TESTS RED liveness, and single-push PR_CI with pre-CI manifest | e2e | src/engine/pipeline-handoff.test.ts | yes | | phase-05 |
+| FR-014 | Enforce ADR-011 inward-only domain purity, negative effect probes, domain barrel re-exports, and ADR corpus index sync for Feature 059 modules | unit | src/architecture.test.ts | yes | | phase-05 |
+| US-008 | Offline pipeline handoff contract proving the closed loop from define tests through single-push PR_CI in a temporary git repository | e2e | src/engine/pipeline-handoff.test.ts | yes | | phase-05 |
+| US-008 | Full architecture purity and ADR index verification for Feature 059 domain helpers | unit | src/architecture.test.ts | yes | | phase-05 |
+| TR-011 | Offline pipeline-handoff.test.ts contract test covering happy path and fail-closed negative paths across define tests, define tasks, ACTIVATE_TESTS, and PR_CI | e2e | src/engine/pipeline-handoff.test.ts | yes | | phase-05 |
+| TR-012 | ADR-011 purity, barrel export, and decision-index assertions for gap-matrix.ts, test-generation.ts, and toolchain.ts in src/architecture.test.ts | unit | src/architecture.test.ts | yes | | phase-05 |
