@@ -1,0 +1,100 @@
+{
+  "schemaVersion": 1,
+  "generatedAt": "2026-12-30T10:54:31.297Z",
+  "featureId": "059-closed-loop-stage-contracts",
+  "verdict": "GO",
+  "gateSummary": "1/1 phases passed",
+  "notableFindings": [],
+  "adrStatus": {
+    "maintained": [
+      {
+        "id": "ADR-001",
+        "status": "Decided · superseded in part by ADR-002 (storage mechanism only)",
+        "constraint": "Every task MUST carry a gate script that exits 0 before `gwrk tasks done` records it complete, and an agent MUST NOT record completion any other way."
+      },
+      {
+        "id": "ADR-002",
+        "status": "Decided · superseded in part by ADR-003 Partial aspects of ADR-002 §3 (Learning Loop Extraction)",
+        "constraint": "Task state MUST be read from and written to the git-tracked `tasks.json`, and `~/.gwrk/gwrk.db` MUST NOT be treated as the source of truth for task state."
+      },
+      {
+        "id": "ADR-003",
+        "status": "Decided",
+        "constraint": "Agents MUST report execution telemetry by committing a git-native run manifest under `specs/<feature>/.gwrk/runs/`, and MUST NOT write to `gwrk.db` directly."
+      },
+      {
+        "id": "ADR-004",
+        "status": "Decided",
+        "constraint": "Every command MUST emit the operational signal `[exit:N \\"
+      },
+      {
+        "id": "ADR-005",
+        "status": "Decided",
+        "constraint": "Gates MUST be authored against a contract and MUST NOT be heuristically generated, stubbed, or left asserting file existence in place of behaviour."
+      },
+      {
+        "id": "ADR-006",
+        "status": "Decided",
+        "constraint": "gwrk core MUST dispatch through the `AgentBackend` plugin interface and MUST NOT reference any agent CLI's name, flags, or proprietary exit codes."
+      },
+      {
+        "id": "ADR-007",
+        "status": "Decided",
+        "constraint": "Code MUST NOT spawn an agent CLI directly; dispatch MUST go through `WorkflowRuntime`."
+      },
+      {
+        "id": "ADR-008",
+        "status": "Decided",
+        "constraint": "Every agent-dispatched sub-command MUST run non-interactively under a bounded timeout, and MUST NOT be able to block on an editor, a pager, or a prompt."
+      },
+      {
+        "id": "ADR-009",
+        "status": "Decided",
+        "constraint": "Dispatch MUST inject the project's domain ontology, information hierarchy, and UX posture when those files exist, and gwrk MUST NOT ship default content in their place."
+      },
+      {
+        "id": "ADR-010",
+        "status": "Decided",
+        "constraint": "Every recorded architecture decision MUST live in `docs/decisions/` and reach every agent dispatch through the derived index at `.gwrk/decisions/index.md` without introducing a fifth governance carrier."
+      },
+      {
+        "id": "ADR-011",
+        "status": "Decided",
+        "constraint": "Domain and application modules MUST depend only on `src/domain/` and `src/ports/`, and MUST NOT import infrastructure adapters, duplicate agent registries, or hardcode TypeScript toolchain commands."
+      },
+      {
+        "id": "ADR-012",
+        "status": "Decided",
+        "constraint": "External agent backends MUST implement `AgentPort` via `adapter.js` and `manifest.yaml`, and framework enforcement skills MUST declare both `language` and `framework` in `manifest.yaml`."
+      },
+      {
+        "id": "ADR-013",
+        "status": "Proposed",
+        "constraint": "Future implementation MUST follow the declared target rules after project adoption."
+      },
+      {
+        "id": "ADR-014",
+        "status": "Decided",
+        "constraint": "Hosted HTTP origins MUST verify Google ID tokens or opaque API credential verifiers before executing operational handlers, and MUST NOT trust public identity headers, store raw credentials or Google tokens, or grant project roles automatically on login."
+      },
+      {
+        "id": "ADR-015",
+        "status": "Proposed",
+        "constraint": "Hosted deployment MUST preserve one background-effects owner, MUST verify schema compatibility before standby startup and MUST NOT restore an old database snapshot as code rollback after accepting later writes."
+      }
+    ],
+    "challenged": []
+  },
+  "executionLedger": {
+    "totalCommits": 19,
+    "phasesCompleted": [
+      "phase-01"
+    ],
+    "approximateDuration": "16m"
+  },
+  "deepLinks": {
+    "repoUrl": "https://github.com/gforge-esc/gwrk",
+    "specUrl": "https://github.com/gforge-esc/gwrk/blob/feat%2F059-closed-loop-stage-contracts/specs/059-closed-loop-stage-contracts/spec.md",
+    "planUrl": "https://github.com/gforge-esc/gwrk/blob/feat%2F059-closed-loop-stage-contracts/specs/059-closed-loop-stage-contracts/plan.md"
+  }
+}
