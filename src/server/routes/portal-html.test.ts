@@ -3267,7 +3267,9 @@ describe("FR-010 / US-007 / TR-010: Authenticated Level 2 and Level 3 Initiative
       );
       expect(phase3?.textContent).toContain("PENDING");
       expect(phase3?.textContent).not.toContain("# AUTHORED");
-      expect(phase3?.textContent).toMatch(/missing|absent|not found|unauthored/i);
+      expect(phase3?.textContent).toMatch(
+        /missing|absent|not found|unauthored/i,
+      );
 
       // Tracked Commitments (AX-003)
       for (const commitment of detailMocks.featureDetailPayload.commitments) {
@@ -3598,7 +3600,7 @@ describe("FR-010 / US-007 / TR-010: Authenticated Level 2 and Level 3 Initiative
               title: '<svg onload="window.__xss=12">Task XSS',
               gate: {
                 ...detailMocks.featureDetailPayload.phases[1].tasks[0].gate,
-                path: 'specs/<script>x</script>/T002-gate.sh',
+                path: "specs/<script>x</script>/T002-gate.sh",
               },
             },
           ],

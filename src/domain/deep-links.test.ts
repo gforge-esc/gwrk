@@ -212,9 +212,7 @@ describe("FR-001 / US-001 / TR-001: Pure OAuth-safe portal deep-link builder", (
       expect(
         mod.buildDecisionsUrl("https://gwrk.gforge.ai", badSlug),
       ).toBeNull();
-      expect(
-        mod.buildSignalsUrl("https://gwrk.gforge.ai", badSlug),
-      ).toBeNull();
+      expect(mod.buildSignalsUrl("https://gwrk.gforge.ai", badSlug)).toBeNull();
     }
 
     // Reject malformed required initiative IDs
@@ -290,9 +288,7 @@ describe("FR-001 / US-001 / TR-001: Pure OAuth-safe portal deep-link builder", (
         "058-portal",
         { phase: "bad/phase", run: 77 },
       ),
-    ).toBe(
-      "https://gwrk.gforge.ai/?project=gwrk&initiative=058-portal&run=77",
-    );
+    ).toBe("https://gwrk.gforge.ai/?project=gwrk&initiative=058-portal&run=77");
 
     // Invalid optional decision status is omitted cleanly
     expect(
