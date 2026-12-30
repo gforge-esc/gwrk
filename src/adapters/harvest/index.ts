@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import type Database from "better-sqlite3";
@@ -39,6 +40,164 @@ export interface HarvestExecutionAdapterOptions {
   onCompressionReport?: (report: CompressionReport) => void;
 }
 
+function normalizePhaseId(phaseId: string): string {
+  return phaseId.replace(
+    /^phase-(\d+)$/,
+    (_, digits: string) => `phase-${digits.padStart(2, "0")}`,
+  );
+}
+
+interface TasksJsonShape {
+  phases?: Array<{
+    id?: unknown;
+    tasks?: Array<{ id?: unknown; status?: unknown }>;
+  }>;
+}
+
+function discoverCommitScopedPhases(
+  checkoutDir: string,
+  featureId: string,
+  allPhases: readonly string[],
+  env: NodeJS.ProcessEnv,
+): string[] | null {
+  try {
+    execFileSync(
+      "git",
+      ["-C", checkoutDir, "rev-parse", "--verify", "--quiet", "HEAD^1"],
+      {
+        env,
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "ignore"],
+        timeout: 5_000,
+      },
+    );
+  } catch {
+    return null;
+  }
+
+  const allSet = new Set(allPhases);
+  const shippedPhases = new Set<string>();
+  const resolvedRoot = path.resolve(checkoutDir);
+  const runsRelPath = `specs/${featureId}/.gwrk/runs`;
+
+  try {
+    const changed = execFileSync(
+      "git",
+      [
+        "-C",
+        checkoutDir,
+        "diff-tree",
+        "--no-commit-id",
+        "--name-only",
+        "-r",
+        "--diff-filter=AM",
+        "HEAD^1",
+        "HEAD",
+        "--",
+        runsRelPath,
+      ],
+      {
+        env,
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "ignore"],
+        timeout: 10_000,
+      },
+    );
+    for (const line of changed.split(/\r?\n/)) {
+      const rel = line.trim();
+      if (!rel || !rel.endsWith(".json")) continue;
+      const fullPath = path.resolve(checkoutDir, rel);
+      if (!fullPath.startsWith(`${resolvedRoot}${path.sep}`)) continue;
+      if (!fs.existsSync(fullPath)) continue;
+      try {
+        const parsed = JSON.parse(fs.readFileSync(fullPath, "utf8")) as {
+          command?: unknown;
+          phase?: unknown;
+        };
+        if (parsed.command === "ship" && typeof parsed.phase === "string") {
+          const normalized = normalizePhaseId(parsed.phase.trim());
+          if (allSet.has(normalized)) {
+            shippedPhases.add(normalized);
+          }
+        }
+      } catch {
+        // Ignore invalid JSON run manifests.
+      }
+    }
+  } catch {
+    // Fall through to tasks.json diff check.
+  }
+
+  if (shippedPhases.size === 0) {
+    const tasksRelPath = `specs/${featureId}/.gwrk/tasks.json`;
+    const tasksFullPath = path.join(
+      checkoutDir,
+      "specs",
+      featureId,
+      ".gwrk",
+      "tasks.json",
+    );
+    if (fs.existsSync(tasksFullPath)) {
+      try {
+        const headState = JSON.parse(
+          fs.readFileSync(tasksFullPath, "utf8"),
+        ) as TasksJsonShape;
+        const prevStatusByPhaseTask = new Map<string, string>();
+        try {
+          const prevRaw = execFileSync(
+            "git",
+            ["-C", checkoutDir, "show", `HEAD^1:${tasksRelPath}`],
+            {
+              env,
+              encoding: "utf8",
+              stdio: ["ignore", "pipe", "ignore"],
+              maxBuffer: 20 * 1024 * 1024,
+              timeout: 10_000,
+            },
+          );
+          const prevState = JSON.parse(prevRaw) as TasksJsonShape;
+          for (const phase of prevState.phases ?? []) {
+            if (typeof phase.id !== "string") continue;
+            const pid = normalizePhaseId(phase.id);
+            for (const task of phase.tasks ?? []) {
+              if (
+                typeof task.id === "string" &&
+                typeof task.status === "string"
+              ) {
+                prevStatusByPhaseTask.set(`${pid}::${task.id}`, task.status);
+              }
+            }
+          }
+        } catch {
+          // tasks.json did not exist at HEAD^1 or could not be parsed.
+        }
+
+        for (const phase of headState.phases ?? []) {
+          if (typeof phase.id !== "string") continue;
+          const pid = normalizePhaseId(phase.id);
+          if (!allSet.has(pid)) continue;
+          for (const task of phase.tasks ?? []) {
+            if (typeof task.id !== "string") continue;
+            if (
+              task.status === "completed" &&
+              prevStatusByPhaseTask.get(`${pid}::${task.id}`) !== "completed"
+            ) {
+              shippedPhases.add(pid);
+            }
+          }
+        }
+      } catch {
+        // Ignore unparseable tasks.json.
+      }
+    }
+  }
+
+  if (shippedPhases.size === 0) {
+    return null;
+  }
+  return allPhases.filter((p) => shippedPhases.has(p));
+}
+
 export function createHarvestExecutionAdapter(
   options: HarvestExecutionAdapterOptions = {},
 ): HarvestExecutionPort {
@@ -49,19 +208,36 @@ export function createHarvestExecutionAdapter(
   return {
     async discoverPhasesAtCheckout(checkoutDir, featureId) {
       const featureDir = path.join(checkoutDir, "specs", featureId);
+      let allPhases: string[] = [];
       const planPath = path.join(featureDir, "plan.md");
       if (fs.existsSync(planPath)) {
         const parsed = parsePlan(planPath);
         if (parsed.phases.length > 0) {
-          return [...new Set(parsed.phases.map((p) => p.id))];
+          allPhases = [
+            ...new Set(parsed.phases.map((p) => normalizePhaseId(p.id))),
+          ];
         }
       }
-      try {
-        const state = loadTaskState(featureDir);
-        return [...new Set(state.phases.map((p) => p.id))];
-      } catch {
-        return [];
+      if (allPhases.length === 0) {
+        try {
+          const state = loadTaskState(featureDir);
+          allPhases = [
+            ...new Set(state.phases.map((p) => normalizePhaseId(p.id))),
+          ];
+        } catch {
+          return [];
+        }
       }
+      if (allPhases.length <= 1) {
+        return allPhases;
+      }
+      const scoped = discoverCommitScopedPhases(
+        checkoutDir,
+        featureId,
+        allPhases,
+        resolveEnv(checkoutDir),
+      );
+      return scoped ?? allPhases;
     },
 
     async verifyGatesAtCheckout({
