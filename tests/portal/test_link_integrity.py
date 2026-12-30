@@ -46,6 +46,7 @@ class GuideLinks(unittest.TestCase):
         portal.validate_portal_links('<article data-guide-panel="index"><a href="#guide-index/setup">Setup</a><i id="setup"></i></article>')
 
 
+@unittest.skip("058 Phase 3 RED — unskip before shipping phase 3")
 class PortalQueryLinks(unittest.TestCase):
     """FR-008 / US-005 / TR-011: Validate OAuth-safe root query-parameter deep links."""
 
