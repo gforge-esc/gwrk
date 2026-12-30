@@ -14,9 +14,14 @@ import {
   logCliOutput,
   warnCli,
 } from "../adapters/cli/output-scope.js";
+import { gwrkHome } from "../adapters/config/paths.js";
+import { createConfiguredRemoteClient } from "../adapters/http/index.js";
+import { RemoteClientError } from "../adapters/http/remote-client.js";
 import { createSqlitePlanStoreAdapter } from "../adapters/sqlite/index.js";
 import { getDb } from "../db/index.js";
+import { redactAuthText } from "../domain/auth-policy.js";
 import { PlanStore } from "../engine/plan-store.js";
+import { loadConfig } from "../utils/config.js";
 import { color } from "../utils/format.js";
 import { createOutput, resolveFormat } from "../utils/output.js";
 import { resolveProjectId } from "../utils/project-id.js";
@@ -76,6 +81,271 @@ function guardEmpty(store: PlanStore) {
   }
 }
 
+interface RemotePlanOptions {
+  readonly serverUrl?: string;
+  readonly credentialFile?: string;
+  readonly credentialOrigin?: string;
+  readonly project?: string;
+  readonly json?: boolean;
+  readonly format?: string;
+  readonly all?: boolean;
+}
+
+function withRemotePlanOptions(cmd: Command): Command {
+  return cmd
+    .option("--server-url <url>", "Hosted gwrk server base URL")
+    .option("--credential-file <path>", "Path to private API credential file")
+    .option(
+      "--credential-origin <origin>",
+      "Bound HTTPS origin for client credential",
+    )
+    .option("--project <selector>", "Project slug, ID, repository, or alias")
+    .option("--format <format>", "Output format (text, json)");
+}
+
+function resolvePlanOutput(options: RemotePlanOptions, command: Command) {
+  if (options.json) {
+    return createOutput("json");
+  }
+  if (options.format !== undefined) {
+    if (options.format === "text") {
+      return createOutput(undefined);
+    }
+    if (options.format === "json") {
+      return createOutput("json");
+    }
+    throw new CommandError(
+      `Unknown format: ${options.format}. Supported: text, json`,
+      2,
+    );
+  }
+  try {
+    return resolveFormat(command);
+  } catch (err) {
+    throw new CommandError(err instanceof Error ? err.message : String(err), 2);
+  }
+}
+
+function tryLoadConfigForRemote(cwd: string):
+  | {
+      readonly server?: {
+        readonly remoteUrl?: string;
+        readonly credentialFile?: string;
+        readonly credentialOrigin?: string;
+      };
+    }
+  | undefined {
+  try {
+    return loadConfig(cwd);
+  } catch (err) {
+    if (
+      err instanceof Error &&
+      err.message.includes("Authentication configuration denied")
+    ) {
+      throw err;
+    }
+    const globalPath = path.join(gwrkHome(), "config.json");
+    if (!fs.existsSync(globalPath)) return undefined;
+    try {
+      const parsed = JSON.parse(fs.readFileSync(globalPath, "utf-8")) as {
+        server?: {
+          remoteUrl?: string;
+          credentialFile?: string;
+          credentialOrigin?: string;
+        };
+      };
+      return parsed && typeof parsed === "object" ? parsed : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+}
+
+function resolveRemoteClientForPlan(options: RemotePlanOptions) {
+  return createConfiguredRemoteClient({
+    flags: {
+      serverUrl: options.serverUrl,
+      credentialFile: options.credentialFile,
+      credentialOrigin: options.credentialOrigin,
+      project: options.project,
+    },
+    env: process.env,
+    config: tryLoadConfigForRemote(process.cwd()),
+  });
+}
+
+function handleRemotePlanError(err: unknown): never {
+  if (err instanceof RemoteClientError) {
+    const message = redactAuthText(err.message);
+    let hint = `Verify --server-url (${err.safeUrl}) and network connectivity.`;
+    if (
+      err.code === "HTTPS_REQUIRED" ||
+      err.code === "ORIGIN_MISMATCH" ||
+      err.code === "PROFILE_INVALID"
+    ) {
+      hint =
+        "Verify --server-url uses HTTPS and matches --credential-origin and --credential-file.";
+    } else if (err.statusCode === 401 || err.statusCode === 403) {
+      hint =
+        "Verify --credential-file, --credential-origin, and project role grants.";
+    } else if (err.statusCode === 404) {
+      hint =
+        "Verify --project matches an enrolled project on the remote server.";
+    } else if (err.statusCode === 409) {
+      hint =
+        "Verify the project checkout and build plan graph on the remote server.";
+    }
+    const full = redactAuthText(
+      `Remote plan request failed (${err.code}): ${message}. Hint: ${hint}`,
+    );
+    logCliError(full);
+    throw new CommandError(full, 1);
+  }
+  const raw = err instanceof Error ? err.message : String(err);
+  const full = redactAuthText(
+    `Remote plan request failed: ${raw}. Hint: Verify --server-url and connectivity.`,
+  );
+  logCliError(full);
+  throw new CommandError(full, 1);
+}
+
+function printVerifyReport(
+  results: ReadonlyArray<{
+    readonly featureId?: string;
+    readonly phaseId?: string;
+    readonly status: string;
+    readonly reason?: string;
+  }>,
+  inversions: ReadonlyArray<{
+    readonly phaseId: string;
+    readonly blockedBy: readonly string[];
+  }>,
+): void {
+  const drifted = results.filter((r) => r.status === "DRIFTED");
+  const missing = results.filter(
+    (r) =>
+      r.status === "MISSING_FROM_GRAPH" || r.status === "MISSING_FROM_SPECS",
+  );
+  const clean = results.filter((r) => r.status === "CLEAN");
+
+  if (inversions.length > 0) {
+    logCliOutput(
+      `\n${color.RED}Status Inversions (${inversions.length}):${color.RESET}`,
+    );
+    logCliOutput(
+      `${color.DIM}  A phase recorded finished before the work it depends on.${color.RESET}`,
+    );
+    for (const inv of inversions) {
+      logCliOutput(
+        `  ${color.RED}✗${color.RESET} ${inv.phaseId} is finished but waits on: ${inv.blockedBy.join(", ")}`,
+      );
+    }
+    logCliOutput(
+      `${color.DIM}  Either the status was promoted without a passing gate, or an edge is missing.${color.RESET}`,
+    );
+  }
+
+  // Keep this exact wording: ship-feature.sh greps for "No drift".
+  if (drifted.length === 0 && missing.length === 0 && inversions.length === 0) {
+    logCliOutput(
+      `${color.GREEN}✓${color.RESET} No drift detected. ${clean.length} phase(s) clean.`,
+    );
+    return;
+  }
+
+  if (drifted.length > 0) {
+    logCliOutput(
+      `\n${color.RED}Drift Detected (${drifted.length}):${color.RESET}`,
+    );
+    for (const d of drifted) {
+      logCliOutput(
+        `  ${color.RED}✗${color.RESET} ${d.featureId}${d.phaseId ? `/${d.phaseId}` : ""}: ${d.reason}`,
+      );
+    }
+  }
+
+  if (missing.length > 0) {
+    logCliOutput(`\n${color.YELLOW}Missing (${missing.length}):${color.RESET}`);
+    for (const m of missing) {
+      logCliOutput(
+        `  ${color.YELLOW}⚠${color.RESET} ${m.featureId}: ${m.reason}`,
+      );
+    }
+  }
+
+  if (clean.length > 0) {
+    logCliOutput(
+      `\n${color.GREEN}Clean (${clean.length}):${color.RESET} ${clean.map((c) => c.phaseId || c.featureId).join(", ")}`,
+    );
+  }
+}
+
+function printPlanStatusFeatures(
+  features: ReadonlyArray<{
+    readonly id: string;
+    readonly name: string;
+    readonly status: string;
+    readonly phases: ReadonlyArray<{
+      readonly id: string;
+      readonly name: string;
+      readonly status: string;
+      readonly health: string;
+      readonly spEstimate: number;
+    }>;
+  }>,
+): void {
+  const { BOLD, CYAN, GREEN, YELLOW, RED, DIM, RESET } = color;
+  logCliOutput(`${BOLD}Build Plan Status${RESET}\n`);
+
+  for (const f of features) {
+    let statusColor = RESET;
+    if (f.status === "DONE") statusColor = GREEN;
+    else if (f.status === "SHIPPED") statusColor = GREEN;
+    else if (f.status === "IN_PROGRESS") statusColor = YELLOW;
+    else if (f.status === "SPECIFIED" || f.status === "DEFINED")
+      statusColor = CYAN;
+
+    logCliOutput(
+      `${BOLD}${statusColor}${f.id.padEnd(10)}${RESET} ${BOLD}${f.name}${RESET} [${statusColor}${f.status}${RESET}]`,
+    );
+
+    for (const p of f.phases) {
+      let pColor = DIM;
+      if (p.status === "DONE" || p.status === "SHIPPED") pColor = GREEN;
+      else if (p.status === "IN_PROGRESS") pColor = YELLOW;
+
+      let healthIcon = " ";
+      if (p.health === "YELLOW") healthIcon = `${YELLOW}⚠${RESET}`;
+      else if (p.health === "RED") healthIcon = `${RED}✗${RESET}`;
+      else if (p.health === "GREEN") healthIcon = `${GREEN}✓${RESET}`;
+
+      logCliOutput(
+        `  ${pColor}↳ ${p.id.padEnd(12)}${RESET} ${p.name.padEnd(35)} ${pColor}${p.status.padEnd(12)}${RESET} ${healthIcon} ${DIM}(${p.spEstimate} SP)${RESET}`,
+      );
+    }
+    logCliOutput("");
+  }
+}
+
+function printSyncSummary(sync: {
+  readonly added: readonly string[];
+  readonly skipped: readonly string[];
+  readonly phasesInserted: number;
+  readonly pruned: readonly string[];
+  readonly reconciled: readonly string[];
+}): void {
+  logCliOutput(
+    `Synchronized build plan graph. Added: ${sync.added.length}, Skipped (existing): ${sync.skipped.length}, Phases: ${sync.phasesInserted}`,
+  );
+  if (sync.added.length > 0) logCliOutput(`  Added: ${sync.added.join(", ")}`);
+  if (sync.pruned.length > 0)
+    logCliOutput(`  Pruned (no specs/ dir): ${sync.pruned.join(", ")}`);
+  if (sync.reconciled.length > 0) {
+    logCliOutput("  Reconciled status:");
+    for (const r of sync.reconciled) logCliOutput(`    ${r}`);
+  }
+}
+
 export function createPlanCommand(): Command {
   const planCommand = new Command("plan")
     .description(
@@ -90,6 +360,7 @@ Subcommands:
   critical       Show the critical path
   waves          Show parallel execution waves
   verify         Detect drift between plan and actual state
+  sync           Synchronize build plan graph from specs/ (remote or local)
   seed           Seed graph from 000-build-plan.md
   init           Bootstrap graph by scanning specs/ directory
   render         Regenerate 000-build-plan.md from graph
@@ -102,58 +373,99 @@ Subcommands:
     );
 
   /** Guard against empty graph for subcommands that require data */
-  planCommand
-    .command("status")
-    .description("View project status from the build plan graph")
-    .option("--json", "Output in JSON format")
-    .action(async (options, command) => {
-      await withSignal("plan status", async () => {
-        const projectId = resolveProjectId(process.cwd());
-        const store = new PlanStore(projectId);
-        guardEmpty(store);
-        const out = options.json
-          ? createOutput("json")
-          : resolveFormat(command);
-        const status = store.getPlanStatus();
+  withRemotePlanOptions(
+    planCommand
+      .command("status")
+      .description("View project status from the build plan graph")
+      .option("--json", "Output in JSON format"),
+  ).action(async (options: RemotePlanOptions, command: Command) => {
+    await withSignal("plan status", async () => {
+      const out = resolvePlanOutput(options, command);
+      const remote = resolveRemoteClientForPlan(options);
 
-        if (out.isJson) {
-          out.write(status);
-          return;
-        }
-
-        const { BOLD, CYAN, GREEN, YELLOW, RED, DIM, RESET } = color;
-        logCliOutput(`${BOLD}Build Plan Status${RESET}\n`);
-
-        for (const f of status.features) {
-          let statusColor = RESET;
-          if (f.status === "DONE") statusColor = GREEN;
-          else if (f.status === "SHIPPED") statusColor = GREEN;
-          else if (f.status === "IN_PROGRESS") statusColor = YELLOW;
-          else if (f.status === "SPECIFIED" || f.status === "DEFINED")
-            statusColor = CYAN;
-
-          logCliOutput(
-            `${BOLD}${statusColor}${f.id.padEnd(10)}${RESET} ${BOLD}${f.name}${RESET} [${statusColor}${f.status}${RESET}]`,
+      if (remote) {
+        try {
+          const project = remote.config.projectSelector;
+          const res = await remote.client.getPlanFeatures(
+            project ? { project } : undefined,
           );
-
-          for (const p of f.phases) {
-            let pColor = DIM;
-            if (p.status === "DONE" || p.status === "SHIPPED") pColor = GREEN;
-            else if (p.status === "IN_PROGRESS") pColor = YELLOW;
-
-            let healthIcon = " ";
-            if (p.health === "YELLOW") healthIcon = `${YELLOW}⚠${RESET}`;
-            else if (p.health === "RED") healthIcon = `${RED}✗${RESET}`;
-            else if (p.health === "GREEN") healthIcon = `${GREEN}✓${RESET}`;
-
-            logCliOutput(
-              `  ${pColor}↳ ${p.id.padEnd(12)}${RESET} ${p.name.padEnd(35)} ${pColor}${p.status.padEnd(12)}${RESET} ${healthIcon} ${DIM}(${p.sp_estimate} SP)${RESET}`,
-            );
+          if (out.isJson) {
+            out.write(res);
+            return;
           }
-          logCliOutput("");
+          printPlanStatusFeatures(res.features);
+          return;
+        } catch (err) {
+          handleRemotePlanError(err);
         }
-      });
+      }
+
+      const projectId = resolveProjectId(process.cwd());
+      const store = new PlanStore(projectId);
+      guardEmpty(store);
+      const status = store.getPlanStatus();
+
+      if (out.isJson) {
+        out.write(status);
+        return;
+      }
+
+      printPlanStatusFeatures(
+        status.features.map((f) => ({
+          id: f.id,
+          name: f.name,
+          status: f.status,
+          phases: f.phases.map((p) => ({
+            id: p.id,
+            name: p.name,
+            status: p.status,
+            health: p.health,
+            spEstimate: p.sp_estimate,
+          })),
+        })),
+      );
     });
+  });
+
+  withRemotePlanOptions(
+    planCommand
+      .command("sync")
+      .description("Synchronize the build plan graph from specs/")
+      .option("--json", "Output in JSON format"),
+  ).action(async (options: RemotePlanOptions, command: Command) => {
+    await withSignal("plan sync", async () => {
+      const out = resolvePlanOutput(options, command);
+      const remote = resolveRemoteClientForPlan(options);
+
+      if (remote) {
+        try {
+          const project = remote.config.projectSelector;
+          const res = await remote.client.syncPlan(
+            project ? { project } : undefined,
+          );
+          if (out.isJson) {
+            out.write(res);
+            return;
+          }
+          printSyncSummary(res.sync);
+          return;
+        } catch (err) {
+          handleRemotePlanError(err);
+        }
+      }
+
+      const projectRoot = process.cwd();
+      const specsDir = path.join(projectRoot, "specs");
+      const projectId = resolveProjectId(projectRoot);
+      const store = new PlanStore(projectId);
+      const sync = store.initFromSpecs(specsDir);
+      if (out.isJson) {
+        out.write({ ok: true, projectId, sync });
+        return;
+      }
+      printSyncSummary(sync);
+    });
+  });
 
   planCommand
     .command("seed")
@@ -233,261 +545,322 @@ Subcommands:
 
   // --- Phase 2+ Subcommands (Placeholders with guards) ---
 
-  planCommand
-    .command("next")
-    .description("Show items ready to work on (dependencies satisfied)")
-    .option("--json", "Output in JSON format")
-    .action(async (options, command) => {
-      await withSignal("plan next", async () => {
-        const projectId = resolveProjectId(process.cwd());
-        const store = new PlanStore(projectId);
-        guardEmpty(store);
-        const solver = await store.getSolver();
-        const ready = solver.getReadyQueue();
-        const out = options.json
-          ? createOutput("json")
-          : resolveFormat(command);
+  withRemotePlanOptions(
+    planCommand
+      .command("next")
+      .description("Show items ready to work on (dependencies satisfied)")
+      .option("--json", "Output in JSON format"),
+  ).action(async (options: RemotePlanOptions, command: Command) => {
+    await withSignal("plan next", async () => {
+      const out = resolvePlanOutput(options, command);
+      const remote = resolveRemoteClientForPlan(options);
 
-        if (out.isJson) {
-          out.write(ready);
-          return;
-        }
-
-        if (ready.length === 0) {
-          const { features } = store.getPlanStatus();
-          const terminal = new Set(["DONE", "SHIPPED", "VERIFIED", "CLOSED"]);
-          const missingPlans = features.filter(
-            (feature) => feature.phases.length === 0,
-          );
-          const complete =
-            features.length > 0 &&
-            features.every(
-              (feature) =>
-                feature.phases.length > 0 &&
-                terminal.has(feature.status) &&
-                feature.phases.every((phase) => terminal.has(phase.status)),
-            );
-          if (complete) {
+      if (remote) {
+        try {
+          const project = remote.config.projectSelector;
+          const res = await remote.client.getPlanWaves({
+            ...(project ? { project } : {}),
+            all: false,
+          });
+          const ready = res.waves[0] ?? [];
+          if (out.isJson) {
+            out.write(ready);
+            return;
+          }
+          if (ready.length === 0) {
             logCliOutput("All build plan items complete.");
-          } else {
+            return;
+          }
+          const { BOLD, GREEN, DIM, RESET } = color;
+          logCliOutput(`${BOLD}Ready Work Items${RESET}\n`);
+          for (const p of ready) {
             logCliOutput(
-              "No dependency-ready work. Build plan remains incomplete.",
+              `${BOLD}${GREEN}${p.id.padEnd(12)}${RESET} ${p.name.padEnd(35)} ${DIM}(${p.spEstimate} SP)${RESET}`,
             );
-            for (const feature of missingPlans) {
+          }
+          return;
+        } catch (err) {
+          handleRemotePlanError(err);
+        }
+      }
+
+      const projectId = resolveProjectId(process.cwd());
+      const store = new PlanStore(projectId);
+      guardEmpty(store);
+      const solver = await store.getSolver();
+      const ready = solver.getReadyQueue();
+
+      if (out.isJson) {
+        out.write(ready);
+        return;
+      }
+
+      if (ready.length === 0) {
+        const { features } = store.getPlanStatus();
+        const terminal = new Set(["DONE", "SHIPPED", "VERIFIED", "CLOSED"]);
+        const missingPlans = features.filter(
+          (feature) => feature.phases.length === 0,
+        );
+        const complete =
+          features.length > 0 &&
+          features.every(
+            (feature) =>
+              feature.phases.length > 0 &&
+              terminal.has(feature.status) &&
+              feature.phases.every((phase) => terminal.has(phase.status)),
+          );
+        if (complete) {
+          logCliOutput("All build plan items complete.");
+        } else {
+          logCliOutput(
+            "No dependency-ready work. Build plan remains incomplete.",
+          );
+          for (const feature of missingPlans) {
+            logCliOutput(
+              `  ${feature.id}: no phases. Run 'gwrk define plan ${feature.id}'.`,
+            );
+          }
+        }
+        return;
+      }
+
+      const { BOLD, GREEN, DIM, RESET } = color;
+      logCliOutput(`${BOLD}Ready Work Items${RESET}\n`);
+      for (const p of ready) {
+        logCliOutput(
+          `${BOLD}${GREEN}${p.id.padEnd(12)}${RESET} ${p.name.padEnd(35)} ${DIM}(${p.sp_estimate} SP)${RESET}`,
+        );
+      }
+    });
+  });
+
+  withRemotePlanOptions(
+    planCommand
+      .command("critical")
+      .description("Show the critical path through the build plan")
+      .option("--json", "Output in JSON format"),
+  ).action(async (options: RemotePlanOptions, command: Command) => {
+    await withSignal("plan critical", async () => {
+      const out = resolvePlanOutput(options, command);
+      const remote = resolveRemoteClientForPlan(options);
+
+      if (remote) {
+        try {
+          const project = remote.config.projectSelector;
+          const res = await remote.client.getPlanCritical(
+            project ? { project } : undefined,
+          );
+          if (out.isJson) {
+            out.write(res);
+            return;
+          }
+          const { BOLD, RED, YELLOW, RESET, DIM } = color;
+          logCliOutput(`${BOLD}Critical Path${RESET}\n`);
+          if (res.warnings.length > 0) {
+            for (const w of res.warnings) {
+              warnCli(`${YELLOW}${w}${RESET}`);
+            }
+            logCliOutput("");
+          }
+          logCliOutput(
+            res.path
+              .map(
+                (p) =>
+                  `${BOLD}${RED}${p.id}${RESET} ${DIM}(${p.spEstimate} SP)${RESET}`,
+              )
+              .join(" → "),
+          );
+          return;
+        } catch (err) {
+          handleRemotePlanError(err);
+        }
+      }
+
+      const projectId = resolveProjectId(process.cwd());
+      const store = new PlanStore(projectId);
+      guardEmpty(store);
+      const solver = await store.getSolver();
+      const { path, warnings } = solver.getCriticalPath();
+
+      if (out.isJson) {
+        out.write({ path, warnings });
+        return;
+      }
+
+      const { BOLD, RED, YELLOW, RESET, DIM } = color;
+      logCliOutput(`${BOLD}Critical Path${RESET}\n`);
+
+      if (warnings.length > 0) {
+        for (const w of warnings) {
+          warnCli(`${YELLOW}${w}${RESET}`);
+        }
+        logCliOutput("");
+      }
+
+      logCliOutput(
+        path
+          .map(
+            (p) =>
+              `${BOLD}${RED}${p.id}${RESET} ${DIM}(${p.sp_estimate} SP)${RESET}`,
+          )
+          .join(" → "),
+      );
+    });
+  });
+
+  withRemotePlanOptions(
+    planCommand
+      .command("waves")
+      .description(
+        "Show parallel execution waves for remaining work (--all for the whole plan)",
+      )
+      .option("--json", "Output in JSON format")
+      .option(
+        "--all",
+        "Include shipped phases — the plan of record, not current work",
+      ),
+  ).action(async (options: RemotePlanOptions, command: Command) => {
+    await withSignal("plan waves", async () => {
+      const out = resolvePlanOutput(options, command);
+      const remote = resolveRemoteClientForPlan(options);
+
+      if (remote) {
+        try {
+          const project = remote.config.projectSelector;
+          const res = await remote.client.getPlanWaves({
+            ...(project ? { project } : {}),
+            all: Boolean(options.all),
+          });
+          if (out.isJson) {
+            out.write(res);
+            return;
+          }
+          const { BOLD, CYAN, RESET, DIM } = color;
+          logCliOutput(
+            `${BOLD}Parallel Execution Waves${RESET}${options.all ? `${DIM} (entire plan)${RESET}` : `${DIM} (remaining work)${RESET}`}\n`,
+          );
+          if (res.waves.length === 0) {
+            logCliOutput("All build plan items complete.");
+            return;
+          }
+          res.waves.forEach((wave, i) => {
+            logCliOutput(`${BOLD}${CYAN}Wave ${i + 1}${RESET}`);
+            for (const p of wave) {
               logCliOutput(
-                `  ${feature.id}: no phases. Run 'gwrk define plan ${feature.id}'.`,
+                `  ${p.id.padEnd(12)} ${p.name.padEnd(35)} ${DIM}(${p.spEstimate} SP)${RESET}`,
               );
             }
+            logCliOutput("");
+          });
+          if (!options.all) {
+            logCliOutput(
+              `${DIM}Wave 1 is dependency-ready, not necessarily parallel-safe: check for shared migrations, overlapping deliverables, and single-instance test resources before running two at once.${RESET}`,
+            );
           }
           return;
+        } catch (err) {
+          handleRemotePlanError(err);
         }
+      }
 
-        const { BOLD, GREEN, DIM, RESET } = color;
-        logCliOutput(`${BOLD}Ready Work Items${RESET}\n`);
-        for (const p of ready) {
+      const projectId = resolveProjectId(process.cwd());
+      const store = new PlanStore(projectId);
+      guardEmpty(store);
+      const solver = await store.getSolver();
+      // Default to remaining work: a wave list that opens on phases shipped
+      // months ago cannot answer "what can I ship in parallel now".
+      const waves = options.all
+        ? solver.getTopologicalWaves()
+        : solver.getRemainingWaves();
+
+      if (out.isJson) {
+        out.write(waves);
+        return;
+      }
+
+      const { BOLD, CYAN, RESET, DIM } = color;
+      logCliOutput(
+        `${BOLD}Parallel Execution Waves${RESET}${options.all ? `${DIM} (entire plan)${RESET}` : `${DIM} (remaining work)${RESET}`}\n`,
+      );
+
+      if (waves.length === 0) {
+        logCliOutput("All build plan items complete.");
+        return;
+      }
+
+      waves.forEach((wave, i) => {
+        logCliOutput(`${BOLD}${CYAN}Wave ${i + 1}${RESET}`);
+        for (const p of wave) {
           logCliOutput(
-            `${BOLD}${GREEN}${p.id.padEnd(12)}${RESET} ${p.name.padEnd(35)} ${DIM}(${p.sp_estimate} SP)${RESET}`,
+            `  ${p.id.padEnd(12)} ${p.name.padEnd(35)} ${DIM}(${p.sp_estimate} SP)${RESET}`,
           );
         }
+        logCliOutput("");
       });
-    });
 
-  planCommand
-    .command("critical")
-    .description("Show the critical path through the build plan")
-    .option("--json", "Output in JSON format")
-    .action(async (options, command) => {
-      await withSignal("plan critical", async () => {
-        const projectId = resolveProjectId(process.cwd());
-        const store = new PlanStore(projectId);
-        guardEmpty(store);
-        const solver = await store.getSolver();
-        const { path, warnings } = solver.getCriticalPath();
-        const out = options.json
-          ? createOutput("json")
-          : resolveFormat(command);
-
-        if (out.isJson) {
-          out.write({ path, warnings });
-          return;
-        }
-
-        const { BOLD, RED, YELLOW, RESET, DIM } = color;
-        logCliOutput(`${BOLD}Critical Path${RESET}\n`);
-
-        if (warnings.length > 0) {
-          for (const w of warnings) {
-            warnCli(`${YELLOW}${w}${RESET}`);
-          }
-          logCliOutput("");
-        }
-
+      if (!options.all) {
         logCliOutput(
-          path
-            .map(
-              (p) =>
-                `${BOLD}${RED}${p.id}${RESET} ${DIM}(${p.sp_estimate} SP)${RESET}`,
-            )
-            .join(" → "),
+          `${DIM}Wave 1 is dependency-ready, not necessarily parallel-safe: check for shared migrations, overlapping deliverables, and single-instance test resources before running two at once.${RESET}`,
         );
-      });
+      }
     });
+  });
 
-  planCommand
-    .command("waves")
-    .description(
-      "Show parallel execution waves for remaining work (--all for the whole plan)",
-    )
-    .option("--json", "Output in JSON format")
-    .option(
-      "--all",
-      "Include shipped phases — the plan of record, not current work",
-    )
-    .action(async (options, command) => {
-      await withSignal("plan waves", async () => {
-        const projectId = resolveProjectId(process.cwd());
-        const store = new PlanStore(projectId);
-        guardEmpty(store);
-        const solver = await store.getSolver();
-        // Default to remaining work: a wave list that opens on phases shipped
-        // months ago cannot answer "what can I ship in parallel now".
-        const waves = options.all
-          ? solver.getTopologicalWaves()
-          : solver.getRemainingWaves();
-        const out = options.json
-          ? createOutput("json")
-          : resolveFormat(command);
+  withRemotePlanOptions(
+    planCommand
+      .command("verify")
+      .description("Detect drift between plan and actual state")
+      .option("--json", "Output in JSON format"),
+  ).action(async (options: RemotePlanOptions, command: Command) => {
+    await withSignal("plan verify", async () => {
+      const out = resolvePlanOutput(options, command);
+      const remote = resolveRemoteClientForPlan(options);
 
-        if (out.isJson) {
-          out.write(waves);
-          return;
-        }
-
-        const { BOLD, CYAN, RESET, DIM } = color;
-        logCliOutput(
-          `${BOLD}Parallel Execution Waves${RESET}${options.all ? `${DIM} (entire plan)${RESET}` : `${DIM} (remaining work)${RESET}`}\n`,
-        );
-
-        if (waves.length === 0) {
-          logCliOutput("All build plan items complete.");
-          return;
-        }
-
-        waves.forEach((wave, i) => {
-          logCliOutput(`${BOLD}${CYAN}Wave ${i + 1}${RESET}`);
-          for (const p of wave) {
-            logCliOutput(
-              `  ${p.id.padEnd(12)} ${p.name.padEnd(35)} ${DIM}(${p.sp_estimate} SP)${RESET}`,
-            );
-          }
-          logCliOutput("");
-        });
-
-        if (!options.all) {
-          logCliOutput(
-            `${DIM}Wave 1 is dependency-ready, not necessarily parallel-safe: check for shared migrations, overlapping deliverables, and single-instance test resources before running two at once.${RESET}`,
+      if (remote) {
+        try {
+          const project = remote.config.projectSelector;
+          const res = await remote.client.getPlanVerify(
+            project ? { project } : undefined,
           );
+          if (out.isJson) {
+            out.write(res);
+            return;
+          }
+          printVerifyReport(res.results, res.inversions);
+          return;
+        } catch (err) {
+          handleRemotePlanError(err);
         }
+      }
+
+      const projectId = resolveProjectId(process.cwd());
+      const store = new PlanStore(projectId);
+      guardEmpty(store);
+
+      const { DriftDetector } = await import("../engine/drift-detector.js");
+      const status = store.getPlanStatus();
+      const detector = new DriftDetector({
+        features: status.features,
+        phases: status.features.flatMap((f) => f.phases),
       });
+
+      const projectRoot = process.cwd();
+      const results = detector.verify(projectRoot);
+
+      // The detector compares specs/ against the graph. It cannot see the
+      // graph's own edges, so ask the solver whether the statuses are
+      // self-consistent: a phase recorded finished before its predecessors is
+      // either a status promoted without evidence or a missing edge.
+      const inversions = (await store.getSolver()).getStatusInversions();
+
+      if (out.isJson) {
+        out.write({ results, inversions });
+        return;
+      }
+
+      printVerifyReport(results, inversions);
     });
-
-  planCommand
-    .command("verify")
-    .description("Detect drift between plan and actual state")
-    .option("--json", "Output in JSON format")
-    .action(async (options) => {
-      await withSignal("plan verify", async () => {
-        const projectId = resolveProjectId(process.cwd());
-        const store = new PlanStore(projectId);
-        guardEmpty(store);
-
-        const { DriftDetector } = await import("../engine/drift-detector.js");
-        const status = store.getPlanStatus();
-        const detector = new DriftDetector({
-          features: status.features,
-          phases: status.features.flatMap((f) => f.phases),
-        });
-
-        const projectRoot = process.cwd();
-        const results = detector.verify(projectRoot);
-
-        // The detector compares specs/ against the graph. It cannot see the
-        // graph's own edges, so ask the solver whether the statuses are
-        // self-consistent: a phase recorded finished before its predecessors is
-        // either a status promoted without evidence or a missing edge.
-        const inversions = (await store.getSolver()).getStatusInversions();
-
-        if (options.json) {
-          logCliOutput(JSON.stringify({ results, inversions }, null, 2));
-          return;
-        }
-
-        const drifted = results.filter((r) => r.status === "DRIFTED");
-        const missing = results.filter(
-          (r) =>
-            r.status === "MISSING_FROM_GRAPH" ||
-            r.status === "MISSING_FROM_SPECS",
-        );
-        const clean = results.filter((r) => r.status === "CLEAN");
-
-        if (inversions.length > 0) {
-          logCliOutput(
-            `\n${color.RED}Status Inversions (${inversions.length}):${color.RESET}`,
-          );
-          logCliOutput(
-            `${color.DIM}  A phase recorded finished before the work it depends on.${color.RESET}`,
-          );
-          for (const inv of inversions) {
-            logCliOutput(
-              `  ${color.RED}✗${color.RESET} ${inv.phaseId} is finished but waits on: ${inv.blockedBy.join(", ")}`,
-            );
-          }
-          logCliOutput(
-            `${color.DIM}  Either the status was promoted without a passing gate, or an edge is missing.${color.RESET}`,
-          );
-        }
-
-        // Keep this exact wording: ship-feature.sh greps for "No drift".
-        if (
-          drifted.length === 0 &&
-          missing.length === 0 &&
-          inversions.length === 0
-        ) {
-          logCliOutput(
-            `${color.GREEN}✓${color.RESET} No drift detected. ${clean.length} phase(s) clean.`,
-          );
-          return;
-        }
-
-        if (drifted.length > 0) {
-          logCliOutput(
-            `\n${color.RED}Drift Detected (${drifted.length}):${color.RESET}`,
-          );
-          for (const d of drifted) {
-            logCliOutput(
-              `  ${color.RED}✗${color.RESET} ${d.featureId}${d.phaseId ? `/${d.phaseId}` : ""}: ${d.reason}`,
-            );
-          }
-        }
-
-        if (missing.length > 0) {
-          logCliOutput(
-            `\n${color.YELLOW}Missing (${missing.length}):${color.RESET}`,
-          );
-          for (const m of missing) {
-            logCliOutput(
-              `  ${color.YELLOW}⚠${color.RESET} ${m.featureId}: ${m.reason}`,
-            );
-          }
-        }
-
-        if (clean.length > 0) {
-          logCliOutput(
-            `\n${color.GREEN}Clean (${clean.length}):${color.RESET} ${clean.map((c) => c.phaseId || c.featureId).join(", ")}`,
-          );
-        }
-      });
-    });
+  });
 
   planCommand
     .command("render")

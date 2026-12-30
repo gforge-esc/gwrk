@@ -545,6 +545,53 @@ function listRunsInScope(
 }
 
 /**
+ * List runs scoped to a project (canonical ID plus aliases), most recent first.
+ */
+export function listProjectRuns(
+  projectId: string,
+  options?: { featureId?: string; limit?: number },
+  db?: Database.Database,
+): RunRecord[] {
+  const conn = db ?? getDb();
+  const { ids, placeholders } = projectScope(conn, projectId);
+  const args: unknown[] = [...ids];
+  let query = `SELECT * FROM runs WHERE project_id IN (${placeholders})`;
+
+  if (options?.featureId) {
+    query += " AND feature_id = ?";
+    args.push(options.featureId);
+  }
+
+  query += " ORDER BY id DESC";
+
+  if (options?.limit !== undefined) {
+    const limit = Math.max(1, Math.min(Math.trunc(options.limit), 200));
+    query += " LIMIT ?";
+    args.push(limit);
+  }
+
+  return conn.prepare(query).all(...args) as RunRecord[];
+}
+
+/**
+ * Fetch a single run strictly within the authorized project scope.
+ */
+export function getProjectRunById(
+  projectId: string,
+  runId: number,
+  db?: Database.Database,
+): RunRecord | null {
+  const conn = db ?? getDb();
+  const { ids, placeholders } = projectScope(conn, projectId);
+  const row = conn
+    .prepare(
+      `SELECT * FROM runs WHERE id = ? AND project_id IN (${placeholders}) LIMIT 1`,
+    )
+    .get(runId, ...ids) as RunRecord | undefined;
+  return row ?? null;
+}
+
+/**
  * Find the most recent PR number for a feature (optionally filtered by phase).
  * Returns { pr_number, pr_url } or null if no PR found.
  */

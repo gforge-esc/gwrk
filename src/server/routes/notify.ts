@@ -2,12 +2,18 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import type { KnownBlock } from "@slack/types";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import type {
   DeliveryRecipient,
   EnrolledProject,
 } from "../../domain/project-registry.js";
-import { resolveProjectSlackRecipient } from "../../domain/slack-delivery.js";
+import {
+  type MetadataOnlyNotifySummary,
+  type NotifyRedactionInput,
+  resolveProjectSlackRecipient,
+  sanitizeNotifyPayloadForPolicy,
+} from "../../domain/slack-delivery.js";
 import {
   type RouteDenialCode,
   evaluateHttpProjectAccess,
@@ -45,6 +51,32 @@ function httpStatusForDenial(code: RouteDenialCode): number {
     default:
       return 400;
   }
+}
+
+function buildMetadataOnlySlackMessage(
+  summary: MetadataOnlyNotifySummary,
+): SlackMessage {
+  const blocks: KnownBlock[] = [
+    {
+      type: "section",
+      text: {
+        type: "mrkdwn",
+        text: summary.text,
+      },
+    },
+  ];
+  if (summary.projectSlug) {
+    blocks.push({
+      type: "context",
+      elements: [
+        { type: "mrkdwn", text: `*Project:* \`${summary.projectSlug}\`` },
+      ],
+    });
+  }
+  return {
+    text: summary.text,
+    blocks,
+  };
 }
 
 export async function notifyRoutes(
@@ -204,44 +236,70 @@ export async function notifyRoutes(
         rootTs: resolvedRecipient?.threadTs,
       };
 
+      const sanitized = sanitizeNotifyPayloadForPolicy(
+        authorizedProject?.notificationPolicy,
+        {
+          ...(payload as NotifyRedactionInput),
+          ...(authorizedProject?.repoSlug
+            ? { repoSlug: authorizedProject.repoSlug }
+            : {}),
+        },
+        {
+          projectSlug: authorizedProject?.slug,
+        },
+      );
+
       let message: SlackMessage;
       switch (payload.type) {
         case "phase_start":
-          message = MessageBuilder.phaseStart(dispatch);
+          message = sanitized.redacted
+            ? buildMetadataOnlySlackMessage(sanitized.summary)
+            : MessageBuilder.phaseStart(dispatch);
           break;
         case "phase_complete":
           dispatch.status = "completed";
-          message = MessageBuilder.phaseComplete(dispatch);
+          message = sanitized.redacted
+            ? buildMetadataOnlySlackMessage(sanitized.summary)
+            : MessageBuilder.phaseComplete(dispatch);
           break;
         case "phase_fail":
           dispatch.status = "failed";
-          message = MessageBuilder.phaseFail(
-            {
-              ...dispatch,
-              projectSlug: authorizedProject?.slug,
-              rootTs: resolvedRecipient?.threadTs,
-            },
-            payload.error,
-          );
+          message = sanitized.redacted
+            ? buildMetadataOnlySlackMessage(sanitized.summary)
+            : MessageBuilder.phaseFail(
+                {
+                  ...dispatch,
+                  projectSlug: authorizedProject?.slug,
+                  rootTs: resolvedRecipient?.threadTs,
+                },
+                payload.error,
+              );
           break;
         case "ci_result":
-          message = MessageBuilder.ciResult(dispatch, {
-            passed: !payload.error,
-            summary: payload.gateResults || payload.error || "CI results ready",
-          });
+          message = sanitized.redacted
+            ? buildMetadataOnlySlackMessage(sanitized.summary)
+            : MessageBuilder.ciResult(dispatch, {
+                passed: !payload.error,
+                summary:
+                  payload.gateResults || payload.error || "CI results ready",
+              });
           break;
         case "review_ready":
-          message = MessageBuilder.reviewReady({
-            ...dispatch,
-            projectSlug: authorizedProject?.slug,
-            rootTs: resolvedRecipient?.threadTs,
-          });
+          message = sanitized.redacted
+            ? buildMetadataOnlySlackMessage(sanitized.summary)
+            : MessageBuilder.reviewReady({
+                ...dispatch,
+                projectSlug: authorizedProject?.slug,
+                rootTs: resolvedRecipient?.threadTs,
+              });
           break;
         case "done_done":
-          message = MessageBuilder.doneDone(
-            payload.feature,
-            payload.compressionReport,
-          );
+          message = sanitized.redacted
+            ? buildMetadataOnlySlackMessage(sanitized.summary)
+            : MessageBuilder.doneDone(
+                payload.feature,
+                payload.compressionReport,
+              );
           break;
         case "pulse":
           if (!payload.pulseReport) {
@@ -250,7 +308,9 @@ export async function notifyRoutes(
               error: "Missing required field: pulseReport",
             });
           }
-          message = MessageBuilder.pulseSummary(payload.pulseReport);
+          message = sanitized.redacted
+            ? buildMetadataOnlySlackMessage(sanitized.summary)
+            : MessageBuilder.pulseSummary(payload.pulseReport);
           break;
         case "define_spec_ready":
           if (!payload.specPath) {
@@ -259,11 +319,13 @@ export async function notifyRoutes(
               error: "Missing required field: specPath",
             });
           }
-          message = MessageBuilder.specReady(
-            payload.feature,
-            payload.specPath,
-            cardRouting,
-          );
+          message = sanitized.redacted
+            ? buildMetadataOnlySlackMessage(sanitized.summary)
+            : MessageBuilder.specReady(
+                payload.feature,
+                payload.specPath,
+                cardRouting,
+              );
           break;
         case "define_plan_ready":
           if (!payload.planPath || !payload.phaseCount) {
@@ -272,12 +334,14 @@ export async function notifyRoutes(
               error: "Missing required fields: planPath and phaseCount",
             });
           }
-          message = MessageBuilder.planReady(
-            payload.feature,
-            payload.planPath,
-            payload.phaseCount,
-            cardRouting,
-          );
+          message = sanitized.redacted
+            ? buildMetadataOnlySlackMessage(sanitized.summary)
+            : MessageBuilder.planReady(
+                payload.feature,
+                payload.planPath,
+                payload.phaseCount,
+                cardRouting,
+              );
           break;
         default:
           return reply.status(400).send({
@@ -296,7 +360,9 @@ export async function notifyRoutes(
             opsOnly: isOps,
             projectId: notifyProjectId,
             recipient: resolvedRecipient,
-            payload: payload as unknown as Record<string, unknown>,
+            payload: sanitized.redacted
+              ? sanitized.sanitizedPayload
+              : (payload as unknown as Record<string, unknown>),
             timestamp: new Date().toISOString(),
           },
           {

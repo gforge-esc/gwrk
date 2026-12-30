@@ -1,0 +1,214 @@
+{
+  "featureId": "057-remote-phone-home-and-plan-api",
+  "createdAt": "2026-12-30T01:25:55.815Z",
+  "generatedFrom": {
+    "plan": {
+      "hash": "29ee9a08297f8d83ca15bb53c7b309f5c70a28b23ef4567a7b6227cb7e22c387",
+      "modifiedAt": "2026-12-30T01:18:20.394Z"
+    }
+  },
+  "phases": [
+    {
+      "id": "phase-01",
+      "title": "Hosted Route Policy and Pure Domain Contracts",
+      "tasks": [
+        {
+          "id": "T001",
+          "title": "Modify auth-policy.ts",
+          "description": "MODIFY src/domain/auth-policy.ts. Add ten hosted routes and method-aware `classifyHostedRoute` with traversal rejection for FR-001. Tests: src/domain/auth-policy.test.ts",
+          "status": "completed",
+          "gateScript": "pnpm build\npnpm exec vitest run src/domain/auth-policy.test.ts src/domain/plan-api.test.ts src/domain/slack-delivery.test.ts src/architecture.test.ts",
+          "sp": 1
+        },
+        {
+          "id": "T002",
+          "title": "Create plan-api.ts",
+          "description": "NEW src/domain/plan-api.ts. Pure Zod schemas and types for four-level HTTP APIs for FR-002. Tests: src/domain/plan-api.test.ts",
+          "status": "completed",
+          "gateScript": "pnpm build\npnpm exec vitest run src/domain/auth-policy.test.ts src/domain/plan-api.test.ts src/domain/slack-delivery.test.ts src/architecture.test.ts",
+          "sp": 2
+        },
+        {
+          "id": "T003",
+          "title": "Modify slack-delivery.ts",
+          "description": "MODIFY src/domain/slack-delivery.ts. Add pure `sanitizeNotifyPayloadForPolicy` for `metadata-only` redaction for FR-003. Tests: src/domain/slack-delivery.test.ts",
+          "status": "completed",
+          "gateScript": "pnpm build\npnpm exec vitest run src/domain/auth-policy.test.ts src/domain/plan-api.test.ts src/domain/slack-delivery.test.ts src/architecture.test.ts",
+          "sp": 1
+        },
+        {
+          "id": "T004",
+          "title": "Modify index.ts",
+          "description": "MODIFY src/domain/index.ts. Re-export `src/domain/plan-api.ts` from the domain barrel for FR-002",
+          "status": "completed",
+          "gateScript": "pnpm build\npnpm exec vitest run src/domain/auth-policy.test.ts src/domain/plan-api.test.ts src/domain/slack-delivery.test.ts src/architecture.test.ts",
+          "sp": 1
+        }
+      ],
+      "sp_estimate": 5,
+      "testTargets": [
+        "src/domain/auth-policy.test.ts",
+        "src/domain/plan-api.test.ts",
+        "src/domain/slack-delivery.test.ts",
+        "src/architecture.test.ts"
+      ]
+    },
+    {
+      "id": "phase-02",
+      "title": "Portfolio, Plan, and Decisions Routes",
+      "tasks": [
+        {
+          "id": "T005",
+          "title": "Create projects.ts",
+          "description": "NEW src/server/routes/projects.ts. Implement `GET /api/projects` with per-project RBAC and portfolio counts for FR-004. Tests: src/server/routes/projects.test.ts",
+          "status": "completed",
+          "gateScript": "pnpm build\npnpm exec vitest run src/server/routes/projects.test.ts src/server/routes/plan.test.ts src/server/routes/decisions.test.ts",
+          "sp": 2
+        },
+        {
+          "id": "T006",
+          "title": "Create plan.ts",
+          "description": "NEW src/server/routes/plan.ts. Implement six `/api/plan/*` read and sync endpoints with RBAC for FR-005. Tests: src/server/routes/plan.test.ts",
+          "status": "completed",
+          "gateScript": "pnpm build\npnpm exec vitest run src/server/routes/projects.test.ts src/server/routes/plan.test.ts src/server/routes/decisions.test.ts",
+          "sp": 2
+        },
+        {
+          "id": "T007",
+          "title": "Create decisions.ts",
+          "description": "NEW src/server/routes/decisions.ts. Implement read-only `GET /api/decisions` confined to verified checkout for FR-006. Tests: src/server/routes/decisions.test.ts",
+          "status": "completed",
+          "gateScript": "pnpm build\npnpm exec vitest run src/server/routes/projects.test.ts src/server/routes/plan.test.ts src/server/routes/decisions.test.ts",
+          "sp": 2
+        }
+      ],
+      "sp_estimate": 6,
+      "testTargets": [
+        "src/server/routes/projects.test.ts",
+        "src/server/routes/plan.test.ts",
+        "src/server/routes/decisions.test.ts"
+      ]
+    },
+    {
+      "id": "phase-03",
+      "title": "Runs Routes, Notify Privacy, and Server Wiring",
+      "tasks": [
+        {
+          "id": "T008",
+          "title": "Modify runs.ts",
+          "description": "MODIFY src/db/runs.ts. Add project-scoped `listProjectRuns` and `getProjectRunById` helpers for FR-007. Tests: src/server/routes/runs.test.ts",
+          "status": "completed",
+          "gateScript": "pnpm build\npnpm exec vitest run src/server/routes/runs.test.ts src/server/routes/notify.test.ts src/server/auth-route-policy.test.ts",
+          "sp": 1,
+          "completedAt": "2026-12-30T02:38:34.931Z"
+        },
+        {
+          "id": "T009",
+          "title": "Create runs.ts",
+          "description": "NEW src/server/routes/runs.ts. Implement `GET /api/runs` and `POST /api/runs` with bounded redacted logs for FR-007. Tests: src/server/routes/runs.test.ts",
+          "status": "completed",
+          "gateScript": "pnpm build\npnpm exec vitest run src/server/routes/runs.test.ts src/server/routes/notify.test.ts src/server/auth-route-policy.test.ts",
+          "sp": 2,
+          "completedAt": "2026-12-30T02:38:34.931Z"
+        },
+        {
+          "id": "T010",
+          "title": "Modify notify.ts",
+          "description": "MODIFY src/server/routes/notify.ts. Enforce `sanitizeNotifyPayloadForPolicy` before `MessageBuilder` and `notifySlack` for FR-008. Tests: src/server/routes/notify.test.ts",
+          "status": "completed",
+          "gateScript": "pnpm build\npnpm exec vitest run src/server/routes/runs.test.ts src/server/routes/notify.test.ts src/server/auth-route-policy.test.ts",
+          "sp": 1,
+          "completedAt": "2026-12-30T02:38:34.931Z"
+        },
+        {
+          "id": "T011",
+          "title": "Modify index.ts",
+          "description": "MODIFY src/server/index.ts. Register projects and plan and decisions and runs routes with auth and slot tracking for FR-008",
+          "status": "completed",
+          "gateScript": "pnpm build\npnpm exec vitest run src/server/routes/runs.test.ts src/server/routes/notify.test.ts src/server/auth-route-policy.test.ts",
+          "sp": 1,
+          "completedAt": "2026-12-30T02:38:34.931Z"
+        }
+      ],
+      "sp_estimate": 5,
+      "testTargets": [
+        "src/server/routes/runs.test.ts",
+        "src/server/routes/notify.test.ts",
+        "src/server/auth-route-policy.test.ts"
+      ]
+    },
+    {
+      "id": "phase-04",
+      "title": "Shared Outbound Client and `ShipBridge` Phone-Home",
+      "tasks": [
+        {
+          "id": "T012",
+          "title": "Modify config.ts",
+          "description": "MODIFY src/utils/config.ts. Add optional `remoteUrl` and `credentialFile` and `credentialOrigin` to `GwrkConfigSchema.server` for FR-009\n\nREVIEW FAIL (code): Three-layer local/global remote config validation — FR-009.\n  WHERE: src/utils/config.ts:120-139\n  EXPECTED: GwrkConfigSchema.server accepts a local/global overlay setting only remoteUrl/credentialFile/credentialOrigin over a project-identity-only .gwrkrc.json by defaulting port (18790) and host (\"localhost\") on the inner fields.\n  ACTUAL: Inner server.port and server.host lack .default(...), so GwrkConfigSchema.safeParse({ project: { name: \"daybook\" }, server: { remoteUrl: \"https://gwrk.gforge.ai\" } }) fails with server.port Required and server.host Required.\n  FIX: Add .default(18790) to server.port and .default(\"localhost\") to server.host inside GwrkConfigSchema.server, and add a unit test in src/utils/config.test.ts covering a remote-only server overlay merged with a minimal .gwrkrc.json.\n\nREVIEW/GATE DIVERGENCE (T012, gate: pnpm build\npnpm exec vitest run src/adapters/http/remote-client.test.ts src/server/ship-bridge.test.ts src/architecture.test.ts, REVIEW FAIL block appended, status left unchanged):\nThe review agent raised a finding on this task and its gate still passes, so the gate does not cover what review found. Add a test that fails on it, then fix, before completing.\n\nDIAGNOSIS (iteration 2):\nFIX: src/utils/config.ts — In `GwrkConfigSchema.server` (lines 136-156), add `.default(18790)` to `port: z.number().int().min(0).max(65535)` and `.default(\"localhost\")` to `host: z.string().min(1)`.\nFIX: src/utils/config.test.ts — Add a unit test in `describe(\"Three-layer config loading\")` asserting that `GwrkConfigSchema.safeParse({ project: { name: \"daybook\" }, server: { remoteUrl: \"https://gwrk.gforge.ai\" } })` succeeds with `server.port === 18790` and `server.host === \"localhost\"`, and that `loadConfig(tmpDir)` merges a remote-only `.gwrkrc.local.json` (`{ server: { remoteUrl: \"https://gwrk.gforge.ai\", credentialFile: \"/tmp/cred.json\", credentialOrigin: \"https://gwrk.gforge.ai\" } }`) over a minimal project-identity-only `.gwrkrc.json` (`{ project: { name: \"daybook\" } }`).\nFIX: src/adapters/http/remote-client.ts — In `RemoteClientError.constructor` (lines 61-74), remove the `options?: { cause?: unknown }` parameter and call `super(redactAuthText(message))` without forwarding raw `cause`; in `RemoteServerClient.request` (lines 364-393 and 428-445), remove the `{ cause: error }` fifth argument from all five `throw new RemoteClientError(...)` calls (`TIMEOUT`, `REDIRECT_DENIED`, `NETWORK_ERROR`, and `INVALID_RESPONSE`).\nFIX: src/adapters/http/remote-client.test.ts — Add `import { inspect } from \"node:util\";`, assert in the `NETWORK_ERROR` catch block (lines 417-434) that `rErr.cause` is `undefined` and `inspect(rErr)` does not contain `CANARY_TOKEN`, and assert the same `rErr.cause` and `inspect(rErr)` redaction when a rejected `AbortError` (`TIMEOUT`), redirect `TypeError` (`REDIRECT_DENIED`), or invalid JSON error (`INVALID_RESPONSE`) contains `Bearer ${CANARY_TOKEN}`.",
+          "status": "completed",
+          "gateScript": "pnpm build\npnpm exec vitest run src/adapters/http/remote-client.test.ts src/server/ship-bridge.test.ts src/architecture.test.ts",
+          "sp": 1
+        },
+        {
+          "id": "T013",
+          "title": "Create remote-client.ts",
+          "description": "NEW src/adapters/http/remote-client.ts. Implement `RemoteServerClient` and `RemoteClientError` and `resolveRemoteServerConfig` for FR-009 and FR-012. Tests: src/adapters/http/remote-client.test.ts\n\nREVIEW FAIL (code): Credential redaction on thrown errors — FR-009, TC-006, ADR-014.\n  WHERE: src/adapters/http/remote-client.ts:59-72, 327-350, 386-393\n  EXPECTED: Every thrown RemoteClientError redacts sensitive auth tokens and secret URLs across all serialized properties so console.error(err) and util.inspect(err) never leak raw Bearer or gwrk_v1.* tokens.\n  ACTUAL: RemoteServerClient.request() passes the raw caught error via { cause: error } into new RemoteClientError(...), and RemoteClientError forwards options unmodified to super(redactAuthText(message), options). util.inspect(err) on a rejected network error prints the unredacted bearer token inside [cause].\n  FIX: Stop forwarding raw unredacted error objects as cause in RemoteClientError and RemoteServerClient.request() (drop cause or sanitize it through redactAuthText), and assert in src/adapters/http/remote-client.test.ts that util.inspect(rErr) and rErr.cause do not contain CANARY_TOKEN.\n\nREVIEW/GATE DIVERGENCE (T013, gate: pnpm build\npnpm exec vitest run src/adapters/http/remote-client.test.ts src/server/ship-bridge.test.ts src/architecture.test.ts, REVIEW FAIL block appended, status left unchanged):\nThe review agent raised a finding on this task and its gate still passes, so the gate does not cover what review found. Add a test that fails on it, then fix, before completing.\n\nDIAGNOSIS (iteration 2):\nFIX: src/utils/config.ts — In `GwrkConfigSchema.server` (lines 136-156), add `.default(18790)` to `port: z.number().int().min(0).max(65535)` and `.default(\"localhost\")` to `host: z.string().min(1)`.\nFIX: src/utils/config.test.ts — Add a unit test in `describe(\"Three-layer config loading\")` asserting that `GwrkConfigSchema.safeParse({ project: { name: \"daybook\" }, server: { remoteUrl: \"https://gwrk.gforge.ai\" } })` succeeds with `server.port === 18790` and `server.host === \"localhost\"`, and that `loadConfig(tmpDir)` merges a remote-only `.gwrkrc.local.json` (`{ server: { remoteUrl: \"https://gwrk.gforge.ai\", credentialFile: \"/tmp/cred.json\", credentialOrigin: \"https://gwrk.gforge.ai\" } }`) over a minimal project-identity-only `.gwrkrc.json` (`{ project: { name: \"daybook\" } }`).\nFIX: src/adapters/http/remote-client.ts — In `RemoteClientError.constructor` (lines 61-74), remove the `options?: { cause?: unknown }` parameter and call `super(redactAuthText(message))` without forwarding raw `cause`; in `RemoteServerClient.request` (lines 364-393 and 428-445), remove the `{ cause: error }` fifth argument from all five `throw new RemoteClientError(...)` calls (`TIMEOUT`, `REDIRECT_DENIED`, `NETWORK_ERROR`, and `INVALID_RESPONSE`).\nFIX: src/adapters/http/remote-client.test.ts — Add `import { inspect } from \"node:util\";`, assert in the `NETWORK_ERROR` catch block (lines 417-434) that `rErr.cause` is `undefined` and `inspect(rErr)` does not contain `CANARY_TOKEN`, and assert the same `rErr.cause` and `inspect(rErr)` redaction when a rejected `AbortError` (`TIMEOUT`), redirect `TypeError` (`REDIRECT_DENIED`), or invalid JSON error (`INVALID_RESPONSE`) contains `Bearer ${CANARY_TOKEN}`.",
+          "status": "completed",
+          "gateScript": "pnpm build\npnpm exec vitest run src/adapters/http/remote-client.test.ts src/server/ship-bridge.test.ts src/architecture.test.ts",
+          "sp": 2
+        },
+        {
+          "id": "T014",
+          "title": "Modify ship-bridge.ts",
+          "description": "MODIFY src/server/ship-bridge.ts. Route runs to `POST /api/runs` and alerts to `POST /api/notify` via `RemoteServerClient` for FR-010. Tests: src/server/ship-bridge.test.ts",
+          "status": "completed",
+          "gateScript": "pnpm build\npnpm exec vitest run src/adapters/http/remote-client.test.ts src/server/ship-bridge.test.ts src/architecture.test.ts",
+          "sp": 1
+        }
+      ],
+      "sp_estimate": 4,
+      "testTargets": [
+        "src/adapters/http/remote-client.test.ts",
+        "src/server/ship-bridge.test.ts"
+      ]
+    },
+    {
+      "id": "phase-05",
+      "title": "CLI Phone-Home Wiring and Full Gates",
+      "tasks": [
+        {
+          "id": "T015",
+          "title": "Create index.ts",
+          "description": "NEW src/adapters/http/index.ts. Export `createConfiguredRemoteClient` composing config and credential provider and `RemoteServerClient` for FR-009 and FR-011",
+          "status": "completed",
+          "gateScript": "pnpm build\npnpm lint\npnpm exec vitest run src/domain/auth-policy.test.ts src/domain/plan-api.test.ts src/domain/slack-delivery.test.ts src/server/routes/projects.test.ts src/server/routes/plan.test.ts src/server/routes/decisions.test.ts src/server/routes/runs.test.ts src/server/routes/notify.test.ts src/server/auth-route-policy.test.ts src/adapters/http/remote-client.test.ts src/server/ship-bridge.test.ts src/commands/plan.remote.test.ts src/commands/ship.remote.test.ts src/architecture.test.ts\nnode dist/cli.js define adr --check",
+          "sp": 2,
+          "completedAt": "2026-12-30T03:43:26.992Z"
+        },
+        {
+          "id": "T016",
+          "title": "Modify plan.ts",
+          "description": "MODIFY src/commands/plan.ts. Add remote options and `sync` subcommand plus remote execution and local SQLite fallback for FR-011. Tests: src/commands/plan.remote.test.ts",
+          "status": "completed",
+          "gateScript": "pnpm build\npnpm lint\npnpm exec vitest run src/domain/auth-policy.test.ts src/domain/plan-api.test.ts src/domain/slack-delivery.test.ts src/server/routes/projects.test.ts src/server/routes/plan.test.ts src/server/routes/decisions.test.ts src/server/routes/runs.test.ts src/server/routes/notify.test.ts src/server/auth-route-policy.test.ts src/adapters/http/remote-client.test.ts src/server/ship-bridge.test.ts src/commands/plan.remote.test.ts src/commands/ship.remote.test.ts src/architecture.test.ts\nnode dist/cli.js define adr --check",
+          "sp": 1,
+          "completedAt": "2026-12-30T03:43:26.992Z"
+        },
+        {
+          "id": "T017",
+          "title": "Modify ship.ts",
+          "description": "MODIFY src/commands/ship.ts. Wire `RemoteServerClient` into `ShipBridge` and best-effort `reportRun` with local fallback for FR-011. Tests: src/commands/ship.remote.test.ts\n\nREVIEW FAIL (code): Duplicate remote run rows on native gwrk ship — FR-007, FR-010, FR-011.\n  WHERE: src/commands/ship.ts:387-395, 433-479, 544-575\n  EXPECTED: Each remote gwrk ship phase invocation creates one run record on the hosted server. When ShipBridge creates a remote run on ship:start and stores remoteRunId, the post-flush reportShipRunBestEffort call in src/commands/ship.ts passes that runId so POST /api/runs updates the existing run row via finishRun instead of inserting a duplicate row via recordRun.\n  ACTUAL: During native gwrk ship, ShipOrchestrator emits ship:start (ShipBridge inserts run row #1 via POST /api/runs and stores remoteRunId) and ship:complete/ship:failed/ship:blocked (ShipBridge updates row #1 with runId). Then src/commands/ship.ts awaits bridge.flush() and calls reportShipRunBestEffort without runId in both the success path (lines 434-479) and catch path (lines 545-575). POST /api/runs therefore calls recordRun and inserts a second duplicate row for every shipped phase, duplicating GET /api/runs entries and double-counting tokensIn, tokensOut, costUsd in getFeatureRunTelemetry and total_runs/success_runs in getStats.\n  FIX: Expose a public getRemoteRunId(): number | undefined getter on ShipBridge in src/server/ship-bridge.ts, read const remoteRunId = bridge?.getRemoteRunId?.() after await bridge?.flush?.() in src/commands/ship.ts, and include ...(remoteRunId !== undefined ? { runId: remoteRunId } : {}) in both reportShipRunBestEffort payloads (success and catch paths). Add a unit test in src/commands/ship.remote.test.ts asserting that when ShipBridge returns a remoteRunId, ship.ts passes that runId to remoteClient.reportRun (and omits runId when absent).\n\nREVIEW/GATE DIVERGENCE (T017, gate: pnpm build\npnpm lint\npnpm exec vitest run src/domain/auth-policy.test.ts src/domain/plan-api.test.ts src/domain/slack-delivery.test.ts src/server/routes/projects.test.ts src/server/routes/plan.test.ts src/server/routes/decisions.test.ts src/server/routes/runs.test.ts src/server/routes/notify.test.ts src/server/auth-route-policy.test.ts src/adapters/http/remote-client.test.ts src/server/ship-bridge.test.ts src/commands/plan.remote.test.ts src/commands/ship.remote.test.ts src/architecture.test.ts\nnode dist/cli.js define adr --check, REVIEW FAIL block appended, status left unchanged):\nThe review agent raised a finding on this task and its gate still passes, so the gate does not cover what review found. Add a test that fails on it, then fix, before completing.\n\nDIAGNOSIS (iteration 2):\nFIX: src/server/ship-bridge.ts — Add public method `getRemoteRunId(): number | undefined { return this.remoteRunId; }` on `ShipBridge` (adjacent to `flush()`) and in `safeRemoteReport` assign `const response = await client.reportRun(body); if (this.remoteRunId === undefined && typeof response?.runId === \"number\") { this.remoteRunId = response.runId; }`.\nFIX: src/commands/ship.ts — In `shipPhase` after `await bridge?.flush?.()` in both the native success path (around line 433) and the `catch` path (around line 544), read `const remoteRunId = bridge?.getRemoteRunId?.();` and spread `...(remoteRunId !== undefined ? { runId: remoteRunId } : {})` into both `reportShipRunBestEffort(overrides.remoteClient, { ... })` `PostRunRequest` payloads.\nFIX: src/server/ship-bridge.test.ts — Add unit tests verifying `bridge.getRemoteRunId()` is `undefined` initially, returns the `runId` returned by `remoteClient.reportRun` after `ship:start` and `await bridge.flush()`, and captures `runId` from `ship:complete` when the `ship:start` `reportRun` call rejects.\nFIX: src/commands/ship.remote.test.ts — Add `getRemoteRunId: vi.fn().mockReturnValue(undefined)` to the `ShipBridge` mock implementation and add unit tests asserting that `remoteClient.reportRun` receives `runId` on both the success path and the `catch` failure path (`ShipOrchestrator.run` resolving to `1`) when `getRemoteRunId()` returns a numeric ID, and omits `runId` (`\"runId\" in payload === false`) when `getRemoteRunId()` returns `undefined`.",
+          "status": "completed",
+          "gateScript": "pnpm build\npnpm lint\npnpm exec vitest run src/domain/auth-policy.test.ts src/domain/plan-api.test.ts src/domain/slack-delivery.test.ts src/server/routes/projects.test.ts src/server/routes/plan.test.ts src/server/routes/decisions.test.ts src/server/routes/runs.test.ts src/server/routes/notify.test.ts src/server/auth-route-policy.test.ts src/adapters/http/remote-client.test.ts src/server/ship-bridge.test.ts src/commands/plan.remote.test.ts src/commands/ship.remote.test.ts src/architecture.test.ts\nnode dist/cli.js define adr --check",
+          "sp": 1
+        }
+      ],
+      "sp_estimate": 4,
+      "testTargets": [
+        "src/commands/plan.remote.test.ts",
+        "src/commands/ship.remote.test.ts",
+        "src/architecture.test.ts"
+      ]
+    }
+  ]
+}
