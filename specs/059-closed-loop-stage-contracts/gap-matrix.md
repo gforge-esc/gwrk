@@ -1,6 +1,6 @@
-# Gap Matrix: 059 Closed-Loop Stage Contracts (Phases 1-2)
+# Gap Matrix: 059 Closed-Loop Stage Contracts (Phases 1-3)
 
-Coverage matrix mapping Phase 1 and Phase 2 requirements of `059-closed-loop-stage-contracts` to RED unit and integration test files.
+Coverage matrix mapping Phase 1 through Phase 3 requirements of `059-closed-loop-stage-contracts` to RED unit and integration test files.
 
 | AC | Acceptance Criterion | Test Type | Test File | Test Exists | Gate | Phase |
 |---|---|---|---|---|---|---|
@@ -42,3 +42,11 @@ Coverage matrix mapping Phase 1 and Phase 2 requirements of `059-closed-loop-sta
 | TR-008 | GateGenResult separate counts and legacy # AUTHORED preserved count unit tests | unit | src/utils/gate-gen.test.ts | yes | | phase-02 |
 | TR-008 | stagePlanToTasks separate count output and unmapped behavioral row exit-1 integration tests | integration | src/engine/define-orchestrator.test.ts | yes | | phase-02 |
 | TR-012 | Full ADR-011 architecture purity assertions for src/domain/gap-matrix.ts (deferred to Phase 5; barrel export tested in Phase 2 and existing src/architecture.test.ts runs in Phase 2) | structural | src/architecture.test.ts | no | | phase-02 |
+| FR-009 | Write and commit pre-CI ExecutionManifest with local gate and review verdicts before a single git push and fail closed on manifest write error in stagePrCi | integration | src/engine/ship-orchestrator.pr-identity.test.ts | yes | | phase-03 |
+| FR-009 | Remove post-CI writeManifest and record ship evidence git commit and push on passing and failing native ship runs | integration | src/commands/ship.remote.test.ts | yes | | phase-03 |
+| FR-010 | Set and expose final ciStatus (passed, skipped, failed) from waitForChecks in ShipOrchestrator.getResult() | integration | src/engine/ship-orchestrator.pr-identity.test.ts | yes | | phase-03 |
+| FR-010 | Record final status, verdicts, PR metadata, and ciStatus in SQLite runs and history and strict POST /api/runs telemetry with warning-only degradation | integration | src/commands/ship.remote.test.ts | yes | | phase-03 |
+| US-006 | Single pre-CI push boundary in PR_CI committing execution manifest and exposing ciStatus | integration | src/engine/ship-orchestrator.pr-identity.test.ts | yes | | phase-03 |
+| US-006 | Post-CI telemetry recorded in SQLite and POST /api/runs without post-CI record ship evidence commits | integration | src/commands/ship.remote.test.ts | yes | | phase-03 |
+| TR-009 | Pre-CI manifest ordering, fail-closed manifest error, single push, and ciStatus integration tests in ship-orchestrator.pr-identity.test.ts | integration | src/engine/ship-orchestrator.pr-identity.test.ts | yes | | phase-03 |
+| TR-009 | Zero post-CI evidence commit, SQLite verdicts and history metadata, strict PostRunRequestSchema, and degradation tests in ship.remote.test.ts | integration | src/commands/ship.remote.test.ts | yes | | phase-03 |
