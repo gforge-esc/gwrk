@@ -177,7 +177,7 @@ describe("slack-integration", () => {
     expect(mockAppInstance.start).toHaveBeenCalled();
   });
 
-  describe.skip("FR-004 / FR-007 / TR-007: startSlackApp portalOrigin and db wiring", () => {
+  describe("FR-004 / FR-007 / TR-007: startSlackApp portalOrigin and db wiring", () => {
     function createWiringFixture() {
       const tmp = mkdtempSync(join(tmpdir(), "gwrk-slack-wiring-"));
       tempDirs.push(tmp);

@@ -904,7 +904,7 @@ describe("FR-009 / FR-011 / FR-012 / US-006 / US-007 / TR-009: Slack /gwrk plan 
   });
 });
 
-describe.skip("FR-004 / US-003 / TR-004: Slack /gwrk plan features and /gwrk help", () => {
+describe("FR-004 / US-003 / TR-004: Slack /gwrk plan features and /gwrk help", () => {
   it("FR-004: serves /gwrk plan features defaulting to open stages with catalog deep link", async () => {
     const tmp = mkdtempSync(join(tmpdir(), "gwrk-slack-plan-features-"));
     tempDirs.push(tmp);
@@ -1229,7 +1229,7 @@ describe.skip("FR-004 / US-003 / TR-004: Slack /gwrk plan features and /gwrk hel
   });
 });
 
-describe.skip("FR-005 / US-003 / TR-005: Plan-backed /gwrk status <feature> and open-first bare status", () => {
+describe("FR-005 / US-003 / TR-005: Plan-backed /gwrk status <feature> and open-first bare status", () => {
   it("FR-005: backs /gwrk status <feature> with PlanStore, open PRs, runs, and detail deep link", async () => {
     const tmp = mkdtempSync(join(tmpdir(), "gwrk-slack-feature-status-"));
     tempDirs.push(tmp);
@@ -1559,7 +1559,7 @@ describe.skip("FR-005 / US-003 / TR-005: Plan-backed /gwrk status <feature> and 
   });
 });
 
-describe.skip("FR-006 / US-004 / TR-006: Deep-linked /gwrk adr list summaries and /gwrk logs verdicts", () => {
+describe("FR-006 / US-004 / TR-006: Deep-linked /gwrk adr list summaries and /gwrk logs verdicts", () => {
   it("FR-006: adds Proposed/Decided summary to adr list and server deep links to adr list and logs", async () => {
     const tmp = mkdtempSync(join(tmpdir(), "gwrk-slack-adr-logs-"));
     tempDirs.push(tmp);
