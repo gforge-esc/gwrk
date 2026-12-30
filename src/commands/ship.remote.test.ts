@@ -1,0 +1,289 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Command } from "commander";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { runWithOutputScope } from "../adapters/cli/output-scope.js";
+import { createConfiguredRemoteClient } from "../adapters/http/index.js";
+import { ShipOrchestrator } from "../engine/ship-orchestrator.js";
+import { ShipBridge } from "../server/ship-bridge.js";
+import { createShipCommand } from "./ship.js";
+
+vi.mock("../adapters/http/index.js", () => ({
+  createConfiguredRemoteClient: vi.fn(),
+}));
+
+vi.mock("../server/ship-bridge.js", () => ({
+  ShipBridge: vi.fn().mockImplementation(() => ({
+    flush: vi.fn().mockResolvedValue(undefined),
+  })),
+}));
+
+vi.mock("../engine/ship-orchestrator.js", () => ({
+  ShipOrchestrator: vi.fn().mockImplementation(() => ({
+    on: vi.fn(),
+    run: vi.fn().mockResolvedValue(0),
+    getResult: vi.fn().mockReturnValue({
+      prNumber: 612,
+      prUrl: "https://github.com/org/alpha/pull/612",
+      gateResult: "pass",
+      reviewVerdict: "GO",
+      usage: { inputTokens: 800, outputTokens: 200, costUsd: 0.12 },
+    }),
+  })),
+}));
+
+vi.mock("../utils/setup-state.js", () => ({
+  loadSetupState: vi.fn().mockReturnValue({}),
+  isSetupComplete: vi.fn().mockReturnValue(true),
+}));
+
+vi.mock("../adapters/git/ship-policy.js", () => ({
+  resolveCheckoutShipPolicy: ({ feature }: { feature: string }) => ({
+    trunkBranch: "main",
+    branchName: `feat/${feature}`,
+    baseRef: "HEAD",
+  }),
+}));
+
+vi.mock("../utils/config.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../utils/config.js")>();
+  return {
+    ...actual,
+    loadConfig: vi.fn().mockReturnValue({
+      project: { name: "ship-remote-test" },
+      agents: { define: "agy", implement: "agy" },
+      server: { port: 18790, host: "localhost" },
+    }),
+  };
+});
+
+vi.mock("../db/runs.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../db/runs.js")>();
+  return {
+    ...actual,
+    ensureCheckoutProjectId: vi.fn().mockReturnValue("proj-alpha"),
+    startRun: vi.fn().mockReturnValue(77),
+    finishRun: vi.fn(),
+    recordHistory: vi.fn(),
+    getFeatureRunTelemetry: vi.fn().mockReturnValue({
+      tokensIn: 0,
+      tokensOut: 0,
+      totalTokens: 0,
+      costUsd: 0,
+      devices: [],
+    }),
+  };
+});
+
+vi.mock("../utils/git.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../utils/git.js")>();
+  return {
+    ...actual,
+    getCurrentBranch: vi.fn().mockReturnValue("feat/057-remote"),
+    getCurrentCommit: vi.fn().mockReturnValue("abc1234"),
+    getDiffStats: vi.fn().mockReturnValue({
+      filesChanged: 2,
+      linesAdded: 50,
+      linesDeleted: 5,
+    }),
+    isWorkingTreeClean: vi.fn().mockReturnValue(true),
+  };
+});
+
+vi.mock("../utils/manifest.js", () => ({
+  generateRunId: vi.fn().mockReturnValue("manifest-057"),
+  assembleDigest: vi.fn().mockReturnValue({}),
+  writeManifest: vi.fn(),
+}));
+
+vi.mock("../utils/exec.js", () => ({
+  run: vi.fn().mockResolvedValue({ exitCode: 0, stdout: "", stderr: "" }),
+  runGate: vi.fn(),
+}));
+
+const tempDirs: string[] = [];
+
+function createFeatureWorkspace(): string {
+  const dir = mkdtempSync(join(tmpdir(), "gwrk-ship-remote-"));
+  tempDirs.push(dir);
+  const fDir = join(dir, "specs", "057-remote");
+  mkdirSync(join(fDir, ".gwrk"), { recursive: true });
+  mkdirSync(join(fDir, "gates"), { recursive: true });
+  writeFileSync(join(fDir, "spec.md"), "# Spec 057\n");
+  writeFileSync(
+    join(fDir, "gates", "T001-gate.sh"),
+    "#!/bin/bash\n# AUTHORED\nexit 0\n",
+  );
+  writeFileSync(
+    join(fDir, ".gwrk", "tasks.json"),
+    JSON.stringify({
+      featureId: "057-remote",
+      createdAt: "2026-12-29T00:00:00.000Z",
+      phases: [
+        {
+          id: "phase-01",
+          title: "Phase 1",
+          sp_estimate: 2,
+          tasks: [
+            {
+              id: "T001",
+              title: "Do work",
+              description: "Gate-verified task",
+              status: "open",
+              gateScript: "specs/057-remote/gates/T001-gate.sh",
+              sp: 2,
+            },
+          ],
+        },
+      ],
+    }),
+  );
+  return dir;
+}
+
+describe("FR-011: uses RemoteServerClient when configured and falls back to local SQLite", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  afterEach(() => {
+    for (const dir of tempDirs.splice(0)) {
+      rmSync(dir, { recursive: true, force: true });
+    }
+    vi.restoreAllMocks();
+  });
+
+  it("TR-010 US-008 passes configured RemoteServerClient into ShipBridge and reports run best-effort", async () => {
+    const cwd = createFeatureWorkspace();
+    vi.spyOn(process, "cwd").mockReturnValue(cwd);
+
+    const remoteClient = {
+      reportRun: vi.fn().mockResolvedValue({
+        ok: true,
+        runId: 888,
+        projectId: "proj-alpha",
+      }),
+      notify: vi.fn().mockResolvedValue({ ok: true }),
+    };
+    vi.mocked(createConfiguredRemoteClient).mockReturnValue({
+      config: {
+        serverUrl: "https://gwrk.gforge.ai",
+        projectSelector: "alpha",
+      },
+      client: remoteClient as never,
+    });
+
+    let stderr = "";
+    const scope = {
+      agentMode: false,
+      stdout: () => {},
+      stderr: (c: string) => {
+        stderr += c;
+      },
+      exitCode: 0,
+    };
+    const program = new Command();
+    program.addCommand(createShipCommand());
+
+    await runWithOutputScope(scope, async () => {
+      try {
+        await program.parseAsync([
+          "node",
+          "gwrk",
+          "ship",
+          "057-remote",
+          "1",
+          "--server-url",
+          "https://gwrk.gforge.ai",
+          "--project",
+          "alpha",
+        ]);
+      } catch {
+        // CliExit captured by scope
+      }
+    });
+
+    expect(scope.exitCode).toBe(0);
+    expect(ShipOrchestrator).toHaveBeenCalled();
+    expect(ShipBridge).toHaveBeenCalledWith(
+      expect.anything(),
+      cwd,
+      expect.objectContaining({ remoteClient }),
+    );
+    expect(remoteClient.reportRun).toHaveBeenCalledWith(
+      expect.objectContaining({
+        featureId: "057-remote",
+        phaseId: "phase-01",
+        command: "ship",
+        prNumber: 612,
+        prUrl: "https://github.com/org/alpha/pull/612",
+      }),
+    );
+    expect(stderr).toMatch(/\[exit:0 \|/);
+  });
+
+  it("TR-010 US-008 succeeds locally with redacted warning when remote reportRun fails, and falls back when unconfigured", async () => {
+    const cwd = createFeatureWorkspace();
+    vi.spyOn(process, "cwd").mockReturnValue(cwd);
+
+    const secret =
+      "gwrk_v1.cred_ship_01.ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmno_0";
+    const failingRemote = {
+      reportRun: vi
+        .fn()
+        .mockRejectedValue(new Error(`Server unreachable Bearer ${secret}`)),
+      notify: vi.fn().mockResolvedValue({ ok: true }),
+    };
+    vi.mocked(createConfiguredRemoteClient).mockReturnValueOnce({
+      config: { serverUrl: "https://gwrk.gforge.ai" },
+      client: failingRemote as never,
+    });
+
+    let stderr = "";
+    const scope = {
+      agentMode: false,
+      stdout: () => {},
+      stderr: (c: string) => {
+        stderr += c;
+      },
+      exitCode: 0,
+    };
+    const program = new Command();
+    program.addCommand(createShipCommand());
+    await runWithOutputScope(scope, async () => {
+      try {
+        await program.parseAsync(["node", "gwrk", "ship", "057-remote", "1"]);
+      } catch {
+        // CliExit
+      }
+    });
+
+    expect(scope.exitCode).toBe(0);
+    expect(stderr).not.toContain(secret);
+
+    // Unconfigured fallback passes no remoteClient
+    vi.mocked(createConfiguredRemoteClient).mockReturnValueOnce(null);
+    vi.mocked(ShipBridge).mockClear();
+    const localScope = { agentMode: false, stdout: () => {}, stderr: () => {}, exitCode: 0 };
+    const localProgram = new Command();
+    localProgram.addCommand(createShipCommand());
+    await runWithOutputScope(localScope, async () => {
+      try {
+        await localProgram.parseAsync(["node", "gwrk", "ship", "057-remote", "1"]);
+      } catch {
+        // CliExit
+      }
+    });
+    expect(localScope.exitCode).toBe(0);
+    expect(ShipBridge).toHaveBeenCalledTimes(1);
+    const thirdArg = vi.mocked(ShipBridge).mock.calls[0]?.[2] as
+      | { remoteClient?: unknown }
+      | undefined;
+    expect(thirdArg?.remoteClient).toBeUndefined();
+  });
+});
