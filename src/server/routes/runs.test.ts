@@ -8,6 +8,7 @@ import {
   mkdtempSync,
   realpathSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { devNull, tmpdir } from "node:os";
@@ -371,6 +372,120 @@ describe("FR-007 / US-006 / TR-007: GET and POST /api/runs routes", () => {
         },
       });
       expect(badBody.statusCode).toBe(400);
+
+      // Strict schema rejects caller-supplied logFile -> 400
+      const rejectedLogFile = await server.inject({
+        method: "POST",
+        url: "/api/runs",
+        headers: { "x-test-sub": "iss:alpha-op" },
+        payload: {
+          project: "alpha",
+          featureId: "057-remote",
+          command: "ship",
+          logFile: "/etc/passwd",
+        },
+      });
+      expect(rejectedLogFile.statusCode).toBe(400);
+
+      // Symlinked log_file inside checkout pointing outside returns null logSnippet
+      const outsideTarget = join(tmp, "symlink-secret.log");
+      writeFileSync(outsideTarget, "SYMLINK_SECRET_CONTENT");
+      const linkDir = join(alphaRoot, ".runs");
+      mkdirSync(linkDir, { recursive: true });
+      const symlinkPath = join(linkDir, "escape.log");
+      symlinkSync(outsideTarget, symlinkPath);
+      const symlinkRunId = recordRun(
+        {
+          project_id: alphaId,
+          feature_id: "057-remote",
+          command: "ship",
+          log_file: symlinkPath,
+        },
+        db,
+      );
+      const symlinkDetail = await server.inject({
+        method: "GET",
+        url: `/api/runs?project=alpha&runId=${symlinkRunId}`,
+        headers: { "x-test-sub": "iss:alpha-op" },
+      });
+      expect(symlinkDetail.statusCode).toBe(200);
+      expect(
+        RunDetailResponseSchema.parse(symlinkDetail.json()).run.logSnippet,
+      ).toBeNull();
+    } finally {
+      await server.close();
+      db.close();
+    }
+  });
+
+  it("FR-007: records completed single-shot POST /api/runs and tracks work for slot drains", async () => {
+    const runsModule = "./runs.js";
+    const { runsRoutes } = await import(runsModule);
+    const tmp = mkdtempSync(join(tmpdir(), "gwrk-runs-single-"));
+    tempDirs.push(tmp);
+    const alphaRoot = initGitRepo(join(tmp, "alpha"), "org/alpha");
+    const alphaId = resolveProjectId(alphaRoot);
+
+    const db = openDatabase({ dbPath: join(tmp, "gwrk.db") });
+    const registry = createSqliteProjectRegistryAdapter({ db });
+    registry.enrollProject({
+      projectId: alphaId,
+      slug: "alpha",
+      name: "Alpha",
+      repoSlug: "org/alpha",
+      trunkBranch: "main",
+      localRoot: alphaRoot,
+      mirrorPath: null,
+      runnerPolicy: { allowedKinds: ["local", "hosted"] },
+      slack: null,
+      legacyProjectIds: [],
+      createdAt: "2026-12-29T00:00:00.000Z",
+      updatedAt: "2026-12-29T00:00:00.000Z",
+    });
+    registry.setRoleBinding({
+      projectId: alphaId,
+      principalType: "google_sub",
+      principalId: "iss:op",
+      role: "operator",
+    });
+
+    const tracked: Promise<unknown>[] = [];
+    const server = fastify();
+    try {
+      await runsRoutes(server, {
+        registry,
+        db,
+        transport: "hosted",
+        trackWork: (work: Promise<unknown>) => tracked.push(work),
+        resolvePrincipal: () => ({
+          principalType: "google_sub",
+          principalId: "iss:op",
+        }),
+      });
+
+      const res = await server.inject({
+        method: "POST",
+        url: "/api/runs",
+        payload: {
+          project: "alpha",
+          featureId: "057-single",
+          phaseId: "phase-03",
+          command: "ship",
+          status: "completed",
+          exitCode: 0,
+          durationS: 88,
+          prNumber: 901,
+          prUrl: "https://github.com/org/alpha/pull/901",
+        },
+      });
+      expect(res.statusCode).toBe(201);
+      const parsed = PostRunResponseSchema.parse(res.json());
+      expect(parsed.projectId).toBe(alphaId);
+      expect(tracked).toHaveLength(1);
+      expect(findOpenPr("057-single", alphaId, "phase-03", db)).toEqual({
+        pr_number: 901,
+        pr_url: "https://github.com/org/alpha/pull/901",
+      });
     } finally {
       await server.close();
       db.close();

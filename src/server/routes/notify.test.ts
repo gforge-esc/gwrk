@@ -1112,4 +1112,134 @@ describe("notify routes (FR-003, FR-005, FR-007, TR-018)", () => {
       await server.close();
     }
   });
+
+  it("FR-008: enforces metadata-only policy before building Slack message", async () => {
+    const privateProject: EnrolledProject = {
+      ...alphaHostedProject,
+      projectId: "proj-daybook",
+      slug: "daybook",
+      name: "Daybook",
+      repoSlug: "private-org/daybook-journal",
+      notificationPolicy: "metadata-only",
+    };
+    const registry = makeRegistry(
+      [privateProject, alphaHostedProject],
+      [
+        {
+          projectId: "proj-daybook",
+          principalType: "google_sub",
+          principalId: "iss:operator",
+          role: "operator",
+        },
+        {
+          projectId: "proj-alpha",
+          principalType: "google_sub",
+          principalId: "iss:operator",
+          role: "operator",
+        },
+      ],
+    );
+
+    const server = fastify();
+    await notifyRoutes(server, {
+      registry,
+      transport: "hosted",
+      resolvePrincipal: () => ({
+        principalType: "google_sub",
+        principalId: "iss:operator",
+      }),
+    });
+
+    const canaries = [
+      "CANARY_SECRET_STACK",
+      "CANARY_GATE_OUTPUT",
+      "feat/private-branch-name",
+      "private-org/daybook-journal",
+      "specs/099-private/spec.md",
+      "specs/099-private/plan.md",
+      "https://github.com/private-org/daybook-journal/pull/19",
+    ];
+
+    try {
+      const spy = vi.mocked(slackNotify.notifySlack);
+      const requests = [
+        {
+          type: "phase_start",
+          projectId: "proj-daybook",
+          feature: "099-private",
+          phase: "phase-01",
+          branch: "feat/private-branch-name",
+        },
+        {
+          type: "phase_fail",
+          projectId: "proj-daybook",
+          feature: "099-private",
+          phase: "phase-01",
+          branch: "feat/private-branch-name",
+          error: "Failure: CANARY_SECRET_STACK",
+          prUrl: "https://github.com/private-org/daybook-journal/pull/19",
+        },
+        {
+          type: "ci_result",
+          projectId: "proj-daybook",
+          feature: "099-private",
+          phase: "phase-01",
+          gateResults: "FAIL: CANARY_GATE_OUTPUT",
+        },
+        {
+          type: "define_spec_ready",
+          projectId: "proj-daybook",
+          feature: "099-private",
+          specPath: "specs/099-private/spec.md",
+        },
+        {
+          type: "define_plan_ready",
+          projectId: "proj-daybook",
+          feature: "099-private",
+          planPath: "specs/099-private/plan.md",
+          phaseCount: 4,
+        },
+      ];
+
+      for (const body of requests) {
+        const res = await server.inject({
+          method: "POST",
+          url: "/api/notify",
+          payload: body,
+        });
+        expect(res.statusCode, body.type).toBe(200);
+      }
+
+      expect(spy).toHaveBeenCalledTimes(requests.length);
+      for (let i = 0; i < requests.length; i++) {
+        const [message, event] = spy.mock.calls[i];
+        const serialized = JSON.stringify({ message, event });
+        for (const canary of canaries) {
+          expect(
+            serialized,
+            `${requests[i].type} leaked ${canary}`,
+          ).not.toContain(canary);
+        }
+      }
+
+      // Full policy control retains raw error text
+      const fullRes = await server.inject({
+        method: "POST",
+        url: "/api/notify",
+        payload: {
+          type: "phase_fail",
+          projectId: "proj-alpha",
+          feature: "057-public",
+          phase: "phase-03",
+          error: "VISIBLE_FULL_ERROR",
+        },
+      });
+      expect(fullRes.statusCode).toBe(200);
+      expect(JSON.stringify(spy.mock.calls.at(-1)?.[0])).toContain(
+        "VISIBLE_FULL_ERROR",
+      );
+    } finally {
+      await server.close();
+    }
+  });
 });

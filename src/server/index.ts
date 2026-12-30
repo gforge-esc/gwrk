@@ -100,9 +100,13 @@ import { SystemMonitor } from "./monitor.js";
 import { NetworkMonitor } from "./network.js";
 import { removePid, writePid } from "./pid.js";
 import { type AuthRoutesOptions, registerAuthRoutes } from "./routes/auth.js";
+import { decisionsRoutes } from "./routes/decisions.js";
 import { dispatchRoutes } from "./routes/dispatch.js";
 import { healthRoutes } from "./routes/health.js";
 import { notifyRoutes } from "./routes/notify.js";
+import { planRoutes } from "./routes/plan.js";
+import { projectsRoutes } from "./routes/projects.js";
+import { runsRoutes } from "./routes/runs.js";
 import { statusRoutes } from "./routes/status.js";
 import { SandboxManager } from "./sandbox.js";
 import { getSlackApp, startSlackApp, stopSlackApp } from "./slack.js";
@@ -1036,16 +1040,53 @@ async function startLockedServer(
         ? { autoResume: options.autoResumeWebhook }
         : {}),
     });
+    const trackSlotWork = slot
+      ? (work: Promise<unknown>) => activity.track(work)
+      : undefined;
+
     await notifyRoutes(
       server,
       projectRoot,
-      slot
+      trackSlotWork
         ? {
             ...routeAuthOptions,
-            trackWork: (work) => activity.track(work),
+            trackWork: trackSlotWork,
           }
         : routeAuthOptions,
     );
+    await projectsRoutes(server, {
+      ...routeAuthOptions,
+      ...(sharedDb ? { db: sharedDb } : {}),
+      queue,
+      ...(!routeAuthOptions && localDefaultProjectId
+        ? { localDefaultProjectId }
+        : {}),
+    });
+    await planRoutes(server, {
+      ...routeAuthOptions,
+      ...(sharedDb ? { db: sharedDb } : {}),
+      verifiedCheckoutRoot: projectRoot,
+      ...(!routeAuthOptions && localDefaultProjectId
+        ? { localDefaultProjectId }
+        : {}),
+      ...(trackSlotWork ? { trackWork: trackSlotWork } : {}),
+    });
+    await decisionsRoutes(server, {
+      ...routeAuthOptions,
+      verifiedCheckoutRoot: projectRoot,
+      ...(!routeAuthOptions && localDefaultProjectId
+        ? { localDefaultProjectId }
+        : {}),
+    });
+    await runsRoutes(server, {
+      ...routeAuthOptions,
+      ...(sharedDb ? { db: sharedDb } : {}),
+      verifiedCheckoutRoot: projectRoot,
+      ...(!routeAuthOptions && localDefaultProjectId
+        ? { localDefaultProjectId }
+        : {}),
+      ...(trackSlotWork ? { trackWork: trackSlotWork } : {}),
+    });
 
     const address = await server.listen({
       port: config.server.port,
