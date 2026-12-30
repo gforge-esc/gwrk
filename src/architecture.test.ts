@@ -864,3 +864,76 @@ describe("FR-013 / TR-012: Slack status domain purity and HarvestExecutionPort s
     );
   });
 });
+
+describe("FR-012 / TR-012: Plan API and notification redaction domain purity", () => {
+  it("TR-012 TC-004 keeps src/domain/plan-api.ts, auth-policy.ts, and slack-delivery.ts pure and exported from src/domain/index.ts", async () => {
+    const planApiPath = path.resolve("src/domain/plan-api.ts");
+    expect(fs.existsSync(planApiPath)).toBe(true);
+    const planApiSource = fs.readFileSync(planApiPath, "utf-8");
+
+    expect(architectureViolations("domain/plan-api.ts", planApiSource)).toEqual(
+      [],
+    );
+    expect(
+      architectureViolations(
+        "domain/plan-api.ts",
+        `${planApiSource}\nDate.now();`,
+      ),
+    ).toContain("domain/plan-api.ts -> ambient:Date.now");
+    expect(
+      architectureViolations(
+        "domain/plan-api.ts",
+        `${planApiSource}\nimport fs from "node:fs";`,
+      ),
+    ).toContain("domain/plan-api.ts -> package:node:fs");
+    expect(
+      architectureViolations(
+        "domain/plan-api.ts",
+        `${planApiSource}\nimport fastify from "fastify";`,
+      ),
+    ).toContain("domain/plan-api.ts -> package:fastify");
+    expect(
+      architectureViolations(
+        "domain/plan-api.ts",
+        `${planApiSource}\nimport Database from "better-sqlite3";`,
+      ),
+    ).toContain("domain/plan-api.ts -> package:better-sqlite3");
+
+    for (const rel of ["domain/auth-policy.ts", "domain/slack-delivery.ts"]) {
+      const source = fs.readFileSync(path.resolve("src", rel), "utf-8");
+      expect(architectureViolations(rel, source)).toEqual([]);
+    }
+
+    const domain = await import("./domain/index.js");
+    expect(Object.keys(domain)).toEqual(
+      expect.arrayContaining([
+        "RUN_LOG_SNIPPET_MAX_CHARS",
+        "RUNS_LIST_DEFAULT_LIMIT",
+        "RUNS_LIST_MAX_LIMIT",
+        "DECISION_FINDINGS_MAX_ITEMS",
+        "PortfolioProjectSummarySchema",
+        "ProjectsResponseSchema",
+        "PlanFeaturesQuerySchema",
+        "PlanFeaturesResponseSchema",
+        "PlanFeatureDetailResponseSchema",
+        "PlanWavesQuerySchema",
+        "PlanWavesResponseSchema",
+        "PlanCriticalResponseSchema",
+        "PlanVerifyResponseSchema",
+        "PlanSyncRequestSchema",
+        "PlanSyncResponseSchema",
+        "DecisionsQuerySchema",
+        "DecisionsResponseSchema",
+        "RunsQuerySchema",
+        "RunSummarySchema",
+        "RunDetailSchema",
+        "RunsListResponseSchema",
+        "RunDetailResponseSchema",
+        "PostRunRequestSchema",
+        "PostRunResponseSchema",
+        "sanitizeNotifyPayloadForPolicy",
+        "classifyHostedRoute",
+      ]),
+    );
+  });
+});

@@ -9,6 +9,7 @@ export * from "./project-registry.js";
 export * from "./slack-delivery.js";
 export * from "./slack-routing.js";
 export * from "./slack-status.js";
+export * from "./plan-api.js";
 export * from "./prompt-conditioner.js";
 export * from "./agent-config.js";
 export * from "./agent-routing.js";

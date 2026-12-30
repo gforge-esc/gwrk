@@ -9,11 +9,13 @@ import type {
   SlackFeatureThread,
 } from "./project-registry.js";
 import {
+  type NotifyRedactionInput,
   isSharedSlackChannel,
   partitionAwayBatch,
   resolveAwayQueueTarget,
   resolveProjectSlackRecipient,
   resolveSlackDeliveryRoute,
+  sanitizeNotifyPayloadForPolicy,
   validateSlackDeliveryContext,
 } from "./slack-delivery.js";
 
@@ -557,5 +559,114 @@ describe("resolveProjectSlackRecipient", () => {
         },
       }),
     ).toMatchObject({ ok: false, reason: "THREAD_MISMATCH" });
+  });
+});
+
+describe("FR-003: strips private error and artifact details under metadata-only policy", () => {
+  const privatePayload: NotifyRedactionInput = {
+    type: "phase_fail",
+    projectId: "proj-daybook",
+    feature: "099-private-diary",
+    phase: "phase-02",
+    prNumber: 88,
+    prUrl: "https://github.com/private-org/daybook-secret/pull/88",
+    error: "Fatal failure: CANARY_RAW_STACK_TRACE_SECRET at line 42",
+    gateResults: "T001 FAIL: CANARY_GATE_STDOUT_LEAK",
+    branch: "feat/private-daybook-journal",
+    repoSlug: "private-org/daybook-secret",
+    specPath: "specs/099-private-diary/spec.md",
+    planPath: "specs/099-private-diary/plan.md",
+    phaseCount: 4,
+    pulseReport: {
+      generatedAt: "2026-12-29T12:00:00.000Z",
+      repositories: [
+        { repoName: "daybook-private-repo", mainLoc: 1200, draftLoc: 300 },
+        { repoName: "second-private-repo", mainLoc: 500, draftLoc: 100 },
+      ],
+      specProgress: { totalSpecs: 12, totalPlans: 9 },
+    },
+    compressionReport: {
+      compression: { pointCompression: 4.5, totalCompression: 6.2 },
+      actuals: {
+        activeCodingMinutes: 45,
+        deliveryWindowHours: 3,
+        dormancyDays: 0,
+      },
+    },
+  };
+
+  it("TR-003 US-002 removes canary errors, paths, branches, repo slugs, and private URLs under metadata-only", () => {
+    const result = sanitizeNotifyPayloadForPolicy(
+      "metadata-only",
+      privatePayload,
+      {
+        projectSlug: "daybook",
+        safePortalOrigin: "https://gwrk.gforge.ai",
+        safePortalUrl: "https://gwrk.gforge.ai/?project=daybook",
+      },
+    );
+
+    expect(result.redacted).toBe(true);
+    if (!result.redacted) throw new Error("Expected redacted result");
+
+    const serialized = JSON.stringify(result);
+    for (const canary of [
+      "CANARY_RAW_STACK_TRACE_SECRET",
+      "CANARY_GATE_STDOUT_LEAK",
+      "feat/private-daybook-journal",
+      "private-org/daybook-secret",
+      "specs/099-private-diary/spec.md",
+      "specs/099-private-diary/plan.md",
+      "https://github.com/private-org/daybook-secret/pull/88",
+      "daybook-private-repo",
+      "second-private-repo",
+    ]) {
+      expect(serialized, `canary leaked: ${canary}`).not.toContain(canary);
+    }
+
+    expect(result.summary.type).toBe("phase_fail");
+    expect(result.summary.projectSlug).toBe("daybook");
+    expect(result.summary.counts).toMatchObject({
+      phaseCount: 4,
+      repositoryCount: 2,
+      totalSpecs: 12,
+      totalPlans: 9,
+      pointCompression: 4.5,
+      totalCompression: 6.2,
+    });
+    expect(result.summary.safeLinks).toEqual([
+      "https://gwrk.gforge.ai/?project=daybook",
+    ]);
+    expect(result.sanitizedPayload).not.toHaveProperty("error");
+    expect(result.sanitizedPayload).not.toHaveProperty("gateResults");
+    expect(result.sanitizedPayload).not.toHaveProperty("branch");
+    expect(result.sanitizedPayload).not.toHaveProperty("repoSlug");
+    expect(result.sanitizedPayload).not.toHaveProperty("specPath");
+    expect(result.sanitizedPayload).not.toHaveProperty("planPath");
+  });
+
+  it("TR-003 US-002 drops mismatched portal origins and preserves payload when policy is full or undefined", () => {
+    const mismatched = sanitizeNotifyPayloadForPolicy(
+      "metadata-only",
+      privatePayload,
+      {
+        projectSlug: "daybook",
+        safePortalOrigin: "https://gwrk.gforge.ai",
+        safePortalUrl: "https://evil.example/leak",
+      },
+    );
+    expect(mismatched.redacted).toBe(true);
+    if (!mismatched.redacted) throw new Error("Expected redacted result");
+    expect(mismatched.summary.safeLinks).toEqual([]);
+
+    expect(
+      sanitizeNotifyPayloadForPolicy("full", privatePayload, {
+        projectSlug: "alpha",
+      }),
+    ).toEqual({ redacted: false, payload: privatePayload });
+    expect(sanitizeNotifyPayloadForPolicy(undefined, privatePayload)).toEqual({
+      redacted: false,
+      payload: privatePayload,
+    });
   });
 });

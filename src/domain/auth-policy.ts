@@ -754,6 +754,18 @@ interface RouteSpec {
 }
 
 const DISPATCH_PHASE_PATH = /^\/api\/dispatch\/([^/]+)\/([^/]+)$/;
+const PLAN_FEATURE_DETAIL_PATH = /^\/api\/plan\/features\/([^/]+)$/;
+const ENCODED_TRAVERSAL_OR_SEPARATOR = /%(?:2e|2f|5c)/i;
+
+function isSafePlanFeatureSegment(segment: string): boolean {
+  if (segment.length === 0 || segment === "." || segment === "..") {
+    return false;
+  }
+  if (segment.includes("\\") || ENCODED_TRAVERSAL_OR_SEPARATOR.test(segment)) {
+    return false;
+  }
+  return true;
+}
 
 const HOSTED_ROUTE_TABLE: readonly RouteSpec[] = [
   {
@@ -874,6 +886,120 @@ const HOSTED_ROUTE_TABLE: readonly RouteSpec[] = [
     noStore: false,
   },
   {
+    routeId: "api_projects",
+    match: (pathname) => pathname === "/api/projects",
+    methods: ["GET", "HEAD"],
+    authPolicy: "google_or_api_key",
+    requiredAccess: "read",
+    publicRoutable: true,
+    requiresCsrfForBrowser: false,
+    allowInteractiveRedirect: false,
+    noStore: false,
+  },
+  {
+    routeId: "api_plan_features",
+    match: (pathname) => pathname === "/api/plan/features",
+    methods: ["GET", "HEAD"],
+    authPolicy: "google_or_api_key",
+    requiredAccess: "read",
+    publicRoutable: true,
+    requiresCsrfForBrowser: false,
+    allowInteractiveRedirect: false,
+    noStore: false,
+  },
+  {
+    routeId: "api_plan_feature_detail",
+    match: (pathname) => {
+      const match = PLAN_FEATURE_DETAIL_PATH.exec(pathname);
+      if (!match) return false;
+      return isSafePlanFeatureSegment(match[1]);
+    },
+    methods: ["GET", "HEAD"],
+    authPolicy: "google_or_api_key",
+    requiredAccess: "read",
+    publicRoutable: true,
+    requiresCsrfForBrowser: false,
+    allowInteractiveRedirect: false,
+    noStore: false,
+  },
+  {
+    routeId: "api_plan_waves",
+    match: (pathname) => pathname === "/api/plan/waves",
+    methods: ["GET", "HEAD"],
+    authPolicy: "google_or_api_key",
+    requiredAccess: "read",
+    publicRoutable: true,
+    requiresCsrfForBrowser: false,
+    allowInteractiveRedirect: false,
+    noStore: false,
+  },
+  {
+    routeId: "api_plan_critical",
+    match: (pathname) => pathname === "/api/plan/critical",
+    methods: ["GET", "HEAD"],
+    authPolicy: "google_or_api_key",
+    requiredAccess: "read",
+    publicRoutable: true,
+    requiresCsrfForBrowser: false,
+    allowInteractiveRedirect: false,
+    noStore: false,
+  },
+  {
+    routeId: "api_plan_verify",
+    match: (pathname) => pathname === "/api/plan/verify",
+    methods: ["GET", "HEAD"],
+    authPolicy: "google_or_api_key",
+    requiredAccess: "read",
+    publicRoutable: true,
+    requiresCsrfForBrowser: false,
+    allowInteractiveRedirect: false,
+    noStore: false,
+  },
+  {
+    routeId: "api_plan_sync",
+    match: (pathname) => pathname === "/api/plan/sync",
+    methods: ["POST"],
+    authPolicy: "google_or_api_key",
+    requiredAccess: "operate",
+    publicRoutable: true,
+    requiresCsrfForBrowser: true,
+    allowInteractiveRedirect: false,
+    noStore: false,
+  },
+  {
+    routeId: "api_decisions",
+    match: (pathname) => pathname === "/api/decisions",
+    methods: ["GET", "HEAD"],
+    authPolicy: "google_or_api_key",
+    requiredAccess: "read",
+    publicRoutable: true,
+    requiresCsrfForBrowser: false,
+    allowInteractiveRedirect: false,
+    noStore: false,
+  },
+  {
+    routeId: "api_runs_list",
+    match: (pathname) => pathname === "/api/runs",
+    methods: ["GET", "HEAD"],
+    authPolicy: "google_or_api_key",
+    requiredAccess: "read",
+    publicRoutable: true,
+    requiresCsrfForBrowser: false,
+    allowInteractiveRedirect: false,
+    noStore: false,
+  },
+  {
+    routeId: "api_runs_create",
+    match: (pathname) => pathname === "/api/runs",
+    methods: ["POST"],
+    authPolicy: "google_or_api_key",
+    requiredAccess: "operate",
+    publicRoutable: true,
+    requiresCsrfForBrowser: true,
+    allowInteractiveRedirect: false,
+    noStore: false,
+  },
+  {
     routeId: "api_health",
     match: (pathname) => pathname === "/api/health",
     methods: ["GET", "HEAD"],
@@ -924,8 +1050,8 @@ export function classifyHostedRoute(input: {
     };
   }
 
-  const spec = HOSTED_ROUTE_TABLE.find((entry) => entry.match(pathname));
-  if (!spec) {
+  const matching = HOSTED_ROUTE_TABLE.filter((entry) => entry.match(pathname));
+  if (matching.length === 0) {
     return {
       allowed: false,
       statusCode: 404,
@@ -934,7 +1060,8 @@ export function classifyHostedRoute(input: {
     };
   }
 
-  if (!spec.methods.includes(method)) {
+  const spec = matching.find((entry) => entry.methods.includes(method));
+  if (!spec) {
     return {
       allowed: false,
       statusCode: 405,

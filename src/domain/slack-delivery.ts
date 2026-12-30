@@ -534,3 +534,248 @@ export function partitionAwayBatch<TEvent, TMessage>(
 
   return partitions;
 }
+
+export interface NotifyRedactionInput {
+  type:
+    | "phase_start"
+    | "phase_complete"
+    | "phase_fail"
+    | "ci_result"
+    | "review_ready"
+    | "done_done"
+    | "define_spec_ready"
+    | "define_plan_ready"
+    | "pulse";
+  projectId?: string;
+  feature: string;
+  phase?: string;
+  prUrl?: string;
+  prNumber?: number;
+  gateResults?: string;
+  error?: string;
+  branch?: string;
+  repoSlug?: string;
+  backend?: string;
+  opsOnly?: boolean;
+  specPath?: string;
+  planPath?: string;
+  phaseCount?: number;
+  pulseReport?: {
+    generatedAt: string;
+    repositories: ReadonlyArray<{
+      repoName?: string;
+      mainLoc?: number;
+      draftLoc?: number;
+    }>;
+    specProgress?: {
+      totalSpecs: number;
+      totalPlans: number;
+    };
+  };
+  compressionReport?: {
+    compression?: {
+      pointCompression: number;
+      totalCompression: number;
+    };
+    actuals?: {
+      activeCodingMinutes: number;
+      deliveryWindowHours: number;
+      dormancyDays: number;
+    };
+  };
+}
+
+export interface MetadataOnlyNotifySummary {
+  readonly type: NotifyRedactionInput["type"];
+  readonly statusLabel: string;
+  readonly projectSlug?: string;
+  readonly counts: Readonly<Record<string, number>>;
+  readonly safeLinks: readonly string[];
+  readonly text: string;
+}
+
+export type SanitizeNotifyPayloadResult =
+  | {
+      readonly redacted: false;
+      readonly payload: NotifyRedactionInput;
+    }
+  | {
+      readonly redacted: true;
+      readonly summary: MetadataOnlyNotifySummary;
+      readonly sanitizedPayload: Record<string, unknown>;
+    };
+
+const METADATA_ONLY_NOTIFY_LABELS: Readonly<
+  Record<NotifyRedactionInput["type"], string>
+> = {
+  phase_start: "Phase started",
+  phase_complete: "Phase completed",
+  phase_fail: "Phase failed",
+  ci_result: "CI verification completed",
+  review_ready: "Review ready",
+  done_done: "Initiative completed",
+  define_spec_ready: "Specification ready for review",
+  define_plan_ready: "Implementation plan ready for review",
+  pulse: "Repository pulse summary updated",
+};
+
+function resolveSafePortalLink(
+  candidate: string | undefined,
+  safePortalOrigin: string | undefined,
+): string | null {
+  if (!candidate || !safePortalOrigin) return null;
+  let originUrl: URL;
+  let candidateUrl: URL;
+  try {
+    originUrl = new URL(safePortalOrigin);
+    candidateUrl = new URL(candidate);
+  } catch {
+    return null;
+  }
+  if (
+    originUrl.protocol !== "https:" ||
+    originUrl.username !== "" ||
+    originUrl.password !== "" ||
+    originUrl.origin !== safePortalOrigin
+  ) {
+    return null;
+  }
+  if (
+    candidateUrl.protocol !== "https:" ||
+    candidateUrl.username !== "" ||
+    candidateUrl.password !== "" ||
+    candidateUrl.origin !== originUrl.origin
+  ) {
+    return null;
+  }
+  return candidate;
+}
+
+export function sanitizeNotifyPayloadForPolicy(
+  policy: EnrolledProject["notificationPolicy"],
+  payload: NotifyRedactionInput,
+  options?: {
+    readonly projectSlug?: string;
+    readonly safePortalOrigin?: string;
+    readonly safePortalUrl?: string;
+  },
+): SanitizeNotifyPayloadResult {
+  if (policy !== "metadata-only") {
+    return { redacted: false, payload };
+  }
+
+  const statusLabel = Object.hasOwn(METADATA_ONLY_NOTIFY_LABELS, payload.type)
+    ? METADATA_ONLY_NOTIFY_LABELS[payload.type]
+    : "Project notification updated";
+
+  const trimmedSlug = options?.projectSlug?.trim();
+  const projectSlug =
+    trimmedSlug && trimmedSlug.length > 0 ? trimmedSlug : undefined;
+
+  const counts: Record<string, number> = {};
+  if (
+    typeof payload.phaseCount === "number" &&
+    Number.isFinite(payload.phaseCount)
+  ) {
+    counts.phaseCount = payload.phaseCount;
+  }
+  if (payload.pulseReport) {
+    if (Array.isArray(payload.pulseReport.repositories)) {
+      counts.repositoryCount = payload.pulseReport.repositories.length;
+    }
+    if (payload.pulseReport.specProgress) {
+      const { totalSpecs, totalPlans } = payload.pulseReport.specProgress;
+      if (typeof totalSpecs === "number" && Number.isFinite(totalSpecs)) {
+        counts.totalSpecs = totalSpecs;
+      }
+      if (typeof totalPlans === "number" && Number.isFinite(totalPlans)) {
+        counts.totalPlans = totalPlans;
+      }
+    }
+  }
+  if (payload.compressionReport?.compression) {
+    const { pointCompression, totalCompression } =
+      payload.compressionReport.compression;
+    if (
+      typeof pointCompression === "number" &&
+      Number.isFinite(pointCompression)
+    ) {
+      counts.pointCompression = pointCompression;
+    }
+    if (
+      typeof totalCompression === "number" &&
+      Number.isFinite(totalCompression)
+    ) {
+      counts.totalCompression = totalCompression;
+    }
+  }
+  if (payload.compressionReport?.actuals) {
+    const { activeCodingMinutes, deliveryWindowHours, dormancyDays } =
+      payload.compressionReport.actuals;
+    if (
+      typeof activeCodingMinutes === "number" &&
+      Number.isFinite(activeCodingMinutes)
+    ) {
+      counts.activeCodingMinutes = activeCodingMinutes;
+    }
+    if (
+      typeof deliveryWindowHours === "number" &&
+      Number.isFinite(deliveryWindowHours)
+    ) {
+      counts.deliveryWindowHours = deliveryWindowHours;
+    }
+    if (typeof dormancyDays === "number" && Number.isFinite(dormancyDays)) {
+      counts.dormancyDays = dormancyDays;
+    }
+  }
+
+  const safeLinks: string[] = [];
+  const portalLink = resolveSafePortalLink(
+    options?.safePortalUrl,
+    options?.safePortalOrigin,
+  );
+  if (portalLink) {
+    safeLinks.push(portalLink);
+  }
+  const safePrLink = resolveSafePortalLink(
+    payload.prUrl,
+    options?.safePortalOrigin,
+  );
+  if (safePrLink && !safeLinks.includes(safePrLink)) {
+    safeLinks.push(safePrLink);
+  }
+
+  const prefix = projectSlug ? `[${projectSlug}] ` : "";
+  const countParts = Object.entries(counts).map(
+    ([key, value]) => `${key}: ${value}`,
+  );
+  const countSuffix =
+    countParts.length > 0 ? ` (${countParts.join(", ")})` : "";
+  const linkSuffix = safeLinks.length > 0 ? ` ${safeLinks.join(" ")}` : "";
+  const text = `${prefix}${statusLabel}${countSuffix}.${linkSuffix}`.trim();
+
+  const summary: MetadataOnlyNotifySummary = {
+    type: payload.type,
+    statusLabel,
+    ...(projectSlug ? { projectSlug } : {}),
+    counts,
+    safeLinks,
+    text,
+  };
+
+  const sanitizedPayload: Record<string, unknown> = {
+    type: payload.type,
+    statusLabel,
+    ...(projectSlug ? { projectSlug } : {}),
+    ...(payload.projectId ? { projectId: payload.projectId } : {}),
+    ...(payload.opsOnly !== undefined ? { opsOnly: payload.opsOnly } : {}),
+    counts,
+    safeLinks,
+  };
+
+  return {
+    redacted: true,
+    summary,
+    sanitizedPayload,
+  };
+}
