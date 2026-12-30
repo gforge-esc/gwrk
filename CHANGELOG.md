@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.6.0-beta.26](https://github.com/gforge-esc/gwrk/compare/cli-v1.6.0-beta.25...cli-v1.6.0-beta.26) (2026-12-30)
+
+
+### Features
+
+* portfolio portal UI and Slack deep links (058) ([#351](https://github.com/gforge-esc/gwrk/issues/351)) ([8a2efba](https://github.com/gforge-esc/gwrk/commit/8a2efbad2a83119a990cd1e30b6ae445ec1ef4c8))
+
 ## [1.6.0-beta.25](https://github.com/gforge-esc/gwrk/compare/cli-v1.6.0-beta.24...cli-v1.6.0-beta.25) (2026-12-30)
 
 
