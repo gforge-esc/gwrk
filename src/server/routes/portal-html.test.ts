@@ -4029,4 +4029,104 @@ describe("FR-010 / US-007 / TR-010: Authenticated Level 2 and Level 3 Initiative
       portal.cleanup();
     }
   });
+
+  it("FR-010: ignores stale in-flight run log responses after navigating away and avoids duplicate log fetches", async () => {
+    const baseMocks = buildFeature057Mocks();
+    const detailMocks = buildFeature057InitiativeDetailMocks();
+
+    // 1. Stale in-flight GET /api/runs?runId=14552 returning 401 after navigating to #home does not hijack navigation
+    let resolveRunLog!: (value: ReturnType<typeof makeResponse>) => void;
+    const stalePortal = mountPortalDom({
+      initialUrl:
+        "https://gwrk.gforge.ai/?project=gwrk&initiative=057-remote-phone-home&run=14552",
+      fetchHandler: async (rawUrl) => {
+        const parsed = new URL(rawUrl, "https://gwrk.gforge.ai");
+        if (parsed.pathname === "/api/auth/session") {
+          return makeResponse(200, {
+            ok: true,
+            expiresAt: "2026-12-30T00:00:00.000Z",
+            csrfToken: "csrf-stale-run",
+          });
+        }
+        if (parsed.pathname === "/api/plan/features/057-remote-phone-home") {
+          return makeResponse(200, detailMocks.featureDetailPayload);
+        }
+        if (parsed.pathname === "/api/runs") {
+          return new Promise((resolve) => {
+            resolveRunLog = resolve;
+          });
+        }
+        return makeResponse(200, baseMocks.projectsPayload);
+      },
+    });
+    try {
+      await flushAsync();
+      expect(typeof resolveRunLog).toBe("function");
+
+      const homeBtn = stalePortal.document.querySelector(
+        '[data-view-btn="home"]',
+      );
+      expect(homeBtn).not.toBeNull();
+      homeBtn!.click();
+      expect(stalePortal.activePanel()?.getAttribute("data-view-panel")).toBe(
+        "home",
+      );
+
+      resolveRunLog(makeResponse(401, { ok: false, code: "AUTH_REQUIRED" }));
+      await flushAsync();
+
+      expect(stalePortal.activePanel()?.getAttribute("data-view-panel")).toBe(
+        "home",
+      );
+      expect(stalePortal.location.hash).toBe("#home");
+      expect(stalePortal.unhandledRejections).toEqual([]);
+    } finally {
+      stalePortal.cleanup();
+    }
+
+    // 2. Re-toggling an already-loaded run disclosure does not re-fetch /api/runs?runId=14552
+    const dedupePortal = mountPortalDom({
+      initialUrl:
+        "https://gwrk.gforge.ai/?project=gwrk&initiative=057-remote-phone-home&run=14552",
+      fetchHandler: async (rawUrl) => {
+        const parsed = new URL(rawUrl, "https://gwrk.gforge.ai");
+        if (parsed.pathname === "/api/auth/session") {
+          return makeResponse(200, {
+            ok: true,
+            expiresAt: "2026-12-30T00:00:00.000Z",
+            csrfToken: "csrf-dedupe-run",
+          });
+        }
+        if (parsed.pathname === "/api/plan/features/057-remote-phone-home") {
+          return makeResponse(200, detailMocks.featureDetailPayload);
+        }
+        if (parsed.pathname === "/api/runs") {
+          return makeResponse(200, detailMocks.runDetail14552);
+        }
+        return makeResponse(200, baseMocks.projectsPayload);
+      },
+    });
+    try {
+      await flushAsync();
+      const active = dedupePortal.activePanel();
+      const run14552 = findRunDetails(active!, 14552);
+      expect(run14552).toBeDefined();
+      run14552!.open = false;
+      run14552!.dispatchEvent({ type: "toggle" });
+      run14552!.open = true;
+      run14552!.dispatchEvent({ type: "toggle" });
+      await flushAsync();
+
+      const run14552Fetches = dedupePortal.fetchCalls.filter((c) => {
+        const u = new URL(c.url, "https://gwrk.gforge.ai");
+        return (
+          u.pathname === "/api/runs" && u.searchParams.get("runId") === "14552"
+        );
+      });
+      expect(run14552Fetches).toHaveLength(1);
+      expect(dedupePortal.unhandledRejections).toEqual([]);
+    } finally {
+      dedupePortal.cleanup();
+    }
+  });
 });

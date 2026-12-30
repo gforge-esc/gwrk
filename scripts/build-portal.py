@@ -518,9 +518,145 @@ PORTAL_APP_CSS = r"""
       color: var(--fg1);
       font-size: 0.85rem;
     }
+    .portal-detail-header {
+      background: var(--bg0);
+      border: 1.5px solid var(--border-subtle);
+      padding: 0.95rem 1.05rem;
+      display: flex;
+      flex-direction: column;
+      gap: 0.65rem;
+    }
+    .portal-detail-header__top {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: baseline;
+      gap: 0.65rem;
+    }
+    .portal-detail-header__title {
+      font-size: 1.1rem;
+      font-weight: 800;
+      color: var(--fg0);
+    }
+    .portal-detail-header__meta {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 0.5rem;
+      font-size: 0.8rem;
+      color: var(--fg1);
+    }
+    .portal-section {
+      display: flex;
+      flex-direction: column;
+      gap: 0.55rem;
+    }
+    .portal-section__heading {
+      font-size: 0.78rem;
+      font-weight: 800;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      margin: 0;
+    }
+    .portal-details-list {
+      display: flex;
+      flex-direction: column;
+      gap: 0.65rem;
+    }
+    .portal-details {
+      background: var(--bg0);
+      border: 1.5px solid var(--border-subtle);
+    }
+    .portal-details[data-highlighted="true"] {
+      border-color: var(--flamingo-hot);
+      box-shadow: inset 3px 0 0 var(--flamingo-hot);
+    }
+    .portal-details__summary {
+      list-style: none;
+      cursor: pointer;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 0.5rem;
+      padding: 0.65rem 0.85rem;
+      background: var(--bg1);
+      font-size: 0.82rem;
+      color: var(--fg0);
+    }
+    .portal-details__summary::-webkit-details-marker {
+      display: none;
+    }
+    .portal-details__summary::before {
+      content: "\25B8";
+      display: inline-block;
+      color: var(--sol-cyan);
+      font-size: 0.85em;
+      flex-shrink: 0;
+    }
+    .portal-details[open] > .portal-details__summary::before {
+      transform: rotate(90deg);
+    }
+    .portal-details__summary:hover,
+    .portal-details__summary:focus-visible {
+      border-color: var(--flamingo-hot);
+      outline: 2px solid var(--flamingo-hot);
+      outline-offset: -2px;
+    }
+    .portal-details::details-content {
+      interpolate-size: allow-keywords;
+      overflow: clip;
+      contain: layout;
+    }
+    .portal-details:not([open])::details-content {
+      block-size: 0;
+    }
+    @media (prefers-reduced-motion: no-preference) {
+      .portal-details__summary::before {
+        transition: transform 0.18s ease;
+      }
+      .portal-details::details-content {
+        transition: block-size, content-visibility, display;
+        transition-duration: 0.22s;
+        transition-timing-function: ease-in-out;
+        transition-behavior: allow-discrete;
+      }
+    }
+    .portal-details__body {
+      padding: 0.8rem 0.9rem;
+      border-top: 1px solid var(--border-subtle);
+      display: flex;
+      flex-direction: column;
+      gap: 0.6rem;
+    }
+    .portal-meta-chip {
+      font-size: 0.74rem;
+      color: var(--fg1);
+    }
+    .portal-gate-cell {
+      display: flex;
+      flex-direction: column;
+      gap: 0.35rem;
+    }
+    .portal-log-pre {
+      margin: 0;
+      padding: 0.75rem 0.9rem;
+      background: var(--bg1);
+      border: 1px solid var(--border-subtle);
+      color: var(--fg0);
+      font-family: var(--font-mono);
+      font-size: 0.76rem;
+      line-height: 1.45;
+      overflow: auto;
+      max-height: 24rem;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
     @media (forced-colors: active) {
       .portal-workspace-tab[aria-current="page"] {
         border: 3px solid CanvasText;
+      }
+      .portal-details[data-highlighted="true"] {
+        border: 3px solid Highlight;
       }
     }
 """
@@ -1497,16 +1633,326 @@ PORTAL_APP_JS = r"""
         });
       }
 
-      function renderInitiativeStub(route) {
+      function matchesPhaseParam(phaseId, targetPhase, initiativeId) {
+        if (!targetPhase || !phaseId) return false;
+        var full = String(phaseId);
+        var target = String(targetPhase);
+        if (full === target) return true;
+        if (shortPhaseId(full) === target) return true;
+        if (initiativeId && (String(initiativeId) + "/" + full) === target) return true;
+        return false;
+      }
+
+      function renderTaskGateCell(gate) {
+        var g = gate || {};
+        var pathText = g.path ? '<code>' + escapeHtml(g.path) + '</code>' : '<code>-</code>';
+        var existsBadge = g.exists
+          ? '<span class="tui-badge tui-badge--green">EXISTS</span>'
+          : '<span class="tui-badge tui-badge--red">MISSING</span>';
+        var authoredBadge = g.authored
+          ? '<span class="tui-badge tui-badge--cyan"># AUTHORED</span>'
+          : '<span class="tui-badge tui-badge--gold">UNAUTHORED</span>';
+        var exitBadge = '<span class="tui-badge tui-badge--gold">PENDING</span>';
+        if (g.latestExitCode === 0) {
+          exitBadge = '<span class="tui-badge tui-badge--green">EXIT 0</span>';
+        } else if (g.latestExitCode !== null && g.latestExitCode !== undefined) {
+          exitBadge = '<span class="tui-badge tui-badge--red">EXIT ' + escapeHtml(g.latestExitCode) + '</span>';
+        }
+        return (
+          '<div class="portal-gate-cell">' +
+            '<div>' + pathText + '</div>' +
+            '<div class="portal-badge-row">' + existsBadge + authoredBadge + exitBadge + '</div>' +
+          '</div>'
+        );
+      }
+
+      function loadRunLog(detailsEl, route, runId, seq) {
+        if (!detailsEl || !route || !runId) return;
+        var state = detailsEl.getAttribute("data-log-state");
+        if (state === "loading" || state === "loaded") return;
+        detailsEl.setAttribute("data-log-state", "loading");
+        var logBox = detailsEl.querySelector("[data-run-log]");
+        if (logBox) {
+          logBox.innerHTML = '<div class="portal-empty">Loading redacted log snippet...</div>';
+        }
+        var url = "/api/runs?project=" + encodeURIComponent(route.project) + "&runId=" + encodeURIComponent(runId);
+        apiGetJson(url).then(function (res) {
+          if (seq !== activeRenderSeq) return;
+          if (res.status === 401) {
+            isAuthenticated = false;
+            clearAuthenticatedUi(false);
+            renderAuthGate(route, "Your session expired (HTTP 401). Sign in again to resume.");
+            return;
+          }
+          if (res.status === 403) {
+            renderAccessDenied(route);
+            return;
+          }
+          var targetBox = detailsEl.querySelector("[data-run-log]");
+          if (!targetBox) return;
+          if (res.status === 404 || !res.ok) {
+            detailsEl.setAttribute("data-log-state", res.status === 404 ? "loaded" : "error");
+            targetBox.innerHTML = '<div class="portal-empty"><em>Log output unavailable for this run.</em></div>';
+            return;
+          }
+          detailsEl.setAttribute("data-log-state", "loaded");
+          var snippet = res.data && res.data.run ? res.data.run.logSnippet : null;
+          if (snippet === null || snippet === undefined) {
+            targetBox.innerHTML = '<div class="portal-empty"><em>Log output unavailable for this run.</em></div>';
+            return;
+          }
+          targetBox.innerHTML = '<pre class="portal-log-pre"><code>' + escapeHtml(snippet) + '</code></pre>';
+        });
+      }
+
+      function bindRunLogHandlers(route, seq) {
+        if (!portalAppRoot || !route) return;
+        var runDisclosures = portalAppRoot.querySelectorAll("details.portal-run-details[data-run-id]");
+        runDisclosures.forEach(function (detailsEl) {
+          var runId = detailsEl.getAttribute("data-run-id");
+          if (!runId) return;
+          detailsEl.addEventListener("toggle", function () {
+            if (seq !== activeRenderSeq) return;
+            if (detailsEl.open) {
+              loadRunLog(detailsEl, route, runId, seq);
+            }
+          });
+          if (detailsEl.open) {
+            loadRunLog(detailsEl, route, runId, seq);
+          }
+        });
+      }
+
+      function renderInitiativeDetail(route, seq) {
         var encSlug = encodeURIComponent(route.project);
-        var bodyHtml =
-          '<div class="portal-empty">' +
-            '<strong>Initiative:</strong> <code>' + escapeHtml(route.initiative) + '</code>' +
-            (route.phase ? ' &bull; Phase: <code>' + escapeHtml(route.phase) + '</code>' : '') +
-            (route.run ? ' &bull; Run: <code>#' + escapeHtml(route.run) + '</code>' : '') +
-            '<div style="margin-top:0.65rem"><a href="/?project=' + escapeHtml(encSlug) + '&amp;view=initiatives&amp;stage=open" class="tui-btn tui-btn--cyan">Back to Initiatives</a></div>' +
-          '</div>';
-        setPortalContent(renderWorkspaceChrome(route, route.initiative, bodyHtml));
+        var encFeature = encodeURIComponent(route.initiative);
+        setPortalContent(
+          renderWorkspaceChrome(route, route.initiative, '<div class="portal-empty">Loading initiative detail...</div>')
+        );
+        apiGetJson("/api/plan/features/" + encFeature + "?project=" + encSlug).then(function (res) {
+          if (seq !== activeRenderSeq) return;
+          if (res.status === 401 || res.status === 403) {
+            checkApiErrors(route, [res]);
+            return;
+          }
+          if (res.status === 404) {
+            var notFoundHtml =
+              '<div class="portal-alert portal-alert--warn">' +
+                '<p><strong>Initiative not found (HTTP 404):</strong> <code>' + escapeHtml(route.initiative) + '</code> was not found in project <code>' + escapeHtml(route.project) + '</code>.</p>' +
+                '<div class="hero-cta-row">' +
+                  '<a href="/?project=' + escapeHtml(encSlug) + '&amp;view=initiatives&amp;stage=open" class="tui-btn tui-btn--cyan">Back to Initiatives</a>' +
+                  '<a href="/?view=portfolio" class="tui-btn">Return to Portfolio</a>' +
+                '</div>' +
+              '</div>';
+            setPortalContent(renderWorkspaceChrome(route, route.initiative, notFoundHtml));
+            return;
+          }
+          if (checkApiErrors(route, [res])) return;
+
+          var data = res.data || {};
+          var feature = data.feature || {};
+          var featureId = feature.id || route.initiative;
+          var featureName = feature.name || "";
+          var featureStatus = feature.status || "UNKNOWN";
+          var featureSp = feature.spTotal !== null && feature.spTotal !== undefined ? feature.spTotal : 0;
+          var phases = Array.isArray(data.phases) ? data.phases : [];
+          var commitments = Array.isArray(data.commitments) ? data.commitments : [];
+          var openPrs = Array.isArray(data.openPrs) ? data.openPrs : [];
+          var recentRuns = Array.isArray(data.recentRuns) ? data.recentRuns : [];
+
+          var prBadgesHtml = openPrs.length > 0
+            ? openPrs.map(function (pr) {
+                var validPrUrl = safeExternalUrl(pr.prUrl);
+                var prLabel = "PR #" + pr.prNumber + (pr.phaseId ? " (" + shortPhaseId(pr.phaseId) + ")" : "");
+                if (validPrUrl) {
+                  return '<a href="' + escapeHtml(validPrUrl) + '" target="_blank" rel="noopener noreferrer" class="tui-badge tui-badge--magenta">' + escapeHtml(prLabel) + '</a>';
+                }
+                return '<span class="tui-badge tui-badge--magenta">' + escapeHtml(prLabel) + '</span>';
+              }).join("")
+            : '<span class="portal-meta-chip">No open PRs</span>';
+
+          var headerHtml =
+            '<div class="portal-detail-header">' +
+              '<div class="portal-detail-header__top">' +
+                '<div>' +
+                  '<div class="portal-detail-header__title">' + escapeHtml(featureName || featureId) + '</div>' +
+                  '<div style="font-size:0.78rem;color:var(--sol-cyan)"><code>' + escapeHtml(featureId) + '</code></div>' +
+                '</div>' +
+                '<div class="portal-badge-row">' +
+                  '<span class="tui-badge ' + stageBadgeClass(featureStatus) + '">' + escapeHtml(featureStatus) + '</span>' +
+                  '<span class="tui-badge tui-badge--blue">' + escapeHtml(featureSp) + ' SP</span>' +
+                '</div>' +
+              '</div>' +
+              '<div class="portal-detail-header__meta">' +
+                '<span>Open PRs:</span>' +
+                '<div class="portal-badge-row">' + prBadgesHtml + '</div>' +
+              '</div>' +
+              '<div class="portal-detail-header__meta">' +
+                '<span>CLI:</span> <code>/gwrk status ' + escapeHtml(featureId) + '</code>' +
+                '<a href="/?project=' + escapeHtml(encSlug) + '&amp;view=initiatives&amp;stage=open" class="tui-btn">Back to Initiatives</a>' +
+              '</div>' +
+            '</div>';
+
+          var phasesHtml = "";
+          if (phases.length === 0) {
+            phasesHtml = '<div class="portal-empty">No phases recorded for this initiative.</div>';
+          } else {
+            phasesHtml = '<div class="portal-details-list">' + phases.map(function (ph) {
+              var tasks = Array.isArray(ph.tasks) ? ph.tasks : [];
+              var isHighlighted = matchesPhaseParam(ph.id, route.phase, featureId);
+              var isActive = ph.status === "IN_PROGRESS" || ph.status === "DEFINED";
+              var openAttr = (isHighlighted || isActive) ? " open" : "";
+              var highlightAttr = isHighlighted ? ' data-highlighted="true"' : "";
+              var spVal = ph.spEstimate !== null && ph.spEstimate !== undefined ? ph.spEstimate : 0;
+
+              var tasksBodyHtml = "";
+              if (tasks.length === 0) {
+                tasksBodyHtml = '<div class="portal-empty">No tasks recorded for this phase.</div>';
+              } else {
+                var taskRows = tasks.map(function (task) {
+                  var taskSp = task.sp !== null && task.sp !== undefined ? task.sp : 0;
+                  return (
+                    '<tr>' +
+                      '<td data-label="Task"><code>' + escapeHtml(task.id) + '</code></td>' +
+                      '<td data-label="Title">' + escapeHtml(task.title) + '</td>' +
+                      '<td data-label="Status"><span class="tui-badge ' + (task.status === "completed" ? "tui-badge--green" : (task.status === "in_progress" ? "tui-badge--magenta" : "tui-badge--gold")) + '">' + escapeHtml(task.status) + '</span></td>' +
+                      '<td data-label="SP">' + escapeHtml(taskSp) + '</td>' +
+                      '<td data-label="Gate (1:1)">' + renderTaskGateCell(task.gate) + '</td>' +
+                    '</tr>'
+                  );
+                }).join("");
+                tasksBodyHtml =
+                  '<div class="portal-table-wrap" tabindex="0" role="region" aria-label="Tasks and gates for ' + escapeHtml(shortPhaseId(ph.id)) + '">' +
+                    '<table class="portal-table">' +
+                      '<thead><tr><th>Task</th><th>Title</th><th>Status</th><th>SP</th><th>Gate (1:1)</th></tr></thead>' +
+                      '<tbody>' + taskRows + '</tbody>' +
+                    '</table>' +
+                  '</div>';
+              }
+
+              return (
+                '<details class="portal-details" data-phase-id="' + escapeHtml(ph.id) + '"' + openAttr + highlightAttr + '>' +
+                  '<summary class="portal-details__summary">' +
+                    '<code>' + escapeHtml(shortPhaseId(ph.id)) + '</code>' +
+                    '<strong>' + escapeHtml(ph.name) + '</strong>' +
+                    '<span class="tui-badge ' + stageBadgeClass(ph.status) + '">' + escapeHtml(ph.status) + '</span>' +
+                    '<span class="portal-meta-chip">' + escapeHtml(spVal) + ' SP</span>' +
+                    '<span class="portal-meta-chip">' + escapeHtml(tasks.length) + ' task(s)</span>' +
+                  '</summary>' +
+                  '<div class="portal-details__body">' + tasksBodyHtml + '</div>' +
+                '</details>'
+              );
+            }).join("") + '</div>';
+          }
+
+          var commitmentsHtml = "";
+          if (commitments.length === 0) {
+            commitmentsHtml = '<div class="portal-empty">No tracked commitments recorded for this initiative.</div>';
+          } else {
+            commitmentsHtml = '<ul class="portal-list">' + commitments.map(function (c) {
+              var existsBadge = c.exists
+                ? '<span class="tui-badge tui-badge--green">EXISTS</span>'
+                : '<span class="tui-badge tui-badge--red">MISSING</span>';
+              return (
+                '<li>' +
+                  '<span class="tui-badge tui-badge--blue">' + escapeHtml(c.kind) + '</span> ' +
+                  '<code>' + escapeHtml(c.path) + '</code> ' +
+                  existsBadge +
+                '</li>'
+              );
+            }).join("") + '</ul>';
+          }
+
+          var displayRuns = recentRuns.slice();
+          if (route.run) {
+            var hasTargetRun = displayRuns.some(function (r) {
+              return String(r.id) === String(route.run);
+            });
+            if (!hasTargetRun) {
+              displayRuns.unshift({
+                id: route.run,
+                phaseId: null,
+                agentBackend: null,
+                durationS: null,
+                exitCode: null,
+                gateResult: null,
+                reviewVerdict: null,
+                retryReason: null
+              });
+            }
+          }
+
+          var runsHtml = "";
+          if (displayRuns.length === 0) {
+            runsHtml = '<div class="portal-empty">No execution runs recorded for this initiative.</div>';
+          } else {
+            runsHtml = '<div class="portal-details-list">' + displayRuns.map(function (run) {
+              var runIdStr = String(run.id);
+              var isHighlightedRun = Boolean(route.run && String(route.run) === runIdStr);
+              var openAttr = isHighlightedRun ? " open" : "";
+              var highlightAttr = isHighlightedRun ? ' data-highlighted="true"' : "";
+              var durLabel = run.durationS !== null && run.durationS !== undefined ? String(run.durationS) + "s" : "-";
+              var exitBadge = run.exitCode === 0
+                ? '<span class="tui-badge tui-badge--green">EXIT 0</span>'
+                : (run.exitCode !== null && run.exitCode !== undefined
+                  ? '<span class="tui-badge tui-badge--red">EXIT ' + escapeHtml(run.exitCode) + '</span>'
+                  : '<span class="tui-badge tui-badge--gold">EXIT -</span>');
+              var gateBadge = run.gateResult === "PASS"
+                ? '<span class="tui-badge tui-badge--green">PASS</span>'
+                : (run.gateResult
+                  ? '<span class="tui-badge tui-badge--red">' + escapeHtml(run.gateResult) + '</span>'
+                  : '<span class="tui-badge tui-badge--gold">N/A</span>');
+              var reviewBadge = run.reviewVerdict === "GO"
+                ? '<span class="tui-badge tui-badge--green">GO</span>'
+                : (run.reviewVerdict
+                  ? '<span class="tui-badge tui-badge--orange">' + escapeHtml(run.reviewVerdict) + '</span>'
+                  : '<span class="tui-badge tui-badge--blue">N/A</span>');
+              var retryHtml = run.retryReason
+                ? '<div style="font-size:0.78rem;color:var(--sol-orange)">Retry reason: ' + escapeHtml(run.retryReason) + '</div>'
+                : "";
+              var initialLogText = isHighlightedRun
+                ? '<div class="portal-empty">Loading redacted log snippet...</div>'
+                : '<div class="portal-empty">Expand to load redacted log snippet.</div>';
+              return (
+                '<details class="portal-details portal-run-details" data-run-id="' + escapeHtml(runIdStr) + '"' + openAttr + highlightAttr + '>' +
+                  '<summary class="portal-details__summary">' +
+                    '<strong>#' + escapeHtml(runIdStr) + '</strong>' +
+                    '<span>' + escapeHtml(run.phaseId || "-") + '</span>' +
+                    '<span class="tui-badge tui-badge--cyan">' + escapeHtml(run.agentBackend || "-") + '</span>' +
+                    '<span class="portal-meta-chip">' + escapeHtml(durLabel) + '</span>' +
+                    exitBadge +
+                    gateBadge +
+                    reviewBadge +
+                  '</summary>' +
+                  '<div class="portal-details__body">' +
+                    retryHtml +
+                    '<div class="portal-run-log" data-run-log="' + escapeHtml(runIdStr) + '">' + initialLogText + '</div>' +
+                  '</div>' +
+                '</details>'
+              );
+            }).join("") + '</div>';
+          }
+
+          var bodyHtml =
+            '<div style="display:flex;flex-direction:column;gap:1.1rem">' +
+              headerHtml +
+              '<section class="portal-section" aria-labelledby="portal-phases-heading">' +
+                '<h3 id="portal-phases-heading" class="portal-section__heading" style="color:var(--sol-cyan)">PHASES, TASKS &amp; 1:1 GATES (AX-001 / AX-002 / AX-006)</h3>' +
+                phasesHtml +
+              '</section>' +
+              '<section class="portal-section" aria-labelledby="portal-commitments-heading">' +
+                '<h3 id="portal-commitments-heading" class="portal-section__heading" style="color:var(--sol-yellow)">TRACKED COMMITMENTS (AX-003)</h3>' +
+                commitmentsHtml +
+              '</section>' +
+              '<section class="portal-section" aria-labelledby="portal-runs-heading">' +
+                '<h3 id="portal-runs-heading" class="portal-section__heading" style="color:var(--flamingo-hot)">EXECUTION RUNS &amp; REDACTED LOGS</h3>' +
+                runsHtml +
+              '</section>' +
+            '</div>';
+
+          setPortalContent(renderWorkspaceChrome(route, featureId, bodyHtml));
+          bindRunLogHandlers(route, seq);
+        });
       }
 
       function renderQueryRoute(route) {
@@ -1521,7 +1967,7 @@ PORTAL_APP_JS = r"""
           return;
         }
         if (route.kind === "initiative") {
-          renderInitiativeStub(route);
+          renderInitiativeDetail(route, seq);
           return;
         }
         if (route.view === "overview") {
