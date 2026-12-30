@@ -73,6 +73,7 @@ export async function startSlackApp(deps: {
   routingService?: ProjectRoutingService;
   vcs?: VcsProjectPort;
   db?: Database.Database;
+  portalOrigin?: string;
   operationsStore?: Pick<OperationsStorePort, "getOperationsStatus"> &
     Partial<Pick<OperationsStorePort, "getHarvestCursor">>;
 }) {
@@ -106,6 +107,11 @@ export async function startSlackApp(deps: {
         (project) =>
           resolveSlackCheckout(project, deps.projectRoot) !== undefined,
       );
+    const portalOrigin =
+      deps.portalOrigin ??
+      deps.config.server.auth?.publicOrigin ??
+      process.env.GWRK_AUTH_PUBLIC_ORIGIN;
+
     const baseContext = {
       projectRoot: deps.projectRoot,
       buildServerUrl: `http://${deps.config.server.host}:${deps.config.server.port}`,
@@ -117,6 +123,7 @@ export async function startSlackApp(deps: {
       routingService,
       vcs,
       db: deps.db,
+      portalOrigin,
       operationsStore: deps.operationsStore,
     };
 
@@ -202,6 +209,8 @@ export async function startSlackApp(deps: {
       ...deps,
       registry,
       queueProjectId: baseContext.queueProjectId,
+      db: deps.db,
+      portalOrigin,
     });
 
     // Initialize presence poller
