@@ -16,41 +16,46 @@
           "id": "T001",
           "title": "Modify workflow-runtime.ts",
           "description": "MODIFY src/plugins/workflow-runtime.ts. Return direct Step 0b plain JSON objects when `type !== \"result\"` for FR-001 and TR-001. Tests: src/plugins/workflow-runtime.test.ts",
-          "status": "open",
+          "status": "completed",
           "gateScript": "pnpm build\npnpm exec vitest run src/plugins/workflow-runtime.test.ts src/domain/test-generation.test.ts src/plugins/test-generation-contract.test.ts src/domain/toolchain.test.ts src/engine/define-orchestrator.test.ts src/utils/node-test-gates.test.ts src/architecture.test.ts",
-          "sp": 1
+          "sp": 1,
+          "completedAt": "2026-12-30T10:52:55.168Z"
         },
         {
           "id": "T002",
           "title": "Modify test-generation.ts",
           "description": "MODIFY src/domain/test-generation.ts. Accept polyglot tests via `isPolyglotTestFile` and enforce `@phase N` tags plus skip wrappers plus dynamic imports for FR-002 and FR-004. Tests: src/domain/test-generation.test.ts",
-          "status": "open",
+          "status": "completed",
           "gateScript": "pnpm build\npnpm exec vitest run src/plugins/workflow-runtime.test.ts src/domain/test-generation.test.ts src/plugins/test-generation-contract.test.ts src/domain/toolchain.test.ts src/engine/define-orchestrator.test.ts src/utils/node-test-gates.test.ts src/architecture.test.ts",
-          "sp": 1
+          "sp": 1,
+          "completedAt": "2026-12-30T10:52:55.168Z"
         },
         {
           "id": "T003",
           "title": "Modify toolchain.ts",
           "description": "MODIFY src/domain/toolchain.ts. Add pure `getFormatCommand(profile, files)` resolver for FR-005 and TR-005. Tests: src/domain/toolchain.test.ts",
-          "status": "open",
+          "status": "completed",
           "gateScript": "pnpm build\npnpm exec vitest run src/plugins/workflow-runtime.test.ts src/domain/test-generation.test.ts src/plugins/test-generation-contract.test.ts src/domain/toolchain.test.ts src/engine/define-orchestrator.test.ts src/utils/node-test-gates.test.ts src/architecture.test.ts",
-          "sp": 1
+          "sp": 1,
+          "completedAt": "2026-12-30T10:52:55.168Z"
         },
         {
           "id": "T004",
           "title": "Modify PROMPT.md",
           "description": "MODIFY src/plugins/builtins/workflows/gwrk-define-tests/PROMPT.md. Require `@phase N` tags plus skip wrappers plus dynamic imports plus canonical phases for FR-003 and TR-003",
-          "status": "open",
+          "status": "completed",
           "gateScript": "pnpm build\npnpm exec vitest run src/plugins/workflow-runtime.test.ts src/domain/test-generation.test.ts src/plugins/test-generation-contract.test.ts src/domain/toolchain.test.ts src/engine/define-orchestrator.test.ts src/utils/node-test-gates.test.ts src/architecture.test.ts",
-          "sp": 1
+          "sp": 1,
+          "completedAt": "2026-12-30T10:52:55.168Z"
         },
         {
           "id": "T005",
           "title": "Modify define-orchestrator.ts",
           "description": "MODIFY src/engine/define-orchestrator.ts. Pass file existence to `validateTestGenerationIntents` and run profile formatter and lint exit gate before commit for FR-004 and FR-005. Tests: src/engine/define-orchestrator.test.ts",
-          "status": "open",
+          "status": "completed",
           "gateScript": "pnpm build\npnpm exec vitest run src/plugins/workflow-runtime.test.ts src/domain/test-generation.test.ts src/plugins/test-generation-contract.test.ts src/domain/toolchain.test.ts src/engine/define-orchestrator.test.ts src/utils/node-test-gates.test.ts src/architecture.test.ts",
-          "sp": 1
+          "sp": 1,
+          "completedAt": "2026-12-30T10:52:55.168Z"
         }
       ],
       "sp_estimate": 5,
