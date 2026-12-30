@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.6.0-beta.25](https://github.com/gforge-esc/gwrk/compare/cli-v1.6.0-beta.24...cli-v1.6.0-beta.25) (2026-12-30)
+
+
+### Features
+
+* add hosted portfolio, plan, decisions, and runs APIs with metadata-only privacy and RemoteServerClient ([cdece33](https://github.com/gforge-esc/gwrk/commit/cdece33bcd34cc10e1493cca3415bf1107501fcf))
+
 ## [1.6.0-beta.24](https://github.com/gforge-esc/gwrk/compare/cli-v1.6.0-beta.23...cli-v1.6.0-beta.24) (2026-12-29)
 
 
