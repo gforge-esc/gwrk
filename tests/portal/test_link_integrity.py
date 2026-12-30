@@ -46,5 +46,64 @@ class GuideLinks(unittest.TestCase):
         portal.validate_portal_links('<article data-guide-panel="index"><a href="#guide-index/setup">Setup</a><i id="setup"></i></article>')
 
 
+class PortalQueryLinks(unittest.TestCase):
+    """FR-008 / US-005 / TR-011: Validate OAuth-safe root query-parameter deep links."""
+
+    def test_root_query_deep_links_pass(self):
+        html = (
+            '<nav>'
+            '<a href="/?view=portfolio">Portfolio</a>'
+            '<a href="?view=portfolio">Portfolio Relative</a>'
+            '<a href="/?project=gwrk&amp;view=overview">Overview</a>'
+            '<a href="/?project=gwrk&amp;view=initiatives&amp;stage=open">Open Initiatives</a>'
+            '<a href="?project=gwrk&amp;view=plan">Build Plan</a>'
+            '<a href="/?project=gwrk&amp;view=decisions&amp;status=Proposed">Proposed ADRs</a>'
+            '<a href="?project=gwrk&amp;view=signals">Signals</a>'
+            '<a href="/?project=gwrk&amp;initiative=058-portfolio-portal-ui-and-slack-deep-links&amp;phase=phase-03&amp;run=14552">Initiative Detail</a>'
+            '</nav>'
+        )
+        portal.validate_portal_links(html)
+
+    def test_portfolio_anchor_oauth_and_external_links_pass(self):
+        html = (
+            '<a href="#portfolio">Portfolio</a>'
+            '<a href="/oauth2/start">Sign in</a>'
+            '<a href="https://github.com/gforge-esc/gwrk">GitHub</a>'
+        )
+        portal.validate_portal_links(html)
+
+    def test_unknown_query_key_on_root_link_fails(self):
+        for bad_href in (
+            '/?view=portfolio&amp;token=secret',
+            '?evil=1',
+            '/?project=gwrk&amp;apiKey=raw-secret',
+        ):
+            with self.subTest(href=bad_href):
+                with self.assertRaises(RuntimeError):
+                    portal.validate_portal_links(f'<a href="{bad_href}">Bad Query</a>')
+
+    def test_root_query_link_with_fragment_fails(self):
+        for bad_href in (
+            '/?view=portfolio#section',
+            '?project=gwrk&amp;view=overview#home',
+        ):
+            with self.subTest(href=bad_href):
+                with self.assertRaises(RuntimeError):
+                    portal.validate_portal_links(f'<a href="{bad_href}">Bad Fragment</a>')
+
+    def test_unserved_path_with_query_fails(self):
+        with self.assertRaisesRegex(RuntimeError, "Unserved internal link"):
+            portal.validate_portal_links('<a href="/missing?view=portfolio">Bad Path</a>')
+
+    def test_relative_html_href_with_query_fails(self):
+        for bad_href in (
+            'guide.html?view=portfolio',
+            '/docs/index.html',
+        ):
+            with self.subTest(href=bad_href):
+                with self.assertRaisesRegex(RuntimeError, "Unmapped guide reference"):
+                    portal.validate_portal_links(f'<a href="{bad_href}">Bad HTML</a>')
+
+
 if __name__ == '__main__':
     unittest.main()

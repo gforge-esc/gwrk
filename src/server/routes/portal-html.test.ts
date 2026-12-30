@@ -7,6 +7,14 @@ import path from "node:path";
 import vm from "node:vm";
 import { describe, expect, it } from "vitest";
 import { parse as parseYaml } from "yaml";
+import {
+  DecisionsResponseSchema,
+  PlanFeaturesResponseSchema,
+  PlanVerifyResponseSchema,
+  PlanWavesResponseSchema,
+  ProjectsResponseSchema,
+  RunsListResponseSchema,
+} from "../../domain/plan-api.js";
 import { LOGIN_ENTRY } from "./portal-html.js";
 
 type Listener = (event: FakeEvent) => void;
@@ -822,5 +830,2019 @@ describe("generated portal HTML API wire-contract integrity (LOGIN_ENTRY)", () =
     );
     expect(LOGIN_ENTRY).not.toContain("/var/lib/gwrk/operator-keys/");
     expect(LOGIN_ENTRY).not.toContain("Cookie: __Host-gwrk_session");
+  });
+});
+
+/* =========================================================================
+ * Phase 3 (FR-008 / FR-009 / US-005 / US-006 / TR-008 / TR-009):
+ * Full HTML-tree DOM harness parsing LOGIN_ENTRY inside Node vm
+ * ========================================================================= */
+
+const VOID_HTML_TAGS = new Set([
+  "area",
+  "base",
+  "br",
+  "col",
+  "embed",
+  "hr",
+  "img",
+  "input",
+  "link",
+  "meta",
+  "param",
+  "source",
+  "track",
+  "wbr",
+]);
+
+const RAW_TEXT_HTML_TAGS = new Set(["script", "style"]);
+
+function decodeHtmlEntities(input: string): string {
+  return input
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;|&#x27;|&apos;/gi, "'")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&amp;/g, "&");
+}
+
+function encodeHtmlText(input: string): string {
+  return input
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;");
+}
+
+function encodeHtmlAttr(input: string): string {
+  return encodeHtmlText(input).replace(/"/g, "&quot;");
+}
+
+interface DomEvent {
+  type: string;
+  key?: string;
+  button?: number;
+  ctrlKey?: boolean;
+  metaKey?: boolean;
+  shiftKey?: boolean;
+  altKey?: boolean;
+  target: DomNode;
+  currentTarget: DomNode | null;
+  defaultPrevented: boolean;
+  propagationStopped: boolean;
+  preventDefault(): void;
+  stopPropagation(): void;
+}
+
+type DomListener = (event: DomEvent) => void;
+
+class DomNode {
+  readonly nodeType: number;
+  parentNode: DomElement | null = null;
+
+  constructor(nodeType: number) {
+    this.nodeType = nodeType;
+  }
+
+  get parentElement(): DomElement | null {
+    return this.parentNode && this.parentNode.nodeType === 1
+      ? this.parentNode
+      : null;
+  }
+}
+
+class DomText extends DomNode {
+  data: string;
+
+  constructor(data: string) {
+    super(3);
+    this.data = data;
+  }
+
+  get textContent(): string {
+    return this.data;
+  }
+
+  set textContent(value: string) {
+    this.data = String(value ?? "");
+  }
+}
+
+class DomElement extends DomNode {
+  readonly tagName: string;
+  readonly nodeName: string;
+  childNodes: DomNode[] = [];
+  attributes = new Map<string, string>();
+  style: Record<string, string> = {};
+  listeners = new Map<string, DomListener[]>();
+  onclick: ((ev: DomEvent) => void) | null = null;
+  focused = false;
+  private _value: string | null = null;
+
+  constructor(tagName: string, nodeType = 1) {
+    super(nodeType);
+    this.tagName = tagName.toUpperCase();
+    this.nodeName = this.tagName;
+  }
+
+  get children(): DomElement[] {
+    return this.childNodes.filter(
+      (n): n is DomElement => n instanceof DomElement,
+    );
+  }
+
+  get firstChild(): DomNode | null {
+    return this.childNodes[0] ?? null;
+  }
+
+  get lastChild(): DomNode | null {
+    return this.childNodes[this.childNodes.length - 1] ?? null;
+  }
+
+  get firstElementChild(): DomElement | null {
+    return this.children[0] ?? null;
+  }
+
+  get lastElementChild(): DomElement | null {
+    const kids = this.children;
+    return kids[kids.length - 1] ?? null;
+  }
+
+  get id(): string {
+    return this.attributes.get("id") ?? "";
+  }
+
+  set id(value: string) {
+    this.setAttribute("id", value);
+  }
+
+  get className(): string {
+    return this.attributes.get("class") ?? "";
+  }
+
+  set className(value: string) {
+    this.setAttribute("class", value);
+  }
+
+  get classList() {
+    const getTokens = () =>
+      this.className
+        .split(/\s+/)
+        .map((s) => s.trim())
+        .filter(Boolean);
+    const setTokens = (tokens: string[]) => {
+      this.setAttribute("class", tokens.join(" "));
+    };
+    return {
+      add: (...classes: string[]) => {
+        const set = new Set(getTokens());
+        for (const cls of classes) {
+          if (cls) set.add(cls);
+        }
+        setTokens([...set]);
+      },
+      remove: (...classes: string[]) => {
+        const removeSet = new Set(classes);
+        setTokens(getTokens().filter((t) => !removeSet.has(t)));
+      },
+      contains: (cls: string) => getTokens().includes(cls),
+      toggle: (cls: string, force?: boolean) => {
+        const has = getTokens().includes(cls);
+        const shouldHave = force ?? !has;
+        if (shouldHave && !has) {
+          setTokens([...getTokens(), cls]);
+        } else if (!shouldHave && has) {
+          setTokens(getTokens().filter((t) => t !== cls));
+        }
+        return shouldHave;
+      },
+    };
+  }
+
+  get dataset(): Record<string, string | undefined> {
+    return new Proxy({} as Record<string, string | undefined>, {
+      get: (_target, prop: string) => {
+        const attr = `data-${prop.replace(/[A-Z]/g, (m) => `-${m.toLowerCase()}`)}`;
+        return this.attributes.get(attr);
+      },
+      set: (_target, prop: string, val: string) => {
+        const attr = `data-${prop.replace(/[A-Z]/g, (m) => `-${m.toLowerCase()}`)}`;
+        this.setAttribute(attr, String(val));
+        return true;
+      },
+    });
+  }
+
+  get href(): string {
+    return this.attributes.get("href") ?? "";
+  }
+
+  set href(value: string) {
+    this.setAttribute("href", value);
+  }
+
+  get type(): string {
+    return this.attributes.get("type") ?? "";
+  }
+
+  set type(value: string) {
+    this.setAttribute("type", value);
+  }
+
+  get name(): string {
+    return this.attributes.get("name") ?? "";
+  }
+
+  set name(value: string) {
+    this.setAttribute("name", value);
+  }
+
+  get content(): string {
+    return this.attributes.get("content") ?? "";
+  }
+
+  set content(value: string) {
+    this.setAttribute("content", value);
+  }
+
+  get disabled(): boolean {
+    return this.attributes.has("disabled");
+  }
+
+  set disabled(value: boolean) {
+    if (value) {
+      this.attributes.set("disabled", "");
+    } else {
+      this.attributes.delete("disabled");
+    }
+  }
+
+  get open(): boolean {
+    return this.attributes.has("open");
+  }
+
+  set open(value: boolean) {
+    if (value) {
+      this.attributes.set("open", "");
+    } else {
+      this.attributes.delete("open");
+    }
+  }
+
+  get hidden(): boolean {
+    return this.attributes.has("hidden");
+  }
+
+  set hidden(value: boolean) {
+    if (value) {
+      this.attributes.set("hidden", "");
+    } else {
+      this.attributes.delete("hidden");
+    }
+  }
+
+  get value(): string {
+    if (this._value !== null) return this._value;
+    return this.attributes.get("value") ?? "";
+  }
+
+  set value(val: string) {
+    this._value = String(val ?? "");
+  }
+
+  get textContent(): string {
+    return this.childNodes
+      .map((child) =>
+        child instanceof DomText
+          ? child.data
+          : child instanceof DomElement
+            ? child.textContent
+            : "",
+      )
+      .join("");
+  }
+
+  set textContent(value: string) {
+    this.childNodes = [];
+    const str = String(value ?? "");
+    if (str.length > 0) {
+      this.appendChild(new DomText(str));
+    }
+  }
+
+  get innerText(): string {
+    return this.textContent;
+  }
+
+  set innerText(value: string) {
+    this.textContent = value;
+  }
+
+  get innerHTML(): string {
+    return this.childNodes.map((child) => serializeDomNode(child)).join("");
+  }
+
+  set innerHTML(html: string) {
+    this.childNodes = [];
+    const parsed = parseHtmlNodes(String(html ?? ""));
+    for (const child of parsed) {
+      this.appendChild(child);
+    }
+  }
+
+  getAttribute(name: string): string | null {
+    const key = name.toLowerCase();
+    return this.attributes.has(key) ? (this.attributes.get(key) ?? "") : null;
+  }
+
+  setAttribute(name: string, value: string): void {
+    const key = name.toLowerCase();
+    const str = String(value);
+    this.attributes.set(key, str);
+    if (key === "style") {
+      for (const decl of str.split(";")) {
+        const colonIdx = decl.indexOf(":");
+        if (colonIdx === -1) continue;
+        const prop = decl
+          .slice(0, colonIdx)
+          .trim()
+          .replace(/-([a-z])/g, (_, ch: string) => ch.toUpperCase());
+        const val = decl.slice(colonIdx + 1).trim();
+        if (prop) this.style[prop] = val;
+      }
+    }
+  }
+
+  removeAttribute(name: string): void {
+    this.attributes.delete(name.toLowerCase());
+  }
+
+  hasAttribute(name: string): boolean {
+    return this.attributes.has(name.toLowerCase());
+  }
+
+  appendChild<T extends DomNode>(node: T): T {
+    if (node instanceof DomElement && node.nodeType === 11) {
+      const moving = [...node.childNodes];
+      node.childNodes = [];
+      for (const child of moving) {
+        this.appendChild(child);
+      }
+      return node;
+    }
+    if (node.parentNode) {
+      node.parentNode.removeChild(node);
+    }
+    node.parentNode = this;
+    this.childNodes.push(node);
+    return node;
+  }
+
+  removeChild<T extends DomNode>(node: T): T {
+    const idx = this.childNodes.indexOf(node);
+    if (idx !== -1) {
+      this.childNodes.splice(idx, 1);
+      node.parentNode = null;
+    }
+    return node;
+  }
+
+  insertBefore<T extends DomNode>(node: T, refNode: DomNode | null): T {
+    if (!refNode) return this.appendChild(node);
+    const idx = this.childNodes.indexOf(refNode);
+    if (idx === -1) return this.appendChild(node);
+    if (node.parentNode) node.parentNode.removeChild(node);
+    node.parentNode = this;
+    this.childNodes.splice(idx, 0, node);
+    return node;
+  }
+
+  replaceChildren(...nodes: Array<DomNode | string>): void {
+    this.childNodes = [];
+    for (const item of nodes) {
+      if (typeof item === "string") {
+        this.appendChild(new DomText(item));
+      } else {
+        this.appendChild(item);
+      }
+    }
+  }
+
+  addEventListener(type: string, listener: DomListener): void {
+    const list = this.listeners.get(type) ?? [];
+    list.push(listener);
+    this.listeners.set(type, list);
+  }
+
+  removeEventListener(type: string, listener: DomListener): void {
+    const list = this.listeners.get(type);
+    if (!list) return;
+    const idx = list.indexOf(listener);
+    if (idx !== -1) list.splice(idx, 1);
+  }
+
+  matches(selector: string): boolean {
+    return matchesSelectorList(this, selector);
+  }
+
+  closest(selector: string): DomElement | null {
+    let cur: DomElement | null = this;
+    while (cur && cur.nodeType === 1) {
+      if (matchesSelectorList(cur, selector)) return cur;
+      cur = cur.parentElement;
+    }
+    return null;
+  }
+
+  querySelector(selector: string): DomElement | null {
+    return this.querySelectorAll(selector)[0] ?? null;
+  }
+
+  querySelectorAll(selector: string): DomElement[] {
+    const results: DomElement[] = [];
+    const visit = (node: DomElement) => {
+      for (const child of node.children) {
+        if (matchesSelectorList(child, selector)) {
+          results.push(child);
+        }
+        visit(child);
+      }
+    };
+    visit(this);
+    return results;
+  }
+
+  focus(): void {
+    this.focused = true;
+  }
+
+  scrollIntoView(): void {}
+
+  dispatchEvent(ev: Partial<DomEvent> & { type: string }): DomEvent {
+    const event: DomEvent = {
+      type: ev.type,
+      key: ev.key,
+      button: ev.button ?? 0,
+      ctrlKey: ev.ctrlKey ?? false,
+      metaKey: ev.metaKey ?? false,
+      shiftKey: ev.shiftKey ?? false,
+      altKey: ev.altKey ?? false,
+      target: ev.target ?? this,
+      currentTarget: this,
+      defaultPrevented: false,
+      propagationStopped: false,
+      preventDefault() {
+        this.defaultPrevented = true;
+      },
+      stopPropagation() {
+        this.propagationStopped = true;
+      },
+    };
+    let cur: DomElement | null = this;
+    while (cur) {
+      event.currentTarget = cur;
+      if (event.type === "click" && typeof cur.onclick === "function") {
+        cur.onclick(event);
+      }
+      for (const listener of [...(cur.listeners.get(event.type) ?? [])]) {
+        listener(event);
+      }
+      if (event.propagationStopped) break;
+      cur = cur.parentNode;
+    }
+    return event;
+  }
+
+  click(): DomEvent {
+    if (this.disabled) {
+      return {
+        type: "click",
+        target: this,
+        currentTarget: this,
+        defaultPrevented: false,
+        propagationStopped: false,
+        preventDefault() {
+          this.defaultPrevented = true;
+        },
+        stopPropagation() {
+          this.propagationStopped = true;
+        },
+      };
+    }
+    return this.dispatchEvent({ type: "click", button: 0 });
+  }
+}
+
+function serializeDomNode(node: DomNode): string {
+  if (node instanceof DomText) {
+    return encodeHtmlText(node.data);
+  }
+  if (node instanceof DomElement) {
+    const tag = node.tagName.toLowerCase();
+    const attrs = [...node.attributes.entries()]
+      .map(([k, v]) => (v === "" ? ` ${k}` : ` ${k}="${encodeHtmlAttr(v)}"`))
+      .join("");
+    if (VOID_HTML_TAGS.has(tag)) {
+      return `<${tag}${attrs}>`;
+    }
+    const inner = node.childNodes.map((c) => serializeDomNode(c)).join("");
+    return `<${tag}${attrs}>${inner}</${tag}>`;
+  }
+  return "";
+}
+
+function parseHtmlNodes(html: string): DomNode[] {
+  const root = new DomElement("#fragment", 11);
+  const stack: DomElement[] = [root];
+  let i = 0;
+  const len = html.length;
+
+  while (i < len) {
+    const lt = html.indexOf("<", i);
+    if (lt === -1) {
+      stack[stack.length - 1].appendChild(
+        new DomText(decodeHtmlEntities(html.slice(i))),
+      );
+      break;
+    }
+    if (lt > i) {
+      stack[stack.length - 1].appendChild(
+        new DomText(decodeHtmlEntities(html.slice(i, lt))),
+      );
+      i = lt;
+    }
+
+    if (html.startsWith("<!--", i)) {
+      const endComment = html.indexOf("-->", i + 4);
+      i = endComment === -1 ? len : endComment + 3;
+      continue;
+    }
+
+    if (html.startsWith("<!", i) || html.startsWith("<?", i)) {
+      const endDecl = html.indexOf(">", i + 2);
+      i = endDecl === -1 ? len : endDecl + 1;
+      continue;
+    }
+
+    if (html.startsWith("</", i)) {
+      const endClose = html.indexOf(">", i + 2);
+      const closeTag = html
+        .slice(i + 2, endClose === -1 ? len : endClose)
+        .trim()
+        .toLowerCase();
+      for (let s = stack.length - 1; s >= 1; s--) {
+        if (stack[s].tagName.toLowerCase() === closeTag) {
+          stack.length = s;
+          break;
+        }
+      }
+      i = endClose === -1 ? len : endClose + 1;
+      continue;
+    }
+
+    const tagMatch = html.slice(i + 1).match(/^[a-zA-Z][a-zA-Z0-9:-]*/);
+    if (!tagMatch) {
+      stack[stack.length - 1].appendChild(new DomText("<"));
+      i += 1;
+      continue;
+    }
+
+    const tagLower = tagMatch[0].toLowerCase();
+    const el = new DomElement(tagLower);
+    let cursor = i + 1 + tagMatch[0].length;
+    let selfClosing = false;
+
+    while (cursor < len) {
+      while (cursor < len && /\s/.test(html[cursor])) cursor += 1;
+      if (cursor >= len) break;
+      if (html.startsWith("/>", cursor)) {
+        selfClosing = true;
+        cursor += 2;
+        break;
+      }
+      if (html[cursor] === ">") {
+        cursor += 1;
+        break;
+      }
+      const attrMatch = html.slice(cursor).match(/^[^\s=/>"']+/);
+      if (!attrMatch) {
+        cursor += 1;
+        continue;
+      }
+      const attrName = attrMatch[0].toLowerCase();
+      cursor += attrName.length;
+      while (cursor < len && /\s/.test(html[cursor])) cursor += 1;
+      let attrValue = "";
+      if (html[cursor] === "=") {
+        cursor += 1;
+        while (cursor < len && /\s/.test(html[cursor])) cursor += 1;
+        const quote = html[cursor];
+        if (quote === '"' || quote === "'") {
+          cursor += 1;
+          const endQuote = html.indexOf(quote, cursor);
+          if (endQuote === -1) {
+            attrValue = decodeHtmlEntities(html.slice(cursor));
+            cursor = len;
+          } else {
+            attrValue = decodeHtmlEntities(html.slice(cursor, endQuote));
+            cursor = endQuote + 1;
+          }
+        } else {
+          const valMatch = html.slice(cursor).match(/^[^\s>]+/);
+          if (valMatch) {
+            const rawVal = valMatch[0].endsWith("/")
+              ? valMatch[0].slice(0, -1)
+              : valMatch[0];
+            attrValue = decodeHtmlEntities(rawVal);
+            cursor += rawVal.length;
+          }
+        }
+      }
+      el.setAttribute(attrName, attrValue);
+    }
+
+    stack[stack.length - 1].appendChild(el);
+    i = cursor;
+
+    if (RAW_TEXT_HTML_TAGS.has(tagLower) && !selfClosing) {
+      const closePattern = new RegExp(`<\\/${tagLower}\\s*>`, "i");
+      const rest = html.slice(i);
+      const closeMatch = closePattern.exec(rest);
+      if (closeMatch) {
+        const rawBody = rest.slice(0, closeMatch.index);
+        if (rawBody.length > 0) {
+          el.appendChild(new DomText(rawBody));
+        }
+        i += closeMatch.index + closeMatch[0].length;
+      } else {
+        i = len;
+      }
+    } else if (!selfClosing && !VOID_HTML_TAGS.has(tagLower)) {
+      stack.push(el);
+    }
+  }
+
+  return root.childNodes;
+}
+
+function matchesCompoundSelector(el: DomElement, compound: string): boolean {
+  const trimmed = compound.trim();
+  if (!trimmed || trimmed === "*") return true;
+  let rest = trimmed;
+
+  const tagMatch = rest.match(/^[a-zA-Z][a-zA-Z0-9-]*/);
+  if (tagMatch) {
+    if (el.tagName.toLowerCase() !== tagMatch[0].toLowerCase()) return false;
+    rest = rest.slice(tagMatch[0].length);
+  }
+
+  while (rest.length > 0) {
+    if (rest.startsWith("#")) {
+      const m = rest.match(/^#([a-zA-Z0-9_-]+)/);
+      if (!m || el.id !== m[1]) return false;
+      rest = rest.slice(m[0].length);
+    } else if (rest.startsWith(".")) {
+      const m = rest.match(/^\.([a-zA-Z0-9_-]+)/);
+      if (!m || !el.classList.contains(m[1])) return false;
+      rest = rest.slice(m[0].length);
+    } else if (rest.startsWith("[")) {
+      const m = rest.match(
+        /^\[([a-zA-Z0-9_:-]+)(?:([~^$*]?=)(?:"([^"]*)"|'([^']*)'|([^\]]*)))?\]/,
+      );
+      if (!m) return false;
+      const attrName = m[1].toLowerCase();
+      const op = m[2];
+      const expected = m[3] ?? m[4] ?? m[5] ?? "";
+      if (!el.hasAttribute(attrName)) return false;
+      if (op) {
+        const actual = el.getAttribute(attrName) ?? "";
+        if (op === "=" && actual !== expected) return false;
+        if (op === "^=" && !actual.startsWith(expected)) return false;
+        if (op === "$=" && !actual.endsWith(expected)) return false;
+        if (op === "*=" && !actual.includes(expected)) return false;
+      }
+      rest = rest.slice(m[0].length);
+    } else {
+      return false;
+    }
+  }
+  return true;
+}
+
+function matchesComplexSelector(el: DomElement, selector: string): boolean {
+  const tokens = selector
+    .trim()
+    .replace(/\s*>\s*/g, " > ")
+    .split(/\s+/)
+    .filter(Boolean);
+  if (tokens.length === 0) return false;
+  if (!matchesCompoundSelector(el, tokens[tokens.length - 1])) return false;
+
+  let idx = tokens.length - 2;
+  let cur: DomElement | null = el;
+
+  while (idx >= 0) {
+    if (tokens[idx] === ">") {
+      idx -= 1;
+      if (idx < 0) return false;
+      cur = cur?.parentElement ?? null;
+      if (!cur || !matchesCompoundSelector(cur, tokens[idx])) return false;
+      idx -= 1;
+    } else {
+      const targetSel = tokens[idx];
+      let ancestor = cur?.parentElement ?? null;
+      let matched = false;
+      while (ancestor) {
+        if (matchesCompoundSelector(ancestor, targetSel)) {
+          cur = ancestor;
+          matched = true;
+          break;
+        }
+        ancestor = ancestor.parentElement;
+      }
+      if (!matched) return false;
+      idx -= 1;
+    }
+  }
+  return true;
+}
+
+function matchesSelectorList(el: DomElement, selectorList: string): boolean {
+  return selectorList
+    .split(",")
+    .some((part) => matchesComplexSelector(el, part));
+}
+
+interface MountPortalDomOptions {
+  initialUrl?: string;
+  initialSessionStorage?: Record<string, string>;
+  sessionStorageMode?: "memory" | "throwing" | "undefined";
+  fetchHandler: FetchHandler;
+}
+
+function mountPortalDom(opts: MountPortalDomOptions) {
+  const docRoot = new DomElement("#document", 9);
+  for (const node of parseHtmlNodes(LOGIN_ENTRY)) {
+    docRoot.appendChild(node);
+  }
+
+  const fetchCalls: FetchCall[] = [];
+  const historyCalls: Array<{
+    method: "pushState" | "replaceState";
+    url: string;
+  }> = [];
+  const unhandledRejections: unknown[] = [];
+  const onUnhandled = (reason: unknown) => {
+    unhandledRejections.push(reason);
+  };
+  process.on("unhandledRejection", onUnhandled);
+
+  const parsedInitial = new URL(opts.initialUrl ?? "https://gwrk.gforge.ai/");
+  const locationObj = {
+    origin: parsedInitial.origin,
+    protocol: parsedInitial.protocol,
+    host: parsedInitial.host,
+    hostname: parsedInitial.hostname,
+    port: parsedInitial.port,
+    pathname: parsedInitial.pathname,
+    search: parsedInitial.search,
+    hash: parsedInitial.hash,
+    href: parsedInitial.href,
+  };
+
+  const updateLocation = (rawUrl: string) => {
+    const next = new URL(rawUrl, locationObj.href);
+    locationObj.origin = next.origin;
+    locationObj.protocol = next.protocol;
+    locationObj.host = next.host;
+    locationObj.hostname = next.hostname;
+    locationObj.port = next.port;
+    locationObj.pathname = next.pathname;
+    locationObj.search = next.search;
+    locationObj.hash = next.hash;
+    locationObj.href = next.href;
+  };
+
+  const historyObj = {
+    pushState: (_s: unknown, _t: string, url?: string | URL | null) => {
+      if (url !== undefined && url !== null) {
+        const str = String(url);
+        historyCalls.push({ method: "pushState", url: str });
+        updateLocation(str);
+      }
+    },
+    replaceState: (_s: unknown, _t: string, url?: string | URL | null) => {
+      if (url !== undefined && url !== null) {
+        const str = String(url);
+        historyCalls.push({ method: "replaceState", url: str });
+        updateLocation(str);
+      }
+    },
+  };
+
+  const sessionMap = new Map<string, string>(
+    Object.entries(opts.initialSessionStorage ?? {}),
+  );
+  const sessionStorageObj =
+    opts.sessionStorageMode === "undefined"
+      ? undefined
+      : opts.sessionStorageMode === "throwing"
+        ? {
+            getItem: () => {
+              throw new Error("SecurityError: sessionStorage unavailable");
+            },
+            setItem: () => {
+              throw new Error("SecurityError: sessionStorage unavailable");
+            },
+            removeItem: () => {
+              throw new Error("SecurityError: sessionStorage unavailable");
+            },
+            clear: () => {
+              throw new Error("SecurityError: sessionStorage unavailable");
+            },
+          }
+        : {
+            getItem: (key: string) => sessionMap.get(key) ?? null,
+            setItem: (key: string, value: string) => {
+              sessionMap.set(key, String(value));
+            },
+            removeItem: (key: string) => {
+              sessionMap.delete(key);
+            },
+            clear: () => {
+              sessionMap.clear();
+            },
+            get length() {
+              return sessionMap.size;
+            },
+          };
+
+  const localMap = new Map<string, string>();
+  const localStorageObj = {
+    getItem: (key: string) => localMap.get(key) ?? null,
+    setItem: (key: string, value: string) => {
+      localMap.set(key, String(value));
+    },
+    removeItem: (key: string) => {
+      localMap.delete(key);
+    },
+  };
+
+  const windowListeners = new Map<string, DomListener[]>();
+  const clipboardWrites: string[] = [];
+  const navigatorObj = {
+    clipboard: {
+      writeText: async (text: string) => {
+        clipboardWrites.push(text);
+      },
+    },
+  };
+
+  const documentObj = {
+    body: docRoot.querySelector("body") ?? docRoot,
+    head: docRoot.querySelector("head") ?? docRoot,
+    documentElement: docRoot.querySelector("html") ?? docRoot,
+    getElementById: (id: string) => {
+      const visit = (node: DomElement): DomElement | null => {
+        for (const child of node.children) {
+          if (child.id === id) return child;
+          const found = visit(child);
+          if (found) return found;
+        }
+        return null;
+      };
+      return visit(docRoot);
+    },
+    querySelector: (selector: string) => docRoot.querySelector(selector),
+    querySelectorAll: (selector: string) => docRoot.querySelectorAll(selector),
+    createElement: (tag: string) => new DomElement(tag),
+    createTextNode: (data: string) => new DomText(data),
+    createDocumentFragment: () => new DomElement("#fragment", 11),
+    addEventListener: (type: string, listener: DomListener) => {
+      docRoot.addEventListener(type, listener);
+    },
+    removeEventListener: (type: string, listener: DomListener) => {
+      docRoot.removeEventListener(type, listener);
+    },
+  };
+
+  const windowObj: Record<string, unknown> = {
+    location: locationObj,
+    history: historyObj,
+    sessionStorage: sessionStorageObj,
+    localStorage: localStorageObj,
+    document: documentObj,
+    navigator: navigatorObj,
+    URL,
+    URLSearchParams,
+    encodeURIComponent,
+    decodeURIComponent,
+    matchMedia: () => ({ matches: false, addEventListener: () => {} }),
+    scrollTo: () => {},
+    addEventListener: (type: string, listener: DomListener) => {
+      const list = windowListeners.get(type) ?? [];
+      list.push(listener);
+      windowListeners.set(type, list);
+    },
+    removeEventListener: (type: string, listener: DomListener) => {
+      const list = windowListeners.get(type);
+      if (!list) return;
+      const idx = list.indexOf(listener);
+      if (idx !== -1) list.splice(idx, 1);
+    },
+  };
+
+  const fetchFn = (url: string, init?: RequestInit) => {
+    fetchCalls.push({ url, init });
+    return opts.fetchHandler(url, init);
+  };
+  windowObj.fetch = fetchFn;
+
+  const context = vm.createContext({
+    window: windowObj,
+    document: documentObj,
+    location: locationObj,
+    history: historyObj,
+    sessionStorage: sessionStorageObj,
+    localStorage: localStorageObj,
+    navigator: navigatorObj,
+    fetch: fetchFn,
+    URL,
+    URLSearchParams,
+    encodeURIComponent,
+    decodeURIComponent,
+    JSON,
+    Promise,
+    Error,
+    RegExp,
+    Date,
+    Array,
+    Object,
+    Map,
+    Set,
+    Math,
+    Number,
+    String,
+    Boolean,
+    parseInt,
+    parseFloat,
+    isNaN,
+    setTimeout,
+    clearTimeout,
+  });
+
+  const scriptSource = extractMainScript(LOGIN_ENTRY);
+  vm.runInContext(scriptSource, context);
+
+  return {
+    document: documentObj,
+    docRoot,
+    window: windowObj,
+    location: locationObj,
+    historyCalls,
+    sessionMap,
+    fetchCalls,
+    clipboardWrites,
+    unhandledRejections,
+    activePanel: () =>
+      documentObj.querySelector('[data-view-panel][data-active="true"]'),
+    cleanup: () => {
+      process.off("unhandledRejection", onUnhandled);
+    },
+  };
+}
+
+function hasQueryLink(
+  root: DomElement,
+  expectedParams: Record<string, string>,
+): boolean {
+  const anchors = root.querySelectorAll("a");
+  return anchors.some((a) => {
+    const href = a.getAttribute("href") ?? "";
+    if (!href || href.startsWith("#") || href.startsWith("http")) return false;
+    let parsed: URL;
+    try {
+      parsed = new URL(href, "https://gwrk.gforge.ai");
+    } catch {
+      return false;
+    }
+    if (parsed.pathname !== "/") return false;
+    return Object.entries(expectedParams).every(
+      ([k, v]) => parsed.searchParams.get(k) === v,
+    );
+  });
+}
+
+function buildFeature057Mocks() {
+  const projectsPayload = ProjectsResponseSchema.parse({
+    projects: [
+      {
+        projectId: "proj-gwrk",
+        slug: "gwrk",
+        name: "gwrk Core",
+        repoSlug: "gforge-esc/gwrk",
+        trunkBranch: "main",
+        notificationPolicy: "full",
+        openInitiativeCount: 3,
+        totalInitiativeCount: 12,
+        openPrCount: 2,
+        proposedAdrCount: 2,
+        driftCount: 1,
+        activeAgentCount: 1,
+      },
+      {
+        projectId: "proj-alpha",
+        slug: "alpha-ops",
+        name: "Alpha Ops",
+        repoSlug: null,
+        trunkBranch: "develop",
+        notificationPolicy: "metadata-only",
+        openInitiativeCount: 1,
+        totalInitiativeCount: 4,
+        openPrCount: 0,
+        proposedAdrCount: 0,
+        driftCount: 0,
+        activeAgentCount: 0,
+      },
+    ],
+  });
+
+  const openFeaturesPayload = PlanFeaturesResponseSchema.parse({
+    projectId: "proj-gwrk",
+    features: [
+      {
+        id: "058-portfolio-portal-ui-and-slack-deep-links",
+        name: "Portfolio Portal UI and Slack Deep Links",
+        status: "IN_PROGRESS",
+        spTotal: 13,
+        phases: [
+          {
+            id: "058-portfolio-portal-ui-and-slack-deep-links/phase-03",
+            featureId: "058-portfolio-portal-ui-and-slack-deep-links",
+            name: "Query Router and Level 0 and Level 1 UI",
+            status: "IN_PROGRESS",
+            health: "healthy",
+            spEstimate: 5,
+            seq: 3,
+          },
+        ],
+      },
+    ],
+    lifecycleCounts: {
+      SHIPPED: 9,
+      IN_PROGRESS: 1,
+      DEFINED: 1,
+      SPECIFIED: 0,
+      PLANNED: 1,
+      CLOSED: 0,
+      total: 12,
+    },
+  });
+
+  const shippedFeaturesPayload = PlanFeaturesResponseSchema.parse({
+    projectId: "proj-gwrk",
+    features: [
+      {
+        id: "057-remote-phone-home-and-plan-api",
+        name: "Remote Phone Home and Plan API",
+        status: "SHIPPED",
+        spTotal: 21,
+        phases: [],
+      },
+    ],
+    lifecycleCounts: {
+      SHIPPED: 9,
+      IN_PROGRESS: 1,
+      DEFINED: 1,
+      SPECIFIED: 0,
+      PLANNED: 1,
+      CLOSED: 0,
+      total: 12,
+    },
+  });
+
+  const wavesPayload = PlanWavesResponseSchema.parse({
+    projectId: "proj-gwrk",
+    all: false,
+    waves: [
+      [
+        {
+          id: "058-portfolio-portal-ui-and-slack-deep-links/phase-03",
+          featureId: "058-portfolio-portal-ui-and-slack-deep-links",
+          name: "Query Router and Level 0 and Level 1 UI",
+          spEstimate: 5,
+        },
+      ],
+    ],
+  });
+
+  const verifyPayload = PlanVerifyResponseSchema.parse({
+    projectId: "proj-gwrk",
+    results: [
+      {
+        featureId: "058-portfolio-portal-ui-and-slack-deep-links",
+        phaseId: "058-portfolio-portal-ui-and-slack-deep-links/phase-03",
+        status: "DRIFTED",
+        reason: "tasks.json hash differs from synced graph",
+      },
+    ],
+    inversions: [
+      {
+        phaseId: "058-portfolio-portal-ui-and-slack-deep-links/phase-04",
+        blockedBy: ["058-portfolio-portal-ui-and-slack-deep-links/phase-03"],
+      },
+    ],
+    driftCount: 1,
+  });
+
+  const allDecisionsPayload = DecisionsResponseSchema.parse({
+    projectId: "proj-gwrk",
+    rows: [
+      {
+        id: "ADR-013",
+        scope: "Project architecture target",
+        status: "Proposed",
+        constraint:
+          "Future implementation MUST follow the declared target rules after project adoption.",
+      },
+      {
+        id: "ADR-014",
+        scope: "Hosted origin authentication",
+        status: "Decided",
+        constraint:
+          "Hosted HTTP origins MUST verify Google ID tokens or opaque API credential verifiers.",
+      },
+    ],
+    hash: "6370f19748f67a67",
+    indexCheck: {
+      ok: true,
+      divergent: [],
+      message: null,
+    },
+    citationSummary: {
+      ok: true,
+      findingCount: 0,
+      findings: [],
+    },
+  });
+
+  const proposedDecisionsPayload = DecisionsResponseSchema.parse({
+    ...allDecisionsPayload,
+    rows: allDecisionsPayload.rows.filter((r) => r.status === "Proposed"),
+  });
+
+  const runsPayload = RunsListResponseSchema.parse({
+    projectId: "proj-gwrk",
+    runs: [
+      {
+        id: 14552,
+        projectId: "proj-gwrk",
+        featureId: "058-portfolio-portal-ui-and-slack-deep-links",
+        phaseId: "phase-03",
+        command: "gwrk ship",
+        agentBackend: "agy",
+        model: "gemini-neon",
+        workflow: "gwrk-ship",
+        attempt: 1,
+        startedAt: "2026-12-29T23:00:00.000Z",
+        finishedAt: "2026-12-29T23:05:00.000Z",
+        exitCode: 0,
+        durationS: 300,
+        gateResult: "PASS",
+        reviewVerdict: "GO",
+        retryReason: null,
+        filesChanged: 4,
+        linesAdded: 210,
+        linesDeleted: 12,
+        prNumber: 288,
+        prUrl: "https://github.com/gforge-esc/gwrk/pull/288",
+        status: "open",
+        mergeCommitSha: null,
+        deviceId: "dev-1",
+        hostname: "runner-1",
+        tokensIn: 12000,
+        tokensOut: 3400,
+        costUsd: 0.14,
+      },
+      {
+        id: 14551,
+        projectId: "proj-gwrk",
+        featureId: "058-portfolio-portal-ui-and-slack-deep-links",
+        phaseId: "phase-02",
+        command: "gwrk ship",
+        agentBackend: "claude",
+        model: "sonnet",
+        workflow: "gwrk-ship",
+        attempt: 1,
+        startedAt: "2026-12-29T22:00:00.000Z",
+        finishedAt: "2026-12-29T22:03:00.000Z",
+        exitCode: 1,
+        durationS: 180,
+        gateResult: "FAIL",
+        reviewVerdict: "NO-GO",
+        retryReason: "gate failed",
+        filesChanged: 2,
+        linesAdded: 50,
+        linesDeleted: 5,
+        prNumber: null,
+        prUrl: null,
+        status: "failed",
+        mergeCommitSha: null,
+        deviceId: "dev-1",
+        hostname: "runner-1",
+        tokensIn: 8000,
+        tokensOut: 2100,
+        costUsd: 0.09,
+      },
+    ],
+  });
+
+  return {
+    projectsPayload,
+    openFeaturesPayload,
+    shippedFeaturesPayload,
+    wavesPayload,
+    verifyPayload,
+    allDecisionsPayload,
+    proposedDecisionsPayload,
+    runsPayload,
+  };
+}
+
+function makeAuthenticatedFeature057Fetch(
+  mocks: ReturnType<typeof buildFeature057Mocks>,
+): FetchHandler {
+  return async (rawUrl) => {
+    const parsed = new URL(rawUrl, "https://gwrk.gforge.ai");
+    if (parsed.pathname === "/api/auth/session") {
+      return makeResponse(200, {
+        ok: true,
+        expiresAt: "2026-12-30T00:00:00.000Z",
+        csrfToken: "csrf-058-portal",
+      });
+    }
+    if (parsed.pathname === "/api/projects") {
+      return makeResponse(200, mocks.projectsPayload);
+    }
+    if (parsed.pathname === "/api/plan/features") {
+      const stage = parsed.searchParams.get("stage") ?? "all";
+      return makeResponse(
+        200,
+        stage === "SHIPPED"
+          ? mocks.shippedFeaturesPayload
+          : mocks.openFeaturesPayload,
+      );
+    }
+    if (parsed.pathname === "/api/plan/waves") {
+      return makeResponse(200, mocks.wavesPayload);
+    }
+    if (parsed.pathname === "/api/plan/verify") {
+      return makeResponse(200, mocks.verifyPayload);
+    }
+    if (parsed.pathname === "/api/decisions") {
+      const status = parsed.searchParams.get("status") ?? "all";
+      return makeResponse(
+        200,
+        status === "Proposed"
+          ? mocks.proposedDecisionsPayload
+          : mocks.allDecisionsPayload,
+      );
+    }
+    if (parsed.pathname === "/api/runs") {
+      return makeResponse(200, mocks.runsPayload);
+    }
+    throw new Error(`Unexpected fetch in Feature 057 mock: ${rawUrl}`);
+  };
+}
+
+describe("FR-008 / US-005 / TR-008: Query-parameter router, splash auto-dismiss, and OAuth target preservation", () => {
+  it("FR-008: routes query-param deep links, auto-dismisses splash, and preserves target across OAuth via sessionStorage", async () => {
+    const mocks = buildFeature057Mocks();
+
+    // 1. Unauthenticated deep link: splash dismisses synchronously before session check finishes,
+    //    query is saved to sessionStorage, and sign-in gate with /oauth2/start renders.
+    let resolveUnauthSession!: (value: ReturnType<typeof makeResponse>) => void;
+    const unauthPortal = mountPortalDom({
+      initialUrl:
+        "https://gwrk.gforge.ai/?project=gwrk&view=initiatives&stage=open",
+      fetchHandler: async (rawUrl) => {
+        const parsed = new URL(rawUrl, "https://gwrk.gforge.ai");
+        if (parsed.pathname === "/api/auth/session") {
+          return new Promise((resolve) => {
+            resolveUnauthSession = resolve;
+          });
+        }
+        return makeResponse(401, { ok: false, code: "AUTH_REQUIRED" });
+      },
+    });
+    try {
+      const splash = unauthPortal.document.getElementById("splash-curtain");
+      expect(splash?.getAttribute("data-dismissed")).toBe("true");
+
+      resolveUnauthSession(
+        makeResponse(401, { ok: false, code: "AUTH_REQUIRED" }),
+      );
+      await flushAsync();
+
+      const savedQuery = unauthPortal.sessionMap.get("gwrk_post_auth_query");
+      expect(savedQuery).toBeDefined();
+      expect(savedQuery?.startsWith("?")).toBe(true);
+      const savedParams = new URLSearchParams(savedQuery ?? "");
+      expect(savedParams.get("project")).toBe("gwrk");
+      expect(savedParams.get("view")).toBe("initiatives");
+      expect(savedParams.get("stage")).toBe("open");
+
+      const active = unauthPortal.activePanel();
+      expect(active).not.toBeNull();
+      const gateLink = active?.querySelector('a[href="/oauth2/start"]');
+      expect(gateLink).not.toBeNull();
+      expect(gateLink?.textContent).toMatch(/sign in with google/i);
+      expect(unauthPortal.unhandledRejections).toEqual([]);
+    } finally {
+      unauthPortal.cleanup();
+    }
+
+    // 2. Post-OAuth return to bare /: restores gwrk_post_auth_query, clears key,
+    //    updates URL via history.replaceState, and renders target Initiatives view.
+    const restoredPortal = mountPortalDom({
+      initialUrl: "https://gwrk.gforge.ai/",
+      initialSessionStorage: {
+        gwrk_post_auth_query: "?project=gwrk&view=initiatives&stage=open",
+      },
+      fetchHandler: makeAuthenticatedFeature057Fetch(mocks),
+    });
+    try {
+      await flushAsync();
+
+      expect(restoredPortal.sessionMap.has("gwrk_post_auth_query")).toBe(false);
+      const splash = restoredPortal.document.getElementById("splash-curtain");
+      expect(splash?.getAttribute("data-dismissed")).toBe("true");
+
+      const restoredParams = new URLSearchParams(
+        restoredPortal.location.search,
+      );
+      expect(restoredParams.get("project")).toBe("gwrk");
+      expect(restoredParams.get("view")).toBe("initiatives");
+      expect(restoredParams.get("stage")).toBe("open");
+      expect(
+        restoredPortal.historyCalls.some(
+          (c) =>
+            c.method === "replaceState" &&
+            c.url.includes("project=gwrk") &&
+            c.url.includes("view=initiatives"),
+        ),
+      ).toBe(true);
+
+      const featuresCall = restoredPortal.fetchCalls.find((c) =>
+        c.url.startsWith("/api/plan/features"),
+      );
+      expect(featuresCall).toBeDefined();
+      expect(featuresCall?.init?.credentials).toBe("same-origin");
+
+      const active = restoredPortal.activePanel();
+      expect(active?.textContent).toContain(
+        "058-portfolio-portal-ui-and-slack-deep-links",
+      );
+      expect(restoredPortal.unhandledRejections).toEqual([]);
+    } finally {
+      restoredPortal.cleanup();
+    }
+
+    // 3. Authenticated bare / with no query and no saved post-auth query:
+    //    reveals nav-portfolio-tab without firing unsolicited /api/projects fetches.
+    const bareAuthPortal = mountPortalDom({
+      initialUrl: "https://gwrk.gforge.ai/",
+      fetchHandler: makeAuthenticatedFeature057Fetch(mocks),
+    });
+    try {
+      await flushAsync();
+      const portfolioTab =
+        bareAuthPortal.document.getElementById("nav-portfolio-tab");
+      expect(portfolioTab).not.toBeNull();
+      expect(portfolioTab?.style.display).not.toBe("none");
+      expect(
+        bareAuthPortal.fetchCalls.some((c) =>
+          c.url.startsWith("/api/projects"),
+        ),
+      ).toBe(false);
+      expect(bareAuthPortal.unhandledRejections).toEqual([]);
+    } finally {
+      bareAuthPortal.cleanup();
+    }
+  });
+
+  it("FR-008: degrades safely when sessionStorage throws SecurityError or is unavailable", async () => {
+    const throwingPortal = mountPortalDom({
+      initialUrl: "https://gwrk.gforge.ai/?view=portfolio",
+      sessionStorageMode: "throwing",
+      fetchHandler: async () =>
+        makeResponse(401, { ok: false, code: "AUTH_REQUIRED" }),
+    });
+    try {
+      await flushAsync();
+      const splash = throwingPortal.document.getElementById("splash-curtain");
+      expect(splash?.getAttribute("data-dismissed")).toBe("true");
+      const active = throwingPortal.activePanel();
+      expect(active?.querySelector('a[href="/oauth2/start"]')).not.toBeNull();
+      expect(throwingPortal.unhandledRejections).toEqual([]);
+    } finally {
+      throwingPortal.cleanup();
+    }
+
+    const undefinedStoragePortal = mountPortalDom({
+      initialUrl: "https://gwrk.gforge.ai/",
+      sessionStorageMode: "undefined",
+      fetchHandler: makeAuthenticatedFeature057Fetch(buildFeature057Mocks()),
+    });
+    try {
+      await flushAsync();
+      const portfolioTab =
+        undefinedStoragePortal.document.getElementById("nav-portfolio-tab");
+      expect(portfolioTab).not.toBeNull();
+      expect(portfolioTab?.style.display).not.toBe("none");
+      expect(undefinedStoragePortal.unhandledRejections).toEqual([]);
+    } finally {
+      undefinedStoragePortal.cleanup();
+    }
+  });
+
+  it("FR-008: clears malformed or unsafe gwrk_post_auth_query and falls back safely", async () => {
+    const malformedQueries = [
+      "https://evil.example/?view=portfolio",
+      "?project=../../etc/passwd&view=overview",
+      "?evil=1&javascript=alert(1)",
+    ];
+
+    for (const badQuery of malformedQueries) {
+      const portal = mountPortalDom({
+        initialUrl: "https://gwrk.gforge.ai/",
+        initialSessionStorage: { gwrk_post_auth_query: badQuery },
+        fetchHandler: makeAuthenticatedFeature057Fetch(buildFeature057Mocks()),
+      });
+      try {
+        await flushAsync();
+        expect(portal.sessionMap.has("gwrk_post_auth_query")).toBe(false);
+        expect(
+          portal.historyCalls.some(
+            (c) =>
+              c.url.includes("evil.example") ||
+              c.url.includes("../") ||
+              c.url.includes("javascript="),
+          ),
+        ).toBe(false);
+        expect(
+          portal.fetchCalls.some(
+            (c) =>
+              c.url.includes("etc/passwd") ||
+              c.url.startsWith("/api/plan/features"),
+          ),
+        ).toBe(false);
+        expect(portal.unhandledRejections).toEqual([]);
+      } finally {
+        portal.cleanup();
+      }
+    }
+  });
+
+  it("FR-008: ignores non-deep-link query params and preserves splash on bare root without session", async () => {
+    const portal = mountPortalDom({
+      initialUrl: "https://gwrk.gforge.ai/?utm_source=slack",
+      fetchHandler: async () =>
+        makeResponse(401, { ok: false, code: "AUTH_REQUIRED" }),
+    });
+    try {
+      await flushAsync();
+      const splash = portal.document.getElementById("splash-curtain");
+      expect(splash?.getAttribute("data-dismissed")).toBe("false");
+      expect(portal.sessionMap.has("gwrk_post_auth_query")).toBe(false);
+      expect(portal.unhandledRejections).toEqual([]);
+    } finally {
+      portal.cleanup();
+    }
+  });
+
+  it("FR-008: preserves all legacy public DOM IDs, adds nav-portfolio-tab, and loads zero external CDN assets", () => {
+    const requiredIds = [
+      "splash-curtain",
+      "header-signin-link",
+      "hero-signin-link",
+      "nav-session-tab",
+      "nav-portfolio-tab",
+      "portal-logout-btn",
+      "portal-auth-badge",
+      "session-json-out",
+      "logout-json-out",
+      "statusline-user",
+      "statusline-file",
+      "statusline-mode",
+      "theme-toggle",
+    ];
+    for (const id of requiredIds) {
+      expect(LOGIN_ENTRY).toContain(`id="${id}"`);
+    }
+
+    // TC-001: Air-gapped default — zero external CDN scripts, stylesheets, or font imports
+    expect(LOGIN_ENTRY).not.toMatch(/<script[^>]+src=["']https?:\/\//i);
+    expect(LOGIN_ENTRY).not.toMatch(/<link[^>]+href=["']https?:\/\//i);
+    expect(LOGIN_ENTRY).not.toMatch(/@import\s+url\(["']?https?:\/\//i);
+  });
+});
+
+describe("FR-009 / US-006 / TR-009: Authenticated Level 0 Portfolio and Level 1 Project Workspace views", () => {
+  it("FR-009: renders authenticated Level 0 Portfolio and Level 1 Project Workspace views from Feature 057 APIs", async () => {
+    const mocks = buildFeature057Mocks();
+
+    // Level 0 Portfolio (?view=portfolio)
+    const l0 = mountPortalDom({
+      initialUrl: "https://gwrk.gforge.ai/?view=portfolio",
+      fetchHandler: makeAuthenticatedFeature057Fetch(mocks),
+    });
+    try {
+      await flushAsync();
+      const projectsCall = l0.fetchCalls.find((c) =>
+        c.url.startsWith("/api/projects"),
+      );
+      expect(projectsCall).toBeDefined();
+      expect(projectsCall?.init?.credentials).toBe("same-origin");
+
+      const active = l0.activePanel();
+      expect(active).not.toBeNull();
+      const text = active?.textContent ?? "";
+      expect(text).toMatch(/judgment/i);
+      expect(text).toMatch(/open initiatives/i);
+      expect(text).toMatch(/active agents/i);
+      expect(text).toMatch(/enrolled projects/i);
+      expect(text).toContain("gwrk");
+      expect(text).toContain("gforge-esc/gwrk");
+      expect(text).toContain("main");
+      expect(text).toContain("alpha-ops");
+      expect(text).toContain("metadata-only");
+      expect(hasQueryLink(active!, { project: "gwrk", view: "overview" })).toBe(
+        true,
+      );
+      expect(
+        hasQueryLink(active!, { project: "alpha-ops", view: "overview" }),
+      ).toBe(true);
+      // Cross-Project Judgment queue deep links into gwrk
+      expect(
+        active!
+          .querySelectorAll("a")
+          .some((a) => (a.getAttribute("href") ?? "").includes("project=gwrk")),
+      ).toBe(true);
+      expect(l0.unhandledRejections).toEqual([]);
+    } finally {
+      l0.cleanup();
+    }
+
+    // Level 1 Overview (?project=gwrk&view=overview)
+    const l1Overview = mountPortalDom({
+      initialUrl: "https://gwrk.gforge.ai/?project=gwrk&view=overview",
+      fetchHandler: makeAuthenticatedFeature057Fetch(mocks),
+    });
+    try {
+      await flushAsync();
+      for (const expectedPath of [
+        "/api/projects",
+        "/api/plan/features",
+        "/api/decisions",
+        "/api/runs",
+      ]) {
+        const call = l1Overview.fetchCalls.find((c) =>
+          c.url.startsWith(expectedPath),
+        );
+        expect(call).toBeDefined();
+        expect(call?.init?.credentials).toBe("same-origin");
+      }
+
+      const active = l1Overview.activePanel();
+      expect(active).not.toBeNull();
+      const workspaceNav = active?.querySelector(
+        'nav[aria-label="Project workspace"]',
+      );
+      expect(workspaceNav).not.toBeNull();
+      const currentTab = workspaceNav?.querySelector('[aria-current="page"]');
+      expect(currentTab).not.toBeNull();
+      expect(currentTab?.textContent).toMatch(/overview/i);
+
+      const text = active?.textContent ?? "";
+      expect(text).toContain("Portfolio");
+      expect(text).toContain("gwrk");
+      expect(text).toContain("058-portfolio-portal-ui-and-slack-deep-links");
+      expect(text).toContain("ADR-013");
+      expect(text).toContain("14552");
+      expect(l1Overview.unhandledRejections).toEqual([]);
+    } finally {
+      l1Overview.cleanup();
+    }
+
+    // Level 1 Initiatives (?project=gwrk&view=initiatives&stage=open)
+    const l1Initiatives = mountPortalDom({
+      initialUrl:
+        "https://gwrk.gforge.ai/?project=gwrk&view=initiatives&stage=open",
+      fetchHandler: makeAuthenticatedFeature057Fetch(mocks),
+    });
+    try {
+      await flushAsync();
+      const featuresCall = l1Initiatives.fetchCalls.find((c) =>
+        c.url.startsWith("/api/plan/features"),
+      );
+      expect(featuresCall).toBeDefined();
+      expect(featuresCall?.init?.credentials).toBe("same-origin");
+      const parsedUrl = new URL(featuresCall!.url, "https://gwrk.gforge.ai");
+      expect(parsedUrl.searchParams.get("project")).toBe("gwrk");
+      expect(parsedUrl.searchParams.get("stage")).toBe("open");
+
+      const active = l1Initiatives.activePanel();
+      expect(active).not.toBeNull();
+      const workspaceNav = active?.querySelector(
+        'nav[aria-label="Project workspace"]',
+      );
+      const currentTab = workspaceNav?.querySelector('[aria-current="page"]');
+      expect(currentTab?.textContent).toMatch(/initiatives/i);
+
+      expect(active?.querySelector("table")).not.toBeNull();
+      expect(active?.querySelector("input")).not.toBeNull();
+      expect(active?.textContent).toContain(
+        "058-portfolio-portal-ui-and-slack-deep-links",
+      );
+      expect(active?.textContent).toContain("IN_PROGRESS");
+      expect(active?.textContent).toMatch(/SHIPPED/);
+      expect(
+        hasQueryLink(active!, {
+          project: "gwrk",
+          initiative: "058-portfolio-portal-ui-and-slack-deep-links",
+        }),
+      ).toBe(true);
+
+      // TC-007: Responsive @container card stacking CSS rule present in LOGIN_ENTRY
+      expect(LOGIN_ENTRY).toMatch(/container-type\s*:\s*inline-size/i);
+      expect(LOGIN_ENTRY).toMatch(/@container\s*\([^)]*640px[^)]*\)/i);
+      expect(l1Initiatives.unhandledRejections).toEqual([]);
+    } finally {
+      l1Initiatives.cleanup();
+    }
+
+    // Level 1 Initiatives filtered stage & search query (?project=gwrk&view=initiatives&stage=SHIPPED&q=phone)
+    const l1InitiativesFiltered = mountPortalDom({
+      initialUrl:
+        "https://gwrk.gforge.ai/?project=gwrk&view=initiatives&stage=SHIPPED&q=phone",
+      fetchHandler: makeAuthenticatedFeature057Fetch(mocks),
+    });
+    try {
+      await flushAsync();
+      const featuresCall = l1InitiativesFiltered.fetchCalls.find((c) =>
+        c.url.startsWith("/api/plan/features"),
+      );
+      expect(featuresCall).toBeDefined();
+      const parsedUrl = new URL(featuresCall!.url, "https://gwrk.gforge.ai");
+      expect(parsedUrl.searchParams.get("stage")).toBe("SHIPPED");
+      expect(parsedUrl.searchParams.get("q")).toBe("phone");
+      expect(l1InitiativesFiltered.activePanel()?.textContent).toContain(
+        "057-remote-phone-home-and-plan-api",
+      );
+      expect(l1InitiativesFiltered.unhandledRejections).toEqual([]);
+    } finally {
+      l1InitiativesFiltered.cleanup();
+    }
+
+    // Level 1 Build Plan (?project=gwrk&view=plan)
+    const l1Plan = mountPortalDom({
+      initialUrl: "https://gwrk.gforge.ai/?project=gwrk&view=plan",
+      fetchHandler: makeAuthenticatedFeature057Fetch(mocks),
+    });
+    try {
+      await flushAsync();
+      const wavesCall = l1Plan.fetchCalls.find((c) =>
+        c.url.startsWith("/api/plan/waves"),
+      );
+      const verifyCall = l1Plan.fetchCalls.find((c) =>
+        c.url.startsWith("/api/plan/verify"),
+      );
+      expect(wavesCall?.init?.credentials).toBe("same-origin");
+      expect(verifyCall?.init?.credentials).toBe("same-origin");
+
+      const active = l1Plan.activePanel();
+      expect(active).not.toBeNull();
+      const currentTab = active
+        ?.querySelector('nav[aria-label="Project workspace"]')
+        ?.querySelector('[aria-current="page"]');
+      expect(currentTab?.textContent).toMatch(/plan/i);
+
+      expect(
+        hasQueryLink(active!, {
+          project: "gwrk",
+          initiative: "058-portfolio-portal-ui-and-slack-deep-links",
+          phase: "phase-03",
+        }),
+      ).toBe(true);
+      expect(active?.textContent).toContain("DRIFTED");
+      expect(active?.textContent).toContain(
+        "058-portfolio-portal-ui-and-slack-deep-links/phase-04",
+      );
+      expect(l1Plan.unhandledRejections).toEqual([]);
+    } finally {
+      l1Plan.cleanup();
+    }
+
+    // Level 1 Decisions (?project=gwrk&view=decisions&status=all)
+    const l1Decisions = mountPortalDom({
+      initialUrl:
+        "https://gwrk.gforge.ai/?project=gwrk&view=decisions&status=all",
+      fetchHandler: makeAuthenticatedFeature057Fetch(mocks),
+    });
+    try {
+      await flushAsync();
+      const decisionsCall = l1Decisions.fetchCalls.find((c) =>
+        c.url.startsWith("/api/decisions"),
+      );
+      expect(decisionsCall?.init?.credentials).toBe("same-origin");
+
+      const active = l1Decisions.activePanel();
+      expect(active).not.toBeNull();
+      const currentTab = active
+        ?.querySelector('nav[aria-label="Project workspace"]')
+        ?.querySelector('[aria-current="page"]');
+      expect(currentTab?.textContent).toMatch(/decisions/i);
+
+      const text = active?.textContent ?? "";
+      expect(text).toContain("ADR-013");
+      expect(text).toContain("ADR-014");
+      expect(text).toContain("Proposed");
+      expect(text).toContain("Decided");
+      expect(text).toContain("/gwrk adr decide ADR-013");
+      // AX-004: Zero UI buttons ratify ADRs or merge protected branches
+      const forbiddenAction = active!
+        .querySelectorAll("button")
+        .find((b) => /ratify|approve adr|merge pr/i.test(b.textContent));
+      expect(forbiddenAction).toBeUndefined();
+      expect(l1Decisions.unhandledRejections).toEqual([]);
+    } finally {
+      l1Decisions.cleanup();
+    }
+
+    // Level 1 Signals (?project=gwrk&view=signals)
+    const l1Signals = mountPortalDom({
+      initialUrl: "https://gwrk.gforge.ai/?project=gwrk&view=signals",
+      fetchHandler: makeAuthenticatedFeature057Fetch(mocks),
+    });
+    try {
+      await flushAsync();
+      const runsCall = l1Signals.fetchCalls.find((c) =>
+        c.url.startsWith("/api/runs"),
+      );
+      expect(runsCall?.init?.credentials).toBe("same-origin");
+
+      const active = l1Signals.activePanel();
+      expect(active).not.toBeNull();
+      const currentTab = active
+        ?.querySelector('nav[aria-label="Project workspace"]')
+        ?.querySelector('[aria-current="page"]');
+      expect(currentTab?.textContent).toMatch(/signals/i);
+
+      expect(active?.querySelector("table")).not.toBeNull();
+      expect(active?.textContent).toContain("14552");
+      expect(active?.textContent).toContain("agy");
+      expect(
+        hasQueryLink(active!, {
+          project: "gwrk",
+          initiative: "058-portfolio-portal-ui-and-slack-deep-links",
+          run: "14552",
+        }),
+      ).toBe(true);
+      expect(l1Signals.unhandledRejections).toEqual([]);
+    } finally {
+      l1Signals.cleanup();
+    }
+  });
+
+  it("FR-009: escapes API-sourced HTML entities against XSS and blocks unsafe javascript: PR links", async () => {
+    const base = buildFeature057Mocks();
+    const xssProjects = ProjectsResponseSchema.parse({
+      projects: [
+        {
+          ...base.projectsPayload.projects[0],
+          name: '<img src=x onerror="window.__xss=1">Malicious & "Quoted"',
+        },
+      ],
+    });
+    const xssFeatures = PlanFeaturesResponseSchema.parse({
+      ...base.openFeaturesPayload,
+      features: [
+        {
+          ...base.openFeaturesPayload.features[0],
+          name: "<script>window.__xss=2</script>Feature 'XSS'",
+        },
+      ],
+    });
+    const xssDecisions = DecisionsResponseSchema.parse({
+      ...base.allDecisionsPayload,
+      rows: [
+        {
+          ...base.allDecisionsPayload.rows[0],
+          constraint:
+            '<svg onload="window.__xss=3">Injected &lt;constraint&gt;',
+        },
+      ],
+    });
+    const xssRuns = RunsListResponseSchema.parse({
+      ...base.runsPayload,
+      runs: [
+        {
+          ...base.runsPayload.runs[0],
+          prUrl: "javascript:alert(1)",
+          retryReason: '<img src=x onerror="window.__xss=4">',
+        },
+      ],
+    });
+
+    const xssFetch: FetchHandler = async (rawUrl) => {
+      const parsed = new URL(rawUrl, "https://gwrk.gforge.ai");
+      if (parsed.pathname === "/api/auth/session") {
+        return makeResponse(200, {
+          ok: true,
+          expiresAt: "2026-12-30T00:00:00.000Z",
+          csrfToken: "csrf-xss",
+        });
+      }
+      if (parsed.pathname === "/api/projects") {
+        return makeResponse(200, xssProjects);
+      }
+      if (parsed.pathname === "/api/plan/features") {
+        return makeResponse(200, xssFeatures);
+      }
+      if (parsed.pathname === "/api/decisions") {
+        return makeResponse(200, xssDecisions);
+      }
+      if (parsed.pathname === "/api/runs") {
+        return makeResponse(200, xssRuns);
+      }
+      return makeResponse(200, base.wavesPayload);
+    };
+
+    const routes = [
+      "https://gwrk.gforge.ai/?view=portfolio",
+      "https://gwrk.gforge.ai/?project=gwrk&view=initiatives&stage=open",
+      "https://gwrk.gforge.ai/?project=gwrk&view=decisions&status=all",
+      "https://gwrk.gforge.ai/?project=gwrk&view=signals",
+    ];
+
+    for (const url of routes) {
+      const portal = mountPortalDom({
+        initialUrl: url,
+        fetchHandler: xssFetch,
+      });
+      try {
+        await flushAsync();
+        const active = portal.activePanel();
+        expect(active).not.toBeNull();
+        expect(active!.querySelectorAll("script")).toHaveLength(0);
+        expect(
+          active!
+            .querySelectorAll("img")
+            .filter((el) => el.hasAttribute("onerror")),
+        ).toHaveLength(0);
+        expect(
+          active!
+            .querySelectorAll("svg")
+            .filter((el) => el.hasAttribute("onload")),
+        ).toHaveLength(0);
+        expect(
+          active!
+            .querySelectorAll("a")
+            .filter((a) =>
+              (a.getAttribute("href") ?? "")
+                .trim()
+                .toLowerCase()
+                .startsWith("javascript:"),
+            ),
+        ).toHaveLength(0);
+        expect(portal.unhandledRejections).toEqual([]);
+      } finally {
+        portal.cleanup();
+      }
+    }
+  });
+
+  it("FR-009: handles 401 session expiry, 403 role denial, 500/network failures, and empty states gracefully", async () => {
+    // HTTP 401 mid-session on /api/projects -> saves query + renders /oauth2/start sign-in gate
+    const expiredPortal = mountPortalDom({
+      initialUrl: "https://gwrk.gforge.ai/?view=portfolio",
+      fetchHandler: async (rawUrl) => {
+        const parsed = new URL(rawUrl, "https://gwrk.gforge.ai");
+        if (parsed.pathname === "/api/auth/session") {
+          return makeResponse(200, {
+            ok: true,
+            expiresAt: "2026-12-30T00:00:00.000Z",
+            csrfToken: "csrf-expiring",
+          });
+        }
+        return makeResponse(401, { ok: false, code: "AUTH_REQUIRED" });
+      },
+    });
+    try {
+      await flushAsync();
+      expect(expiredPortal.sessionMap.get("gwrk_post_auth_query")).toContain(
+        "view=portfolio",
+      );
+      expect(
+        expiredPortal.activePanel()?.querySelector('a[href="/oauth2/start"]'),
+      ).not.toBeNull();
+      expect(expiredPortal.unhandledRejections).toEqual([]);
+    } finally {
+      expiredPortal.cleanup();
+    }
+
+    // HTTP 403 role denial -> shows access denied notice without leaking other project slugs
+    const deniedPortal = mountPortalDom({
+      initialUrl:
+        "https://gwrk.gforge.ai/?project=secret-proj&view=initiatives&stage=open",
+      fetchHandler: async (rawUrl) => {
+        const parsed = new URL(rawUrl, "https://gwrk.gforge.ai");
+        if (parsed.pathname === "/api/auth/session") {
+          return makeResponse(200, {
+            ok: true,
+            expiresAt: "2026-12-30T00:00:00.000Z",
+            csrfToken: "csrf-403",
+          });
+        }
+        return makeResponse(403, {
+          ok: false,
+          code: "FORBIDDEN",
+          error: "Project role required",
+        });
+      },
+    });
+    try {
+      await flushAsync();
+      const active = deniedPortal.activePanel();
+      expect(active).not.toBeNull();
+      expect(active?.textContent).toMatch(
+        /403|forbidden|denied|access|permission|role/i,
+      );
+      expect(active?.textContent).not.toContain("alpha-ops");
+      expect(deniedPortal.unhandledRejections).toEqual([]);
+    } finally {
+      deniedPortal.cleanup();
+    }
+
+    // HTTP 500 and network failure -> shows recoverable error banner with Portfolio link
+    for (const mode of ["500", "network"] as const) {
+      const errorPortal = mountPortalDom({
+        initialUrl: "https://gwrk.gforge.ai/?project=gwrk&view=plan",
+        fetchHandler: async (rawUrl) => {
+          const parsed = new URL(rawUrl, "https://gwrk.gforge.ai");
+          if (parsed.pathname === "/api/auth/session") {
+            return makeResponse(200, {
+              ok: true,
+              expiresAt: "2026-12-30T00:00:00.000Z",
+              csrfToken: `csrf-${mode}`,
+            });
+          }
+          if (mode === "network") {
+            throw new Error("ECONNREFUSED");
+          }
+          return makeResponse(500, { ok: false, code: "INTERNAL_ERROR" });
+        },
+      });
+      try {
+        await flushAsync();
+        const active = errorPortal.activePanel();
+        expect(active).not.toBeNull();
+        expect(active?.textContent).toMatch(
+          /error|failed|500|ECONNREFUSED|unavailable/i,
+        );
+        expect(hasQueryLink(active!, { view: "portfolio" })).toBe(true);
+        expect(errorPortal.unhandledRejections).toEqual([]);
+      } finally {
+        errorPortal.cleanup();
+      }
+    }
+
+    // Empty state: zero authorized projects on Portfolio
+    const emptyPortal = mountPortalDom({
+      initialUrl: "https://gwrk.gforge.ai/?view=portfolio",
+      fetchHandler: async (rawUrl) => {
+        const parsed = new URL(rawUrl, "https://gwrk.gforge.ai");
+        if (parsed.pathname === "/api/auth/session") {
+          return makeResponse(200, {
+            ok: true,
+            expiresAt: "2026-12-30T00:00:00.000Z",
+            csrfToken: "csrf-empty",
+          });
+        }
+        return makeResponse(
+          200,
+          ProjectsResponseSchema.parse({ projects: [] }),
+        );
+      },
+    });
+    try {
+      await flushAsync();
+      const active = emptyPortal.activePanel();
+      expect(active).not.toBeNull();
+      expect(active?.textContent).toMatch(/no .*project|empty|0/i);
+      expect(emptyPortal.unhandledRejections).toEqual([]);
+    } finally {
+      emptyPortal.cleanup();
+    }
   });
 });
