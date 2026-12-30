@@ -1,6 +1,6 @@
-# Gap Matrix: 059 Closed-Loop Stage Contracts (Phase 1)
+# Gap Matrix: 059 Closed-Loop Stage Contracts (Phases 1-2)
 
-Coverage matrix mapping Phase 1 requirements of `059-closed-loop-stage-contracts` to RED unit and integration test files.
+Coverage matrix mapping Phase 1 and Phase 2 requirements of `059-closed-loop-stage-contracts` to RED unit and integration test files.
 
 | AC | Acceptance Criterion | Test Type | Test File | Test Exists | Gate | Phase |
 |---|---|---|---|---|---|---|
@@ -24,3 +24,21 @@ Coverage matrix mapping Phase 1 requirements of `059-closed-loop-stage-contracts
 | TR-005 | Pure getFormatCommand resolution tests across supported ProjectProfile toolchains | unit | src/domain/toolchain.test.ts | yes | | phase-01 |
 | TR-005 | stageDefineTests formatter execution and unformatted or lint-failing commit rejection tests | integration | src/engine/define-orchestrator.test.ts | yes | | phase-01 |
 | TR-012 | Architecture purity gate assertions for new Feature 059 domain modules (deferred to Phase 5; existing src/architecture.test.ts runs in Phase 1) | structural | src/architecture.test.ts | no | | phase-01 |
+| FR-006 | Parse normalized Phase column and resolve empty Gate cells in strict priority order by phase and FR/TR/US/TC requirement IDs in src/domain/gap-matrix.ts | unit | src/domain/gap-matrix.test.ts | yes | | phase-02 |
+| FR-006 | Resolve empty Gate cells in generateDeterministicGates by phase and requirement IDs while preserving # AUTHORED and inline gates | unit | src/utils/gate-gen.test.ts | yes | | phase-02 |
+| FR-007 | Collect behavioral phase testTargets without duplicates in collectPhaseTestTargets and syncPhaseTestTargetsFromGapMatrix | unit | src/domain/gap-matrix.test.ts | yes | | phase-02 |
+| FR-007 | Merge behavioral gap-matrix test files into phase.testTargets without duplicates and preserve plan targets when gap-matrix.md is absent | unit | src/utils/gate-gen.test.ts | yes | | phase-02 |
+| FR-007 | Sync tasks.json phase testTargets directly from gap-matrix.md in stagePlanToTasks and persist via saveTaskState | integration | src/engine/define-orchestrator.test.ts | yes | | phase-02 |
+| FR-008 | Report generated, inline, preserved, unmapped, and skipped counts separately in GateGenResult with unmappedRows descriptors | unit | src/utils/gate-gen.test.ts | yes | | phase-02 |
+| FR-008 | Print separate gate counts in stagePlanToTasks and fail with exit code 1 listing every unmapped behavioral requirement ID and test file | integration | src/engine/define-orchestrator.test.ts | yes | | phase-02 |
+| FR-014 | Re-export pure gap-matrix domain helpers from src/domain/index.ts without adapter or I/O imports | unit | src/domain/gap-matrix.test.ts | yes | | phase-02 |
+| US-004 | Unified gap-matrix.md gate resolution by phase and requirement ID across pure domain and gate-gen modules | unit | src/utils/gate-gen.test.ts | yes | | phase-02 |
+| US-004 | Synchronize tasks.json phase testTargets directly from gap-matrix.md in stagePlanToTasks | integration | src/engine/define-orchestrator.test.ts | yes | | phase-02 |
+| US-005 | Explicit generated, inline, preserved, and unmapped gate counts in GateGenResult | unit | src/utils/gate-gen.test.ts | yes | | phase-02 |
+| US-005 | Fail loudly with exit code 1 on any unmapped behavioral row in stagePlanToTasks | integration | src/engine/define-orchestrator.test.ts | yes | | phase-02 |
+| TR-006 | Pure normalizePhaseId, parseGapMatrixMarkdown, extractRequirementIds, resolveGapMatrixRowTask, and collectPhaseTestTargets unit tests | unit | src/domain/gap-matrix.test.ts | yes | | phase-02 |
+| TR-006 | parseGapMatrix Phase parsing and generateDeterministicGates phase plus requirement-ID resolution unit tests | unit | src/utils/gate-gen.test.ts | yes | | phase-02 |
+| TR-007 | stagePlanToTasks tasks.json phase testTargets sync integration tests | integration | src/engine/define-orchestrator.test.ts | yes | | phase-02 |
+| TR-008 | GateGenResult separate counts and legacy # AUTHORED preserved count unit tests | unit | src/utils/gate-gen.test.ts | yes | | phase-02 |
+| TR-008 | stagePlanToTasks separate count output and unmapped behavioral row exit-1 integration tests | integration | src/engine/define-orchestrator.test.ts | yes | | phase-02 |
+| TR-012 | Full ADR-011 architecture purity assertions for src/domain/gap-matrix.ts (deferred to Phase 5; barrel export tested in Phase 2 and existing src/architecture.test.ts runs in Phase 2) | structural | src/architecture.test.ts | no | | phase-02 |

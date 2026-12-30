@@ -4,10 +4,12 @@
 
 /**
  * @phase 1
+ * @phase 2
  */
 
 import { execFileSync } from "node:child_process";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { runWithOutputScope } from "../adapters/cli/output-scope.js";
 import { DefineOrchestrator } from "./define-orchestrator.js";
 import { DefineStage } from "./define-types.js";
 import { WorkflowRuntime } from "../plugins/workflow-runtime.js";
@@ -26,10 +28,16 @@ vi.mock("../utils/agent.js", async () => {
   };
 });
 
-// We still mock loadTaskState for DEFINE_TESTS stage to avoid complex DB setup
-vi.mock("../utils/state.js", () => ({
-  loadTaskState: vi.fn(),
-}));
+// Preserve real saveTaskState and schemas while keeping loadTaskState mocked
+vi.mock("../utils/state.js", async () => {
+  const actual = await vi.importActual<typeof import("../utils/state.js")>(
+    "../utils/state.js",
+  );
+  return {
+    ...actual,
+    loadTaskState: vi.fn(),
+  };
+});
 
 describe("DefineOrchestrator (Integration)", () => {
   let tempDir: string;
@@ -544,5 +552,288 @@ describe("FR-005: formats generated test files via ProjectProfile and rejects un
       fs.existsSync(path.join(repoDir, "src/domain/future.test.ts")),
     ).toBe(false);
     expect(Number(git("rev-list", "--count", "HEAD"))).toBe(commitsBefore);
+  });
+});
+
+describe.skip("FR-007: syncs tasks.json phase testTargets directly from gap-matrix.md", () => {
+  const featureId = "059-testtargets-sync";
+  let repoDir: string;
+  let featureDir: string;
+
+  function createPlanToTasksOrchestrator(): DefineOrchestrator {
+    return new DefineOrchestrator(
+      { featureId, backend: "agy", cwd: repoDir },
+      {
+        stage: DefineStage.PLAN_TO_TASKS,
+        featureId,
+        startedAt: new Date().toISOString(),
+        runId: "plan-to-tasks-sync-fixture",
+        backend: "agy",
+      },
+      new WorkflowRuntime(),
+    );
+  }
+
+  beforeEach(() => {
+    repoDir = fs.mkdtempSync(path.join(os.tmpdir(), "define-tasks-sync-"));
+    featureDir = path.join(repoDir, "specs", featureId);
+    fs.mkdirSync(featureDir, { recursive: true });
+  });
+
+  afterEach(() => {
+    fs.rmSync(repoDir, { recursive: true, force: true });
+    vi.clearAllMocks();
+  });
+
+  it("TR-007 / US-004: merges gap-matrix.md phase test files absent from plan.md Test Strategy tables into tasks.json", async () => {
+    fs.writeFileSync(
+      path.join(featureDir, "plan.md"),
+      [
+        "# Plan",
+        "",
+        "### Phase 1: Parser Baseline",
+        "",
+        "#### Files",
+        "- `src/core/parser.ts` (NEW: Implement FR-006 parser)",
+        "",
+        "#### Test Strategy",
+        "| ID | Type | Target | Assertion |",
+        "|---|---|---|---|",
+        "| TR-001 | unit | `src/plan-listed.test.ts` | Baseline target |",
+        "",
+        "### Phase 2: Gap Matrix Sync",
+        "",
+        "#### Files",
+        "- `src/domain/gap-matrix.ts` (NEW: Implement FR-007 pure gap-matrix sync)",
+        "- `src/utils/gate-gen.ts` (MODIFY: Wire FR-007 testTargets sync)",
+        "",
+      ].join("\n"),
+    );
+    fs.writeFileSync(
+      path.join(featureDir, "gap-matrix.md"),
+      [
+        "| AC | Acceptance Criterion | Test Type | Test File | Test Exists | Gate | Phase |",
+        "|---|---|---|---|---|---|---|",
+        "| FR-006 | Plan listed target | unit | src/plan-listed.test.ts | yes | | phase-01 |",
+        "| FR-006 | Extra phase 1 target | unit | src/extra-phase1.test.ts | yes | | phase-01 |",
+        "| FR-007 | Domain gap-matrix test | unit | src/domain/gap-matrix.test.ts | yes | | phase-02 |",
+        "| FR-007 | Polyglot portal test | integration | tests/portal/test_portal.py | yes | | phase-02 |",
+        "| TR-012 | Structural boundary | structural | src/arch-only.test.ts | yes | | phase-02 |",
+        "| TR-099 | Deferred check | unit | src/deferred.test.ts | no | | phase-02 |",
+      ].join("\n"),
+    );
+
+    const exitCode = await createPlanToTasksOrchestrator().runLoop(undefined, {
+      stopAfterOne: true,
+    });
+
+    expect(exitCode).toBe(0);
+
+    const tasksPath = path.join(featureDir, ".gwrk", "tasks.json");
+    const parsed = state.TaskStateSchema.parse(
+      JSON.parse(fs.readFileSync(tasksPath, "utf-8")),
+    );
+    const phase1 = parsed.phases.find((p) => p.id === "phase-01");
+    const phase2 = parsed.phases.find((p) => p.id === "phase-02");
+
+    expect(phase1?.testTargets).toEqual([
+      "src/plan-listed.test.ts",
+      "src/extra-phase1.test.ts",
+    ]);
+    expect(phase2?.testTargets).toEqual([
+      "src/domain/gap-matrix.test.ts",
+      "tests/portal/test_portal.py",
+    ]);
+  });
+
+  it("TR-007 / US-004: preserves plan.md testTargets and falls back to filesystem gates when gap-matrix.md is absent", async () => {
+    fs.writeFileSync(
+      path.join(featureDir, "plan.md"),
+      [
+        "# Plan",
+        "",
+        "### Phase 1: Plan Only",
+        "",
+        "#### Files",
+        "- `src/plan-only.ts` (NEW: Create plan-only module)",
+        "",
+        "#### Test Strategy",
+        "| ID | Type | Target | Assertion |",
+        "|---|---|---|---|",
+        "| TR-001 | unit | `src/plan-only.test.ts` | Plan target |",
+        "",
+      ].join("\n"),
+    );
+
+    const exitCode = await createPlanToTasksOrchestrator().runLoop(undefined, {
+      stopAfterOne: true,
+    });
+
+    expect(exitCode).toBe(0);
+    const tasksPath = path.join(featureDir, ".gwrk", "tasks.json");
+    const parsed = state.TaskStateSchema.parse(
+      JSON.parse(fs.readFileSync(tasksPath, "utf-8")),
+    );
+    expect(parsed.phases[0]?.testTargets).toEqual(["src/plan-only.test.ts"]);
+  });
+});
+
+describe.skip("FR-008: reports generated, inline, preserved, and unmapped counts separately and fails loudly on unmapped behavioral rows", () => {
+  const featureId = "059-gate-counts";
+  let repoDir: string;
+  let featureDir: string;
+
+  function createPlanToTasksOrchestrator(): DefineOrchestrator {
+    return new DefineOrchestrator(
+      { featureId, backend: "agy", cwd: repoDir },
+      {
+        stage: DefineStage.PLAN_TO_TASKS,
+        featureId,
+        startedAt: new Date().toISOString(),
+        runId: "plan-to-tasks-counts-fixture",
+        backend: "agy",
+      },
+      new WorkflowRuntime(),
+    );
+  }
+
+  beforeEach(() => {
+    repoDir = fs.mkdtempSync(path.join(os.tmpdir(), "define-tasks-counts-"));
+    featureDir = path.join(repoDir, "specs", featureId);
+    fs.mkdirSync(path.join(featureDir, "gates"), { recursive: true });
+  });
+
+  afterEach(() => {
+    fs.rmSync(repoDir, { recursive: true, force: true });
+    vi.clearAllMocks();
+  });
+
+  it("TR-008 / US-005: logs separate generated, inline, preserved, and unmapped counts and succeeds when unmapped is zero", async () => {
+    const fence = "`".repeat(3);
+    const authoredGate =
+      "#!/bin/bash\n# AUTHORED\n# Hand-authored gate\npnpm vitest run src/utils/gate-gen.test.ts\n";
+    fs.writeFileSync(
+      path.join(featureDir, "gates", "T003-gate.sh"),
+      authoredGate,
+      { mode: 0o755 },
+    );
+    fs.writeFileSync(
+      path.join(featureDir, "plan.md"),
+      [
+        "# Plan",
+        "",
+        "### Phase 1: Inline Gate Phase",
+        "",
+        "#### Files",
+        "- `src/inline-target.ts` (NEW: Implement FR-006 inline target)",
+        "",
+        "#### Done When",
+        `${fence}bash`,
+        "pnpm vitest run src/inline-target.test.ts",
+        fence,
+        "",
+        "### Phase 2: Mixed Gate Outcomes",
+        "",
+        "#### Files",
+        "- `src/domain/gap-matrix.ts` (NEW: Implement FR-007 generated target)",
+        "- `src/utils/gate-gen.ts` (MODIFY: Implement FR-008 preserved target)",
+        "",
+      ].join("\n"),
+    );
+    fs.writeFileSync(
+      path.join(featureDir, "gap-matrix.md"),
+      [
+        "| AC | Acceptance Criterion | Test Type | Test File | Test Exists | Gate | Phase |",
+        "|---|---|---|---|---|---|---|",
+        "| FR-006 | Inline gate row | unit | src/inline-target.test.ts | yes | | phase-01 |",
+        "| FR-007 | Generated gate row | unit | src/domain/gap-matrix.test.ts | yes | | phase-02 |",
+        "| FR-008 | Preserved gate row | unit | src/utils/gate-gen.test.ts | yes | | phase-02 |",
+        "| TR-012 | Structural doc check | structural | — | no | | phase-02 |",
+      ].join("\n"),
+    );
+
+    const stdoutChunks: string[] = [];
+    const stderrChunks: string[] = [];
+    const exitCode = await runWithOutputScope(
+      {
+        agentMode: false,
+        stdout: (chunk) => stdoutChunks.push(chunk),
+        stderr: (chunk) => stderrChunks.push(chunk),
+      },
+      () =>
+        createPlanToTasksOrchestrator().runLoop(undefined, {
+          stopAfterOne: true,
+        }),
+    );
+
+    const output = stdoutChunks.join("");
+    expect(exitCode).toBe(0);
+    expect(output).toMatch(/\b1\s+generated\b/i);
+    expect(output).toMatch(/\b1\s+inline\b/i);
+    expect(output).toMatch(/\b1\s+preserved\b/i);
+    expect(output).toMatch(/\b0\s+unmapped\b/i);
+    expect(fs.existsSync(path.join(featureDir, "gates", "T001-gate.sh"))).toBe(
+      false,
+    );
+    expect(fs.existsSync(path.join(featureDir, "gates", "T002-gate.sh"))).toBe(
+      true,
+    );
+    expect(
+      fs.readFileSync(path.join(featureDir, "gates", "T003-gate.sh"), "utf-8"),
+    ).toBe(authoredGate);
+  });
+
+  it("TR-008 / US-005: fails loudly with exit code 1 and names every unmapped behavioral requirement ID and test file", async () => {
+    fs.writeFileSync(
+      path.join(featureDir, "plan.md"),
+      [
+        "# Plan",
+        "",
+        "### Phase 1: First Group",
+        "",
+        "#### Files",
+        "- `src/alpha.ts` (NEW: Create alpha)",
+        "- `src/beta.ts` (NEW: Create beta)",
+        "",
+        "### Phase 2: Second Group",
+        "",
+        "#### Files",
+        "- `src/gamma.ts` (NEW: Create gamma)",
+        "- `src/delta.ts` (NEW: Create delta)",
+        "",
+      ].join("\n"),
+    );
+    fs.writeFileSync(
+      path.join(featureDir, "gap-matrix.md"),
+      [
+        "| AC | Acceptance Criterion | Test Type | Test File | Test Exists | Gate | Phase |",
+        "|---|---|---|---|---|---|---|",
+        "| FR-006 | Mapped alpha row | unit | src/alpha.test.ts | yes | | phase-01 |",
+        "| FR-099 | Unmapped orphan behavior | unit | src/orphan-contract.test.ts | yes | | phase-02 |",
+        "| TR-099 | Explicit invalid gate ID | unit | src/bad-gate.test.ts | yes | T999 | phase-01 |",
+      ].join("\n"),
+    );
+
+    const stdoutChunks: string[] = [];
+    const stderrChunks: string[] = [];
+    const exitCode = await runWithOutputScope(
+      {
+        agentMode: false,
+        stdout: (chunk) => stdoutChunks.push(chunk),
+        stderr: (chunk) => stderrChunks.push(chunk),
+      },
+      () =>
+        createPlanToTasksOrchestrator().runLoop(undefined, {
+          stopAfterOne: true,
+        }),
+    );
+
+    const stderr = stderrChunks.join("");
+    expect(exitCode).toBe(1);
+    expect(stderr).toContain("FR-099");
+    expect(stderr).toContain("src/orphan-contract.test.ts");
+    expect(stderr).toContain("TR-099");
+    expect(stderr).toContain("src/bad-gate.test.ts");
+    expect(stderr).toMatch(/gap-matrix\.md|plan\.md/i);
   });
 });
