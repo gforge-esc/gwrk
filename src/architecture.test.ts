@@ -1124,6 +1124,7 @@ describe("FR-014 / TR-012: Feature 059 closed-loop stage contracts domain purity
       unknown
     >;
     for (const symbol of [
+      "GapMatrixHeaderError",
       "normalizePhaseId",
       "normalizeTestType",
       "parseGapMatrixMarkdown",
@@ -1136,6 +1137,14 @@ describe("FR-014 / TR-012: Feature 059 closed-loop stage contracts domain purity
         `src/domain/index.ts must export ${symbol}`,
       ).toBe("function");
     }
+
+    const shipPolicySource = fs.readFileSync(
+      path.resolve("src/adapters/git/ship-policy.ts"),
+      "utf-8",
+    );
+    expect(
+      architectureViolations("adapters/git/ship-policy.ts", shipPolicySource),
+    ).toEqual([]);
 
     const testGeneration = (await import(
       "./domain/test-generation.js"

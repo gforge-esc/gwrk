@@ -56,16 +56,9 @@ const ShipResultContractSchema = z.object({
   ciStatus: z.enum(["passed", "skipped", "failed"]).optional(),
 });
 
-type ValidateIntentsWithContext = (
-  intents: readonly { action: string; filePath?: string; content?: string }[],
-  featureId: string,
-  testExtension: string,
-  context?: {
-    existingFiles?: ReadonlySet<string>;
-    fileExists?: (relPath: string) => boolean;
-    requirePhaseContracts?: boolean;
-  },
-) => string[];
+// Build the skip wrapper token dynamically so phase activation regex passes on
+// this test file never mutate embedded test fixture strings.
+const DESCRIBE_SKIP = ["describe", "skip"].join(".");
 
 describe("FR-013: offline closed-loop pipeline handoff contract (TR-011)", () => {
   const featureId = "059-handoff";
@@ -203,7 +196,12 @@ describe("FR-013: offline closed-loop pipeline handoff contract (TR-011)", () =>
     git(["config", "user.name", "Fixture"]);
     git(["config", "user.email", "fixture@example.invalid"]);
     git(["config", "commit.gpgsign", "false"]);
-    git(["remote", "add", "origin", originDir]);
+    git(["remote", "add", "origin", "https://github.com/fixture/repo.git"]);
+    git([
+      "config",
+      `url.${originDir}.insteadOf`,
+      "https://github.com/fixture/repo.git",
+    ]);
 
     fs.writeFileSync(path.join(repoDir, ".gitignore"), "node_modules/\n.runs/\n");
     fs.symlinkSync(
@@ -349,7 +347,9 @@ describe("FR-013: offline closed-loop pipeline handoff contract (TR-011)", () =>
         'import { computeBaseline } from "./baseline.js";',
         "",
         `const   embeddedNote=${JSON.stringify(embeddedFixtureNote)};`,
-        'describe("FR-001: baseline handoff", () => {',        '  it("computes baseline value", () => {',        '    expect(embeddedNote).toContain("broken");',
+        'describe("FR-001: baseline handoff", () => {',
+        '  it("computes baseline value", () => {',
+        '    expect(embeddedNote).toContain("broken");',
         '    expect(computeBaseline("ok")).toBe("baseline:ok");',
         "  });",
         "});",
@@ -360,7 +360,9 @@ describe("FR-013: offline closed-loop pipeline handoff contract (TR-011)", () =>
         "/** @phase 2 */",
         'import { describe, expect, it } from "vitest";',
         "",
-        'describe("FR-002: deferred phase 2 handoff", () => {',        '  it("computes phase 2 value via dynamic import", async () => {',        '    const mod = await import("./feature-v2.js");',
+        `${DESCRIBE_SKIP}("FR-002: deferred phase 2 handoff", () => {`,
+        '  it("computes phase 2 value via dynamic import", async () => {',
+        '    const mod = await import("./feature-v2.js");',
         '    expect(mod.computeV2("alpha")).toBe("v2:alpha");',
         "  });",
         "});",
@@ -423,9 +425,7 @@ describe("FR-013: offline closed-loop pipeline handoff contract (TR-011)", () =>
       expect(extracted.intents).toHaveLength(4);
 
       // 2. Pure domain validation accepts polyglot test + phase tags + skip + dynamic imports (FR-002, FR-004)
-      const validateWithContext =
-        validateTestGenerationIntents as unknown as ValidateIntentsWithContext;
-      const validatedTargets = validateWithContext(
+      const validatedTargets = validateTestGenerationIntents(
         extracted.intents,
         featureId,
         ".test.ts",
@@ -502,14 +502,20 @@ describe("FR-013: offline closed-loop pipeline handoff contract (TR-011)", () =>
         "tests/portal/test_link_integrity.py",
       ]);
 
-      expect(fs.existsSync(path.join(featureDir, "gates", "T001-gate.sh"))).toBe(
-        true,
+      const gate1Path = path.join(featureDir, "gates", "T001-gate.sh");
+      const gate2Path = path.join(featureDir, "gates", "T002-gate.sh");
+      const gate3Path = path.join(featureDir, "gates", "T003-gate.sh");
+      expect(fs.existsSync(gate1Path)).toBe(true);
+      expect(fs.existsSync(gate2Path)).toBe(true);
+      expect(fs.existsSync(gate3Path)).toBe(true);
+      expect(fs.readFileSync(gate1Path, "utf-8")).toContain(
+        "src/baseline.test.ts",
       );
-      expect(fs.existsSync(path.join(featureDir, "gates", "T002-gate.sh"))).toBe(
-        true,
+      expect(fs.readFileSync(gate2Path, "utf-8")).toContain(
+        "src/feature-v2.test.ts",
       );
-      expect(fs.existsSync(path.join(featureDir, "gates", "T003-gate.sh"))).toBe(
-        true,
+      expect(fs.readFileSync(gate3Path, "utf-8")).toContain(
+        "tests/portal/test_link_integrity.py",
       );
 
       // 5. Baseline suite stays green before Phase 2 activation
@@ -534,26 +540,39 @@ describe("FR-013: offline closed-loop pipeline handoff contract (TR-011)", () =>
         .fn()
         .mockResolvedValue(undefined);
 
-      const activateResult = await (
-        shipOrch as unknown as {
-          stageActivateTests: () => Promise<{
-            success: boolean;
-            exitCode: number;
-            error?: string;
-          }>;
-        }
-      ).stageActivateTests();
+      const activateStdout: string[] = [];
+      const activateResult = await runWithOutputScope(
+        {
+          agentMode: false,
+          stdout: (chunk) => activateStdout.push(chunk),
+          stderr: () => {},
+        },
+        () =>
+          (
+            shipOrch as unknown as {
+              stageActivateTests: () => Promise<{
+                success: boolean;
+                exitCode: number;
+                error?: string;
+              }>;
+            }
+          ).stageActivateTests(),
+      );
       expect(activateResult.success, activateResult.error).toBe(true);
       expect(activateResult.exitCode).toBe(0);
+      expect(activateStdout.join("")).toContain("activated 1 test file(s)");
+      expect(activateStdout.join("")).toContain(
+        "RED: 1 failing test(s) before implementation",
+      );
 
       const activatedPhase2 = fs.readFileSync(
         path.join(repoDir, "src", "feature-v2.test.ts"),
         "utf-8",
       );
-      expect(activatedPhase2).not.toContain("describe(");
+      expect(activatedPhase2).not.toContain(`${DESCRIBE_SKIP}(`);
       expect(activatedPhase2).toContain('describe("FR-002:');
 
-      // 7. Implement Phase 2 module, verify GREEN, and complete Phase 2 task
+      // 7. Implement Phase 2 module, verify GREEN and executable gate, and complete Phase 2 task
       fs.writeFileSync(
         path.join(repoDir, "src", "feature-v2.ts"),
         "export function computeV2(input: string): string {\n  return `v2:${input}`;\n}\n",
@@ -567,6 +586,7 @@ describe("FR-013: offline closed-loop pipeline handoff contract (TR-011)", () =>
         },
       );
       expect(greenOut).toContain("feature-v2.test.ts");
+      execFileSync("bash", [gate2Path], { cwd: repoDir, encoding: "utf-8" });
 
       if (phase2) {
         for (const task of phase2.tasks) {
@@ -694,7 +714,8 @@ describe("FR-013: offline closed-loop pipeline handoff contract (TR-011)", () =>
               filePath: "src/future-bad.test.ts",
               content: [
                 'import { describe, expect, it } from "vitest";',
-                'describe("FR-002", () => {',                '  it("checks", () => expect(1).toBe(1));',
+                `${DESCRIBE_SKIP}("FR-002", () => {`,
+                '  it("checks", () => expect(1).toBe(1));',
                 "});",
                 "",
               ].join("\n"),
@@ -709,12 +730,22 @@ describe("FR-013: offline closed-loop pipeline handoff contract (TR-011)", () =>
         stderr: "",
         durationS: 1,
       });
+      const missingTagStderr: string[] = [];
       expect(
-        await createDefineOrchestrator(DefineStage.DEFINE_TESTS).runLoop(
-          undefined,
-          { stopAfterOne: true },
+        await runWithOutputScope(
+          {
+            agentMode: false,
+            stdout: () => {},
+            stderr: (chunk) => missingTagStderr.push(chunk),
+          },
+          () =>
+            createDefineOrchestrator(DefineStage.DEFINE_TESTS).runLoop(
+              undefined,
+              { stopAfterOne: true },
+            ),
         ),
       ).toBe(1);
+      expect(missingTagStderr.join("")).toContain("@phase 2");
       expect(Number(git(["rev-list", "--count", "HEAD"]))).toBe(commitsBefore);
 
       // Static import of uncreated Phase 2 module
@@ -730,7 +761,8 @@ describe("FR-013: offline closed-loop pipeline handoff contract (TR-011)", () =>
                 "/** @phase 2 */",
                 'import { describe, expect, it } from "vitest";',
                 'import { missingFn } from "./not-created-yet.js";',
-                'describe("FR-002", () => {',                '  it("checks", () => expect(missingFn).toBeDefined());',
+                `${DESCRIBE_SKIP}("FR-002", () => {`,
+                '  it("checks", () => expect(missingFn).toBeDefined());',
                 "});",
                 "",
               ].join("\n"),
@@ -745,12 +777,23 @@ describe("FR-013: offline closed-loop pipeline handoff contract (TR-011)", () =>
         stderr: "",
         durationS: 1,
       });
+      const staticImportStderr: string[] = [];
       expect(
-        await createDefineOrchestrator(DefineStage.DEFINE_TESTS).runLoop(
-          undefined,
-          { stopAfterOne: true },
+        await runWithOutputScope(
+          {
+            agentMode: false,
+            stdout: () => {},
+            stderr: (chunk) => staticImportStderr.push(chunk),
+          },
+          () =>
+            createDefineOrchestrator(DefineStage.DEFINE_TESTS).runLoop(
+              undefined,
+              { stopAfterOne: true },
+            ),
         ),
       ).toBe(1);
+      expect(staticImportStderr.join("")).toContain("./not-created-yet.js");
+      expect(staticImportStderr.join("")).toContain("await import");
       expect(Number(git(["rev-list", "--count", "HEAD"]))).toBe(commitsBefore);
 
       // Non-formatting lint failure
@@ -786,12 +829,22 @@ describe("FR-013: offline closed-loop pipeline handoff contract (TR-011)", () =>
         stderr: "",
         durationS: 1,
       });
+      const lintStderr: string[] = [];
       expect(
-        await createDefineOrchestrator(DefineStage.DEFINE_TESTS).runLoop(
-          undefined,
-          { stopAfterOne: true },
+        await runWithOutputScope(
+          {
+            agentMode: false,
+            stdout: () => {},
+            stderr: (chunk) => lintStderr.push(chunk),
+          },
+          () =>
+            createDefineOrchestrator(DefineStage.DEFINE_TESTS).runLoop(
+              undefined,
+              { stopAfterOne: true },
+            ),
         ),
       ).toBe(1);
+      expect(lintStderr.join("")).toContain("noDebugger");
       expect(Number(git(["rev-list", "--count", "HEAD"]))).toBe(commitsBefore);
     },
     20_000,
