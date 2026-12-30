@@ -18,7 +18,11 @@ import {
 import { assertArtifactTargets } from "../adapters/filesystem/scoped-feature.js";
 import { validateTestGenerationIntents } from "../domain/test-generation.js";
 import { isPolyglotTestFile } from "../domain/test-rules.js";
-import { getTestExtension } from "../domain/toolchain.js";
+import {
+  getFormatCommand,
+  getLintCommand,
+  getTestExtension,
+} from "../domain/toolchain.js";
 import { WorkflowRuntime } from "../plugins/workflow-runtime.js";
 import type { AgentTaskRequest } from "../ports/agent-port.js";
 import { dryRun as dryRunFmt } from "../utils/format.js";
@@ -419,6 +423,11 @@ export class DefineOrchestrator extends EventEmitter {
       const prompt =
         input || `Generate tests for feature ${this.config.featureId}`;
       const effectiveInput = refs ? `${refs}\n\n${prompt}` : prompt;
+      const validationContext = {
+        fileExists: (relPath: string) =>
+          fs.existsSync(path.join(this.config.cwd, relPath)),
+        requirePhaseContracts: true,
+      };
 
       const result = await this.runtime.executeWorkflow(
         "gwrk-define-tests",
@@ -438,6 +447,7 @@ export class DefineOrchestrator extends EventEmitter {
               intents,
               this.config.featureId,
               getTestExtension(profile),
+              validationContext,
             );
             assertArtifactTargets(this.config.cwd, paths);
           },
@@ -448,12 +458,79 @@ export class DefineOrchestrator extends EventEmitter {
         result.intents,
         this.config.featureId,
         getTestExtension(profile),
+        validationContext,
       );
       for (const artifact of this.testArtifactPaths) {
         if (!fs.existsSync(path.join(this.config.cwd, artifact))) {
           throw new Error(
             "Test generation did not apply its required artifacts.",
           );
+        }
+      }
+
+      const matrixPath = `specs/${this.config.featureId}/gap-matrix.md`;
+      const testFiles = this.testArtifactPaths.filter(
+        (artifact) => artifact !== matrixPath,
+      );
+      const hasProfileSignals = Boolean(
+        profile.toolchain?.formatter ||
+          profile.toolchain?.primary ||
+          profile.stack?.language ||
+          profile.stack?.languages?.length,
+      );
+
+      if (testFiles.length > 0 && hasProfileSignals) {
+        const execOpts = {
+          cwd: this.config.cwd,
+          stdio: ["ignore", "pipe", "pipe"] as ["ignore", "pipe", "pipe"],
+          timeout: 60_000,
+          env: {
+            ...process.env,
+            GIT_EDITOR: "true",
+            EDITOR: "true",
+            PAGER: "cat",
+            CI: "true",
+          },
+        };
+
+        const formatCmd = getFormatCommand(profile, testFiles);
+        if (formatCmd) {
+          try {
+            execSync(formatCmd, execOpts);
+          } catch (err: unknown) {
+            const e = err as {
+              stdout?: Buffer | string;
+              stderr?: Buffer | string;
+              message?: string;
+            };
+            const output =
+              `${e.stderr?.toString() ?? ""}\n${e.stdout?.toString() ?? ""}`.trim() ||
+              e.message ||
+              String(err);
+            const msg = `Generated test formatting failed (${formatCmd}) for ${testFiles.join(", ")}: ${output}`;
+            logCliError(msg);
+            return { success: false, exitCode: 1, error: msg };
+          }
+        }
+
+        const lintCmd = getLintCommand(profile, testFiles);
+        if (lintCmd) {
+          try {
+            execSync(lintCmd, execOpts);
+          } catch (err: unknown) {
+            const e = err as {
+              stdout?: Buffer | string;
+              stderr?: Buffer | string;
+              message?: string;
+            };
+            const output =
+              `${e.stderr?.toString() ?? ""}\n${e.stdout?.toString() ?? ""}`.trim() ||
+              e.message ||
+              String(err);
+            const msg = `Generated test lint verification failed (${lintCmd}) for ${testFiles.join(", ")}: ${output}`;
+            logCliError(msg);
+            return { success: false, exitCode: 1, error: msg };
+          }
         }
       }
 

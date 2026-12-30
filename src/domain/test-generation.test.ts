@@ -387,7 +387,7 @@ describe("FR-004: rejects missing phase tags and static future-phase imports at 
         content: [
           "/** @phase 2 */",
           'import { describe, expect, it } from "vitest";',
-          'describe("FR-006", () => { it("waits for activation", () => expect(true).toBe(true)); });',
+          'describe.skip("FR-006", () => { it("waits for activation", () => expect(true).toBe(true)); });',
         ].join("\n"),
       },
       {
@@ -468,7 +468,7 @@ describe("FR-004: rejects missing phase tags and static future-phase imports at 
           "/** @phase 2 */",
           'import { describe, expect, it } from "vitest";',
           'import { parseGapMatrixMarkdown } from "./gap-matrix.js";',
-          'describe("FR-006", () => {',
+          'describe.skip("FR-006", () => {',
           '  it("parses markdown", () => expect(parseGapMatrixMarkdown).toBeDefined());',
           "});",
         ].join("\n"),
@@ -514,7 +514,7 @@ describe("FR-004: rejects missing phase tags and static future-phase imports at 
           'import path from "node:path";',
           'import { describe, expect, it } from "vitest";',
           'import { existingHelper } from "./existing.js";',
-          'describe("FR-006", () => {',
+          'describe.skip("FR-006", () => {',
           '  it("loads dynamically", async () => {',
           '    const mod = await import("./gap-matrix.js");',
           "    expect(path.basename).toBeDefined();",
