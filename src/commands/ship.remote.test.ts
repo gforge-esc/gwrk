@@ -146,7 +146,7 @@ function createFeatureWorkspace(): string {
   return dir;
 }
 
-describe.skip("FR-011: uses RemoteServerClient when configured and falls back to local SQLite", () => {
+describe("FR-011: uses RemoteServerClient when configured and falls back to local SQLite", () => {
   beforeEach(() => {
     vi.clearAllMocks();
   });
