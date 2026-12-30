@@ -6,7 +6,12 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import type { App } from "@slack/bolt";
 import type { HomeView, KnownBlock } from "@slack/types";
+import type Database from "better-sqlite3";
 import { verifyEnrolledCheckout } from "../adapters/git/project-id.js";
+import {
+  buildPortfolioUrl,
+  buildProjectOverviewUrl,
+} from "../domain/deep-links.js";
 import type { EnrolledProject } from "../domain/project-registry.js";
 import { generatePulseReport } from "../engine/pulse.js";
 import type { ProjectRegistryPort } from "../ports/store-port.js";
@@ -55,6 +60,39 @@ function generateHomePulseReport(
   );
 }
 
+const HOME_OPEN_STAGE_PRIORITY: Record<string, number> = {
+  IN_PROGRESS: 0,
+  DEFINED: 1,
+  SPECIFIED: 2,
+  PLANNED: 3,
+};
+
+const HOME_TERMINAL_STATUSES = new Set([
+  "SHIPPED",
+  "DONE",
+  "VERIFIED",
+  "CLOSED",
+]);
+
+const HOME_SHIPPED_STATUSES = new Set(["SHIPPED", "DONE", "VERIFIED"]);
+
+const HOME_OPEN_FEATURES_CAP = 10;
+const HOME_RECENT_SHIPPED_CAP = 3;
+
+function extractHomeFeatureNumericPrefix(id: string): number | null {
+  const match = /^(\d+)/.exec(id);
+  return match ? Number.parseInt(match[1], 10) : null;
+}
+
+function compareHomeFeatureIdsDesc(a: string, b: string): number {
+  const numA = extractHomeFeatureNumericPrefix(a);
+  const numB = extractHomeFeatureNumericPrefix(b);
+  if (numA !== null && numB !== null && numA !== numB) {
+    return numB - numA;
+  }
+  return b.localeCompare(a);
+}
+
 export async function buildHomeTab(
   status: SystemStatus,
   config: GwrkConfig,
@@ -65,6 +103,8 @@ export async function buildHomeTab(
     registry?: ProjectRegistryPort;
     queueProjectId?: string | null;
     selectedProjectId?: string | null;
+    db?: Database.Database;
+    portalOrigin?: string;
   },
 ): Promise<HomeView> {
   const blocks: KnownBlock[] = [
@@ -224,31 +264,117 @@ export async function buildHomeTab(
 
     try {
       const { PlanStore } = await import("../engine/plan-store.js");
-      const store = new PlanStore(activeProject.projectId);
+      const store =
+        options?.db !== undefined
+          ? new PlanStore(activeProject.projectId, options.db)
+          : new PlanStore(activeProject.projectId);
       if (!store.isEmpty()) {
         const planStatus = store.getPlanStatus();
+        const metadataOnly =
+          activeProject.notificationPolicy === "metadata-only";
 
-        const statusEmoji: Record<string, string> = {
-          SHIPPED: "✅",
-          IN_PROGRESS: "🔄",
-          DEFINED: "📐",
-          READY: "🟢",
-          BLOCKED: "🔴",
-          PLANNED: "⬜",
-        };
-
-        for (const f of planStatus.features.slice(0, 10)) {
-          const emoji = statusEmoji[f.status] || "⬜";
-          const phaseCount = f.phases?.length || 0;
-          const shippedCount =
-            f.phases?.filter((p) => p.status === "SHIPPED").length || 0;
+        if (metadataOnly) {
+          const counts = {
+            SHIPPED: 0,
+            IN_PROGRESS: 0,
+            DEFINED: 0,
+            SPECIFIED: 0,
+            PLANNED: 0,
+            CLOSED: 0,
+          };
+          for (const f of planStatus.features) {
+            if (HOME_SHIPPED_STATUSES.has(f.status)) {
+              counts.SHIPPED++;
+            } else if (f.status === "IN_PROGRESS") {
+              counts.IN_PROGRESS++;
+            } else if (f.status === "DEFINED") {
+              counts.DEFINED++;
+            } else if (f.status === "SPECIFIED") {
+              counts.SPECIFIED++;
+            } else if (f.status === "CLOSED") {
+              counts.CLOSED++;
+            } else {
+              counts.PLANNED++;
+            }
+          }
+          const parts = [
+            `IN_PROGRESS ${counts.IN_PROGRESS}`,
+            `DEFINED ${counts.DEFINED}`,
+            `SPECIFIED ${counts.SPECIFIED}`,
+            `PLANNED ${counts.PLANNED}`,
+            `SHIPPED ${counts.SHIPPED}`,
+          ];
+          if (counts.CLOSED > 0) {
+            parts.push(`CLOSED ${counts.CLOSED}`);
+          }
           blocks.push({
             type: "section",
             text: {
               type: "mrkdwn",
-              text: `${emoji} *${f.id}* — ${f.status} (${shippedCount}/${phaseCount} shipped)`,
+              text: `• Lifecycle (${planStatus.features.length} total): ${parts.join(" · ")}`,
             },
           });
+        } else {
+          const statusEmoji: Record<string, string> = {
+            SHIPPED: "✅",
+            IN_PROGRESS: "🔄",
+            DEFINED: "📐",
+            SPECIFIED: "📝",
+            READY: "🟢",
+            BLOCKED: "🔴",
+            PLANNED: "⬜",
+          };
+
+          const openFeatures = planStatus.features
+            .filter((f) => !HOME_TERMINAL_STATUSES.has(f.status))
+            .sort((a, b) => {
+              const rankA = HOME_OPEN_STAGE_PRIORITY[a.status] ?? 4;
+              const rankB = HOME_OPEN_STAGE_PRIORITY[b.status] ?? 4;
+              if (rankA !== rankB) return rankA - rankB;
+              return compareHomeFeatureIdsDesc(a.id, b.id);
+            });
+
+          const displayFeatures =
+            openFeatures.length > 0
+              ? openFeatures.slice(0, HOME_OPEN_FEATURES_CAP)
+              : planStatus.features
+                  .filter((f) => HOME_SHIPPED_STATUSES.has(f.status))
+                  .sort((a, b) => compareHomeFeatureIdsDesc(a.id, b.id))
+                  .slice(0, HOME_RECENT_SHIPPED_CAP);
+
+          if (displayFeatures.length === 0) {
+            blocks.push({
+              type: "section",
+              text: {
+                type: "mrkdwn",
+                text: "_No active plans._",
+              },
+            });
+          } else {
+            for (const f of displayFeatures) {
+              const emoji = statusEmoji[f.status] || "⬜";
+              const phaseCount = f.phases?.length || 0;
+              const shippedCount =
+                f.phases?.filter((p) => HOME_SHIPPED_STATUSES.has(p.status))
+                  .length || 0;
+              blocks.push({
+                type: "section",
+                text: {
+                  type: "mrkdwn",
+                  text: `${emoji} *${f.id}* — ${f.status} (${shippedCount}/${phaseCount} shipped)`,
+                },
+              });
+            }
+            if (openFeatures.length > HOME_OPEN_FEATURES_CAP) {
+              blocks.push({
+                type: "section",
+                text: {
+                  type: "mrkdwn",
+                  text: `_...and ${openFeatures.length - HOME_OPEN_FEATURES_CAP} more open initiatives._`,
+                },
+              });
+            }
+          }
         }
       } else {
         blocks.push({
@@ -345,6 +471,27 @@ export async function buildHomeTab(
     }
   }
 
+  const portalUrl = activeProject
+    ? buildProjectOverviewUrl(options?.portalOrigin, activeProject.slug)
+    : buildPortfolioUrl(options?.portalOrigin);
+  if (portalUrl) {
+    blocks.push({
+      type: "actions",
+      elements: [
+        {
+          type: "button",
+          text: {
+            type: "plain_text",
+            text: "Open Portal",
+            emoji: true,
+          },
+          url: portalUrl,
+          action_id: "open_portal",
+        },
+      ],
+    });
+  }
+
   blocks.push({
     type: "context",
     elements: [
@@ -408,6 +555,8 @@ export async function registerSlackHomeHandler(
     registry?: ProjectRegistryPort;
     queueProjectId?: string | null;
     workspaceId?: string;
+    db?: Database.Database;
+    portalOrigin?: string;
   },
 ) {
   const startupProjects =
@@ -532,6 +681,8 @@ export async function registerSlackHomeHandler(
             registry: deps.registry,
             queueProjectId,
             selectedProjectId: selected ? selected.projectId : null,
+            db: deps.db,
+            portalOrigin: deps.portalOrigin,
           },
         );
 
@@ -601,6 +752,8 @@ export async function registerSlackHomeHandler(
               selectedProjectId: activeSelection
                 ? activeSelection.projectId
                 : null,
+              db: deps.db,
+              portalOrigin: deps.portalOrigin,
             },
           );
           if (userId) {

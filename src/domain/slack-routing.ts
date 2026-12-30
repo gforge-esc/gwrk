@@ -111,7 +111,9 @@ export function requiredAccessForSlackCommand(
     if (subarg === "sync") return "operate";
     if (
       !subarg ||
-      ["status", "next", "waves", "critical", "verify"].includes(subarg)
+      ["status", "features", "next", "waves", "critical", "verify"].includes(
+        subarg,
+      )
     ) {
       return "read";
     }
