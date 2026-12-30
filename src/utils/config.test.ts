@@ -90,6 +90,54 @@ describe("Three-layer config loading", () => {
     expect(config.agents.implement).toBe("agy");
   });
 
+  it("should accept a remote-only server overlay merged over a minimal .gwrkrc.json", () => {
+    const parsed = GwrkConfigSchema.safeParse({
+      project: { name: "daybook" },
+      server: { remoteUrl: "https://gwrk.gforge.ai" },
+    });
+    expect(parsed.success).toBe(true);
+    if (parsed.success) {
+      expect(parsed.data.server.port).toBe(18790);
+      expect(parsed.data.server.host).toBe("localhost");
+      expect(parsed.data.server.remoteUrl).toBe("https://gwrk.gforge.ai");
+    }
+
+    fs.writeFileSync(
+      path.join(tmpDir, ".gwrkrc.json"),
+      JSON.stringify({ project: { name: "daybook" } }),
+    );
+    fs.writeFileSync(
+      path.join(tmpDir, ".gwrkrc.local.json"),
+      JSON.stringify({
+        server: {
+          remoteUrl: "https://gwrk.gforge.ai",
+          credentialFile: "/tmp/cred.json",
+          credentialOrigin: "https://gwrk.gforge.ai",
+        },
+      }),
+    );
+
+    const fakeHome = fs.mkdtempSync(path.join(os.tmpdir(), "gwrk-home-"));
+    const originalGwrkHome = process.env.GWRK_HOME;
+    process.env.GWRK_HOME = fakeHome;
+    try {
+      const config = loadConfig(tmpDir);
+      expect(config.project.name).toBe("daybook");
+      expect(config.server.port).toBe(18790);
+      expect(config.server.host).toBe("localhost");
+      expect(config.server.remoteUrl).toBe("https://gwrk.gforge.ai");
+      expect(config.server.credentialFile).toBe("/tmp/cred.json");
+      expect(config.server.credentialOrigin).toBe("https://gwrk.gforge.ai");
+    } finally {
+      if (originalGwrkHome === undefined) {
+        delete process.env.GWRK_HOME;
+      } else {
+        process.env.GWRK_HOME = originalGwrkHome;
+      }
+      fs.rmSync(fakeHome, { recursive: true, force: true });
+    }
+  });
+
   it("should merge .gwrkrc.local.json over project config", () => {
     fs.writeFileSync(
       path.join(tmpDir, ".gwrkrc.json"),

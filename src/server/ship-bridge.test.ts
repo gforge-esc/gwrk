@@ -4,6 +4,8 @@
 
 import { EventEmitter } from "node:events";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { runWithOutputScope } from "../adapters/cli/output-scope.js";
+import type { ShipOrchestrator } from "../engine/ship-orchestrator.js";
 import { ShipBridge } from "./ship-bridge.js";
 import { MessageBuilder } from "./slack-messages.js";
 import { notifySlack } from "./slack-notify.js";
@@ -134,5 +136,97 @@ describe("ShipBridge (FR-005, FR-006)", () => {
       .flatMap((b: any) => b.elements || [])
       .filter((e: any) => e.type === "button");
     expect(buttons.length).toBe(3);
+  });
+});
+
+describe("ShipBridge.getRemoteRunId (FR-010, FR-011)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it("returns undefined initially and returns the remote runId after ship:start flushes", async () => {
+    const emitter = new EventEmitter();
+    const remoteClient = {
+      reportRun: vi.fn().mockResolvedValue({
+        ok: true as const,
+        runId: 501,
+        projectId: "proj-alpha",
+      }),
+      notify: vi.fn().mockResolvedValue({ ok: true as const }),
+    };
+
+    const bridge = new ShipBridge(
+      emitter as unknown as ShipOrchestrator,
+      "/tmp",
+      {
+        remoteClient,
+        projectId: "proj-alpha",
+      },
+    );
+
+    expect(bridge.getRemoteRunId()).toBeUndefined();
+
+    emitter.emit("ship:start", {
+      runId: "local-1",
+      featureId: "057-remote",
+      phaseId: "phase-05",
+      backend: "agy",
+    });
+    await bridge.flush();
+
+    expect(bridge.getRemoteRunId()).toBe(501);
+  });
+
+  it("captures remote runId from ship:complete when ship:start reportRun rejects", async () => {
+    const emitter = new EventEmitter();
+    const remoteClient = {
+      reportRun: vi
+        .fn()
+        .mockRejectedValueOnce(new Error("transient start error"))
+        .mockResolvedValueOnce({
+          ok: true as const,
+          runId: 777,
+          projectId: "proj-alpha",
+        }),
+      notify: vi.fn().mockResolvedValue({ ok: true as const }),
+    };
+
+    await runWithOutputScope(
+      {
+        agentMode: false,
+        stderr: () => {},
+      },
+      async () => {
+        const bridge = new ShipBridge(
+          emitter as unknown as ShipOrchestrator,
+          "/tmp",
+          {
+            remoteClient,
+            projectId: "proj-alpha",
+          },
+        );
+
+        expect(bridge.getRemoteRunId()).toBeUndefined();
+
+        emitter.emit("ship:start", {
+          runId: "local-2",
+          featureId: "057-remote",
+          phaseId: "phase-05",
+          backend: "agy",
+        });
+        await bridge.flush();
+
+        expect(bridge.getRemoteRunId()).toBeUndefined();
+
+        emitter.emit("ship:complete", {
+          runId: "local-2",
+          featureId: "057-remote",
+          phaseId: "phase-05",
+        });
+        await bridge.flush();
+
+        expect(bridge.getRemoteRunId()).toBe(777);
+      },
+    );
   });
 });

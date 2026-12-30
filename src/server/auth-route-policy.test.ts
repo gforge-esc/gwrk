@@ -695,4 +695,98 @@ describe("FR-010 US-006 TR-012: hosted default-deny route policy, HEAD parity, d
       crossOriginRead.headers["access-control-allow-credentials"],
     ).toBeUndefined();
   });
+
+  it("TR-011: wires hosted projects, plan, decisions, and runs routes with auth, CSRF, and isolation", async () => {
+    const f = await createRoutePolicyFixture();
+    const authHeaders = { authorization: `Bearer ${f.operatorKey}` };
+
+    // Unauthenticated requests fail closed with 401
+    for (const url of [
+      "/api/projects",
+      `/api/plan/features?projectId=${f.project.projectId}`,
+      `/api/decisions?projectId=${f.project.projectId}`,
+      `/api/runs?projectId=${f.project.projectId}`,
+    ]) {
+      const denied = await f.server.inject({ method: "GET", url });
+      expect(denied.statusCode, `unauth ${url}`).toBe(401);
+    }
+
+    // Authorized API key reaches all wired read routes
+    const projectsRes = await f.server.inject({
+      method: "GET",
+      url: "/api/projects",
+      headers: authHeaders,
+    });
+    expect(projectsRes.statusCode).toBe(200);
+    expect(projectsRes.json().projects).toHaveLength(1);
+    expect(projectsRes.json().projects[0]?.projectId).toBe(f.project.projectId);
+
+    const runsListRes = await f.server.inject({
+      method: "GET",
+      url: `/api/runs?projectId=${f.project.projectId}`,
+      headers: authHeaders,
+    });
+    expect(runsListRes.statusCode).toBe(200);
+    expect(runsListRes.json()).toEqual({
+      projectId: f.project.projectId,
+      runs: [],
+    });
+
+    // Browser POST /api/runs requires CSRF token
+    const sessionRes = await f.server.inject({
+      method: "GET",
+      url: "/api/auth/session",
+      headers: {
+        authorization: `Bearer ${GOOGLE_TOKEN}`,
+        "x-gwrk-auth-mode": "google_id_token",
+      },
+    });
+    expect(sessionRes.statusCode).toBe(200);
+    const csrfToken = sessionRes.json().csrfToken as string;
+    const rawSetCookie = sessionRes.headers["set-cookie"];
+    const cookies = (
+      Array.isArray(rawSetCookie)
+        ? rawSetCookie
+        : rawSetCookie
+          ? [rawSetCookie]
+          : []
+    )
+      .map((entry) => entry.split(";", 1)[0])
+      .join("; ");
+
+    const missingCsrf = await f.server.inject({
+      method: "POST",
+      url: "/api/runs",
+      headers: {
+        authorization: `Bearer ${GOOGLE_TOKEN}`,
+        "x-gwrk-auth-mode": "google_id_token",
+        origin: ORIGIN,
+        cookie: cookies,
+      },
+      payload: {
+        projectId: f.project.projectId,
+        featureId: "057-remote",
+        command: "ship",
+      },
+    });
+    expect(missingCsrf.statusCode).toBe(403);
+
+    const validRunPost = await f.server.inject({
+      method: "POST",
+      url: "/api/runs",
+      headers: {
+        authorization: `Bearer ${GOOGLE_TOKEN}`,
+        "x-gwrk-auth-mode": "google_id_token",
+        origin: ORIGIN,
+        cookie: cookies,
+        "x-gwrk-csrf-token": csrfToken,
+      },
+      payload: {
+        projectId: f.project.projectId,
+        featureId: "057-remote",
+        command: "ship",
+      },
+    });
+    expect(validRunPost.statusCode).toBe(201);
+  });
 });
