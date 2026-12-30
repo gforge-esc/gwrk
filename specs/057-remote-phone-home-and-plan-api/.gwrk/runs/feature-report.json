@@ -1,12 +1,13 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-12-30T03:16:32.601Z",
+  "generatedAt": "2026-12-30T03:52:53.110Z",
   "featureId": "057-remote-phone-home-and-plan-api",
   "verdict": "GO",
-  "gateSummary": "4/4 phases passed",
+  "gateSummary": "5/5 phases passed",
   "notableFindings": [
     "MODIFY src/utils/config.ts. Add optional `remoteUrl` and `credentialFile` and `credentialOrigin` to `GwrkConfigSchema.server` for FR-009",
-    "NEW src/adapters/http/remote-client.ts. Implement `RemoteServerClient` and `RemoteClientError` and `resolveRemoteServerConfig` for FR-009 and FR-012. Tests: src/adapters/http/remot"
+    "NEW src/adapters/http/remote-client.ts. Implement `RemoteServerClient` and `RemoteClientError` and `resolveRemoteServerConfig` for FR-009 and FR-012. Tests: src/adapters/http/remot",
+    "MODIFY src/commands/ship.ts. Wire `RemoteServerClient` into `ShipBridge` and best-effort `reportRun` with local fallback for FR-011. Tests: src/commands/ship.remote.test.ts"
   ],
   "adrStatus": {
     "maintained": [
@@ -89,14 +90,15 @@
     "challenged": []
   },
   "executionLedger": {
-    "totalCommits": 27,
+    "totalCommits": 33,
     "phasesCompleted": [
       "phase-01",
       "phase-02",
       "phase-03",
-      "phase-04"
+      "phase-04",
+      "phase-05"
     ],
-    "approximateDuration": "24m"
+    "approximateDuration": "25m"
   },
   "deepLinks": {
     "repoUrl": "https://github.com/gforge-esc/gwrk",
