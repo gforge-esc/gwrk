@@ -126,25 +126,28 @@
           "id": "T010",
           "title": "Modify ship-types.ts",
           "description": "MODIFY src/domain/ship-types.ts. Add `ShipCiStatus` union type and optional `ciStatus` on `ShipState` for FR-010 and TR-009",
-          "status": "open",
+          "status": "completed",
           "gateScript": "pnpm build\npnpm exec vitest run src/engine/ship-orchestrator.pr-identity.test.ts src/commands/ship.remote.test.ts src/commands/ship.test.ts",
-          "sp": 1
+          "sp": 1,
+          "completedAt": "2026-12-30T11:47:11.797Z"
         },
         {
           "id": "T011",
           "title": "Modify ship-orchestrator.ts",
           "description": "MODIFY src/engine/ship-orchestrator.ts. Fail-closed pre-CI manifest write before single push in `stagePrCi` and expose `ciStatus` in `getResult()` for FR-009 and FR-010. Tests: src/engine/ship-orchestrator.pr-identity.test.ts",
-          "status": "open",
+          "status": "completed",
           "gateScript": "pnpm build\npnpm exec vitest run src/engine/ship-orchestrator.pr-identity.test.ts src/commands/ship.remote.test.ts src/commands/ship.test.ts",
-          "sp": 1
+          "sp": 1,
+          "completedAt": "2026-12-30T11:47:11.797Z"
         },
         {
           "id": "T012",
           "title": "Modify ship.ts",
           "description": "MODIFY src/commands/ship.ts. Remove post-CI `record ship evidence` commit and push block and record final status in SQLite plus `POST /api/runs` for FR-009 and FR-010. Tests: src/engine/ship-orchestrator.pr-identity.test.ts",
-          "status": "open",
+          "status": "completed",
           "gateScript": "pnpm build\npnpm exec vitest run src/engine/ship-orchestrator.pr-identity.test.ts src/commands/ship.remote.test.ts src/commands/ship.test.ts",
-          "sp": 1
+          "sp": 1,
+          "completedAt": "2026-12-30T11:47:11.797Z"
         }
       ],
       "sp_estimate": 3,
