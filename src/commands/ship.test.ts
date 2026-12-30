@@ -776,7 +776,7 @@ describe("FR-012, FR-017/T003: Execution Manifest Digest", () => {
     });
   });
 
-  it("US-007/T003: writeManifest receives a manifest object with digest array", async () => {
+  it("US-007/T003: delegates execution manifest writing to PR_CI instead of writing post-CI in ship.ts", async () => {
     vi.mocked(execModule.run).mockResolvedValueOnce(undefined);
 
     await program.parseAsync(["node", "test", "ship", "004-ship-loop", "1"]);
@@ -784,11 +784,8 @@ describe("FR-012, FR-017/T003: Execution Manifest Digest", () => {
     const { writeManifest } = await import("../utils/manifest.js");
     const writeManifestMock = vi.mocked(writeManifest);
 
-    expect(writeManifestMock).toHaveBeenCalled();
-    // The second argument is the manifest object
-    const manifest = writeManifestMock.mock.calls[0][1] as Record<string, unknown>;
-    expect(manifest).toHaveProperty("digest");
-    expect(Array.isArray(manifest.digest)).toBe(true);
+    expect(writeManifestMock).not.toHaveBeenCalled();
+    expect(runsModule.recordHistory).toHaveBeenCalledTimes(1);
   });
 
   it("FR-012/T003: Manifest schema includes digest field (negative: missing digest fails validation)", async () => {
@@ -898,7 +895,7 @@ describe("Push upstream tracking for new branches", () => {
     });
   });
 
-  it("commits failed review findings and open tasks with the run manifest", async () => {
+  it("does not commit or push record ship evidence when native ship fails before PR_CI", async () => {
     const { ShipOrchestrator } = await import("../engine/ship-orchestrator.js");
     const { isWorkingTreeClean } = await import("../utils/git.js");
     vi.mocked(isWorkingTreeClean).mockReturnValueOnce(false);
@@ -913,22 +910,24 @@ describe("Push upstream tracking for new branches", () => {
       vi.spyOn(fs, "existsSync").mockReturnValue(true);
       await program.parseAsync(["node", "test", "ship", "001-cli-core", "1"]);
       expect(process.exitCode).toBe(1);
-      const staged = vi.mocked(execModule.run).mock.calls.find(
-        ([command, args]) => command === "git" && args?.[0] === "add",
-      )?.[1] ?? [];
-      expect(staged.map((file) => path.basename(file))).toEqual(
-        expect.arrayContaining(["runs", "tasks.json", "findings.jsonl"]),
+      const gitCalls = vi.mocked(execModule.run).mock.calls.filter(
+        ([command]) => command === "git",
       );
-      const committed = vi.mocked(execModule.run).mock.calls.find(
-        ([command, args]) => command === "git" && args?.[0] === "commit",
-      )?.[1] ?? [];
-      expect(committed.slice(committed.indexOf("--") + 1)).toEqual(staged.slice(1));
+      expect(gitCalls).toHaveLength(0);
+      expect(runsModule.finishRun).toHaveBeenCalledWith(
+        999,
+        expect.objectContaining({
+          exit_code: 1,
+          status: "failed",
+          review_verdict: "NO-GO",
+        }),
+      );
     } finally {
       process.exitCode = 0;
     }
   });
 
-  it("post-manifest push should use 'git push -u origin <branch>' for upstream tracking", async () => {
+  it("emits zero post-manifest git push calls from ship.ts after legacy ship finishes", async () => {
     const { getCurrentBranch, isWorkingTreeClean } = await import("../utils/git.js");
     vi.mocked(getCurrentBranch).mockReturnValue("feat/014-plugin-system");
     vi.mocked(isWorkingTreeClean).mockReturnValue(false);
@@ -937,19 +936,11 @@ describe("Push upstream tracking for new branches", () => {
 
     await program.parseAsync(["node", "test", "ship", "001-cli-core", "1", "--legacy"]);
 
-    // Find the git push call in the run mock
     const pushCalls = vi.mocked(execModule.run).mock.calls.filter(
       (call) => call[0] === "git" && Array.isArray(call[1]) && call[1].includes("push")
     );
 
-    // Should have at least one push call
-    expect(pushCalls.length).toBeGreaterThanOrEqual(1);
-
-    // The push call should include -u origin <branch>
-    const pushArgs = pushCalls[0][1] as string[];
-    expect(pushArgs).toContain("-u");
-    expect(pushArgs).toContain("origin");
-    expect(pushArgs).toContain("feat/014-plugin-system");
+    expect(pushCalls).toHaveLength(0);
   });
   it("uses the verified checkout owner for routing and the run ledger", async () => {
     const { startRun } =

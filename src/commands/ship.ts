@@ -43,7 +43,6 @@ import {
   isPolyglotSourceFile,
   isPolyglotTestFile,
 } from "../domain/test-rules.js";
-import { findingsPath } from "../engine/findings-ledger.js";
 import { PlanStore } from "../engine/plan-store.js";
 import { detectProfile } from "../engine/profile-detector.js";
 import { ShipOrchestrator } from "../engine/ship-orchestrator.js";
@@ -66,17 +65,7 @@ import {
   fail,
   success,
 } from "../utils/format.js";
-import {
-  getCurrentBranch,
-  getCurrentCommit,
-  getDiffStats,
-  isWorkingTreeClean,
-} from "../utils/git.js";
-import {
-  assembleDigest,
-  generateRunId,
-  writeManifest,
-} from "../utils/manifest.js";
+import { getCurrentCommit, getDiffStats } from "../utils/git.js";
 import {
   type TaskState,
   loadTaskState,
@@ -415,6 +404,12 @@ async function shipPhase(
         exit_code: 0,
         duration_s: durationS,
         status: "shipped",
+        ...(result.gateResult !== undefined
+          ? { gate_result: result.gateResult }
+          : {}),
+        ...(result.reviewVerdict !== undefined
+          ? { review_verdict: result.reviewVerdict }
+          : {}),
         ...(result.prNumber ? { pr_number: result.prNumber } : {}),
         ...(result.prUrl ? { pr_url: result.prUrl } : {}),
         ...(result.usage?.inputTokens !== undefined
@@ -526,10 +521,20 @@ async function shipPhase(
       typeof (err as { code?: unknown }).code === "number"
         ? (err as { code: number }).code
         : 1;
-    const failedUsage = orchestrator?.getResult().usage;
+    const failedResult = orchestrator?.getResult();
+    const failedUsage = failedResult?.usage;
     finishRun(runId, {
       exit_code: exitCode,
       duration_s: durationS,
+      status: "failed",
+      ...(failedResult?.gateResult !== undefined
+        ? { gate_result: failedResult.gateResult }
+        : {}),
+      ...(failedResult?.reviewVerdict !== undefined
+        ? { review_verdict: failedResult.reviewVerdict }
+        : {}),
+      ...(failedResult?.prNumber ? { pr_number: failedResult.prNumber } : {}),
+      ...(failedResult?.prUrl ? { pr_url: failedResult.prUrl } : {}),
       ...(failedUsage?.inputTokens !== undefined
         ? { tokens_in: failedUsage.inputTokens }
         : {}),
@@ -561,6 +566,21 @@ async function shipPhase(
       exitCode: Math.max(0, Math.min(255, exitCode)),
       durationS: Math.max(0, durationS),
       status: "failed",
+      ...(typeof failedResult?.prNumber === "number" &&
+      failedResult.prNumber > 0
+        ? { prNumber: failedResult.prNumber }
+        : {}),
+      ...(typeof failedResult?.prUrl === "string" &&
+      (failedResult.prUrl.startsWith("https://") ||
+        failedResult.prUrl.startsWith("http://"))
+        ? { prUrl: failedResult.prUrl }
+        : {}),
+      ...(failedResult?.gateResult !== undefined
+        ? { gateResult: failedResult.gateResult }
+        : {}),
+      ...(failedResult?.reviewVerdict !== undefined
+        ? { reviewVerdict: failedResult.reviewVerdict }
+        : {}),
       ...(failedUsage?.inputTokens !== undefined && failedUsage.inputTokens >= 0
         ? { tokensIn: failedUsage.inputTokens }
         : {}),
@@ -583,93 +603,26 @@ async function shipPhase(
     fail("ship", exitCode, durationS, runId);
   }
 
-  // Write Execution Manifest (ADR-003)
-  try {
-    const finishedAt = new Date().toISOString();
-    const durationS = Math.round((Date.now() - startTime) / 1000);
-    const gitCommit = getCurrentCommit(cwd);
-    const gitBranch = getCurrentBranch(cwd);
-    const { filesChanged, linesAdded, linesDeleted } = getDiffStats(
-      cwd,
-      `${gitCommit}~1`,
-    );
-
-    const manifestId = generateRunId(startedAt, "ship", phaseId);
-    const featureDir = path.join(cwd, "specs", feature);
-    const result = orchestrator?.getResult();
-    const device = loadDevice();
-
-    writeManifest(featureDir, {
-      runId: manifestId,
-      feature,
-      phase: phaseId,
-      command: "ship",
-      agent: backend,
-      model: selectedModel || "unknown",
-      ...(device?.id ? { deviceId: device.id } : {}),
-      ...(device?.hostname ? { hostname: device.hostname } : {}),
-      ...(result?.usage ? { usage: result.usage } : {}),
-      startedAt,
-      finishedAt,
-      durationS,
-      exitCode,
-      attempt: 1,
-      gateResult: result?.gateResult,
-      reviewVerdict: result?.reviewVerdict,
-      filesChanged,
-      linesAdded,
-      linesDeleted,
-      gitCommit,
-      gitBranch,
-      digest: assembleDigest(
-        path.join(cwd, ".runs", `${feature}_p${normalizedPhase}.events`),
-      ),
+  // Record final ship telemetry in local SQLite history without git mutations (FR-009, FR-010).
+  if (overrides.ledger) {
+    const finalResult = orchestrator?.getResult();
+    recordHistory({
+      project_id: overrides.projectId,
+      feature_id: feature,
+      run_id: runId,
+      from_status: "open",
+      to_status: exitCode === 0 ? "completed" : "open",
+      metadata: JSON.stringify({
+        command: "ship",
+        ...(finalResult?.ciStatus !== undefined
+          ? { ciStatus: finalResult.ciStatus }
+          : {}),
+        ...(typeof finalResult?.prNumber === "number" &&
+        finalResult.prNumber > 0
+          ? { prNumber: finalResult.prNumber }
+          : {}),
+      }),
     });
-
-    if (overrides.ledger) {
-      recordHistory({
-        project_id: overrides.projectId,
-        feature_id: feature,
-        run_id: runId,
-        from_status: "open",
-        to_status: exitCode === 0 ? "completed" : "open",
-        metadata: JSON.stringify({ command: "ship", manifestId }),
-      });
-    }
-
-    // Post-manifest commit: ensure working tree is clean before returning.
-    try {
-      const manifestDir = path.join(featureDir, ".gwrk", "runs");
-      const evidencePaths = [manifestDir];
-      if (exitCode !== 0 && orchestrator) {
-        evidencePaths.push(
-          ...[
-            path.join(featureDir, ".gwrk", "tasks.json"),
-            findingsPath(featureDir),
-          ].filter((file) => fs.existsSync(file)),
-        );
-      }
-      await run("git", ["add", ...evidencePaths], { cwd });
-      if (!isWorkingTreeClean(cwd)) {
-        await run(
-          "git",
-          [
-            "commit",
-            "-m",
-            `chore(${feature}): record ship evidence`,
-            "--",
-            ...evidencePaths,
-          ],
-          { cwd, env: { ...process.env, GWRK_SHIP: "1" } },
-        );
-        const currentBranch = getCurrentBranch(cwd);
-        await run("git", ["push", "-u", "origin", currentBranch], { cwd });
-      }
-    } catch (pushErr) {
-      warnCli(`Warning: Could not commit/push execution manifest: ${pushErr}`);
-    }
-  } catch (manifestError) {
-    warnCli(`Warning: Could not write execution manifest: ${manifestError}`);
   }
 
   return exitCode;

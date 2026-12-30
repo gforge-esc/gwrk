@@ -101,6 +101,7 @@ import { appendFinding, findingsPath } from "./findings-ledger.js";
 import { detectProfile } from "./profile-detector.js";
 import { parseReturnedVerdict } from "./returned-verdict.js";
 import {
+  type ShipCiStatus,
   type ShipRunConfig,
   ShipStage,
   type ShipStageResult,
@@ -465,6 +466,7 @@ export class ShipOrchestrator extends EventEmitter {
     stage: ShipStage;
     gateResult?: "PASS" | "FAIL";
     reviewVerdict?: "GO" | "NO-GO";
+    ciStatus?: ShipCiStatus;
     usage?: ShipState["usage"];
   } {
     return {
@@ -473,6 +475,7 @@ export class ShipOrchestrator extends EventEmitter {
       stage: this.state.stage,
       gateResult: this.state.gateResult,
       reviewVerdict: this.state.reviewVerdict,
+      ciStatus: this.state.ciStatus,
       usage: this.state.usage,
     };
   }
@@ -2663,6 +2666,7 @@ export class ShipOrchestrator extends EventEmitter {
     for (let attempt = 1; ; attempt++) {
       try {
         await withSpinnerAsync("waiting for required CI", () => check(true));
+        this.state.ciStatus = "passed";
         return;
       } catch (requiredErr: unknown) {
         const msg =
@@ -2681,7 +2685,10 @@ export class ShipOrchestrator extends EventEmitter {
         }
 
         // Anything else that is not absence is a real verdict.
-        if (!CHECKS_ABSENT.test(msg)) throw requiredErr;
+        if (!CHECKS_ABSENT.test(msg)) {
+          this.state.ciStatus = "failed";
+          throw requiredErr;
+        }
 
         if (attempt >= ABSENCE_POLL_ATTEMPTS) {
           logCliOutput(
@@ -2699,12 +2706,15 @@ export class ShipOrchestrator extends EventEmitter {
 
     try {
       await withSpinnerAsync("waiting for CI", () => check(false));
+      this.state.ciStatus = "passed";
     } catch (anyErr: unknown) {
       const msg = anyErr instanceof Error ? anyErr.message : String(anyErr);
       if (CHECKS_ABSENT.test(msg)) {
         logCliOutput("  No CI checks configured — skipping CI wait.");
+        this.state.ciStatus = "skipped";
         return;
       }
+      this.state.ciStatus = "failed";
       throw anyErr; // Re-throw real CI failures
     }
   }
@@ -2714,7 +2724,8 @@ export class ShipOrchestrator extends EventEmitter {
     const branchName = this.state.branchName;
     const specName = this.config.featureId;
 
-    // Write pre-PR execution manifest so the PR commit carries it for remote harvest
+    // Write pre-PR execution manifest so the PR commit carries it for remote harvest.
+    // Fail closed before committing or pushing so partial state never reaches origin (FR-009).
     try {
       const featureDir = path.join(
         this.config.cwd,
@@ -2729,18 +2740,34 @@ export class ShipOrchestrator extends EventEmitter {
             (Date.now() - new Date(this.state.startedAt).getTime()) / 1000,
           ),
         );
-        const gitCommit = getCurrentCommit(this.config.cwd, this.config.gitEnv);
+        const gitCommit =
+          getCurrentCommit(this.config.cwd, this.config.gitEnv) || "unknown";
         const gitBranch =
-          branchName || getCurrentBranch(this.config.cwd, this.config.gitEnv);
+          branchName ||
+          getCurrentBranch(this.config.cwd, this.config.gitEnv) ||
+          "unknown";
         const diff = getDiffStats(
           this.config.cwd,
           `${gitCommit}~1`,
           this.config.gitEnv,
-        );
+        ) ?? { filesChanged: 0, linesAdded: 0, linesDeleted: 0 };
         const phaseNum = this.config.phaseId
           .replace("phase-", "")
           .replace(/^0+/, "");
         const device = loadDevice();
+        let digest: string[] = [];
+        try {
+          digest =
+            assembleDigest(
+              path.join(
+                this.config.cwd,
+                ".runs",
+                `${this.config.featureId}_p${phaseNum}.events`,
+              ),
+            ) ?? [];
+        } catch {
+          digest = [];
+        }
 
         writeManifest(featureDir, {
           runId: generateRunId(
@@ -2768,17 +2795,19 @@ export class ShipOrchestrator extends EventEmitter {
           linesDeleted: diff.linesDeleted,
           gitCommit,
           gitBranch,
-          digest: assembleDigest(
-            path.join(
-              this.config.cwd,
-              ".runs",
-              `${this.config.featureId}_p${phaseNum}.events`,
-            ),
-          ),
+          digest,
         });
       }
-    } catch {
-      // Non-fatal: ship.ts post-run fallback also writes manifest
+    } catch (manifestErr: unknown) {
+      const msg =
+        manifestErr instanceof Error
+          ? manifestErr.message
+          : String(manifestErr);
+      return {
+        success: false,
+        exitCode: 1,
+        error: `Pre-PR execution manifest write failed: ${msg}`,
+      };
     }
 
     // ── Git housekeeping: commit any uncommitted changes and push ──

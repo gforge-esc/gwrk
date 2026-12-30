@@ -379,7 +379,10 @@ async function runStagePrCiWithTrace(opts: {
   ) => {
     const target = String(filePath);
     const text = typeof data === "string" ? data : String(data);
-    if (target.includes(".gwrk/runs/")) {
+    if (
+      target.includes(".gwrk/runs/") &&
+      !target.endsWith("feature-report.json")
+    ) {
       if (opts.manifestWriteError) {
         events.push(`manifest:error:${target}`);
         throw opts.manifestWriteError;
