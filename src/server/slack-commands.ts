@@ -481,8 +481,10 @@ function hasCheckoutSymlinkEscape(
   }
 
   try {
-    fs.lstatSync(path.join(specs, featureInput));
-    return true;
+    const exactStat = fs.lstatSync(path.join(specs, featureInput));
+    if (!exactStat.isFile()) {
+      return true;
+    }
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") return true;
   }
@@ -491,6 +493,13 @@ function hasCheckoutSymlinkEscape(
   try {
     for (const entry of fs.readdirSync(specs)) {
       if (!entry.startsWith(prefix)) continue;
+      try {
+        const entryStat = fs.lstatSync(path.join(specs, entry));
+        if (entryStat.isFile()) continue;
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "ENOENT") continue;
+        return true;
+      }
       if (!scopedFeatureDirectory(projectRoot, entry)) {
         return true;
       }
@@ -750,7 +759,7 @@ const handlers: Record<string, SlashCommandHandler> = {
             planFeature = planStatus.features.find(
               (f) => f.id === lookupFeatureId,
             );
-            if (!planFeature && !checkout) {
+            if (!planFeature && !scopedFeatureEntry) {
               const prefix = /^\d+$/.test(lookupFeatureId)
                 ? lookupFeatureId
                 : `${lookupFeatureId}-`;
@@ -890,7 +899,9 @@ const handlers: Record<string, SlashCommandHandler> = {
           type: "section",
           text: {
             type: "mrkdwn",
-            text: `*Feature ${lookupFeatureId}:* ${featureDispatch.status} (${featureDispatch.phaseId})`,
+            text: metadataOnly
+              ? `*Active dispatch:* ${featureDispatch.status}`
+              : `*Feature ${lookupFeatureId}:* ${featureDispatch.status} (${featureDispatch.phaseId})`,
           },
         });
       }
@@ -903,27 +914,51 @@ const handlers: Record<string, SlashCommandHandler> = {
           : listRuns(lookupFeatureId, projectId);
         if (runs.length > 0) {
           hasRuns = true;
-          const recent = runs.slice(0, 5);
-          let text = `*Recent runs for ${lookupFeatureId}:*`;
-          for (const r of recent) {
-            const status =
-              r.exit_code === 0 ? "✅" : r.exit_code === null ? "🔄" : "❌";
-            const phase = r.phase_id || "—";
-            const agent = r.agent_backend || "—";
-            const dur = r.duration_s != null ? `${r.duration_s}s` : "running";
-            const gate = r.gate_result ? ` [${r.gate_result}]` : "";
-            text += `\n${status} ${phase} · ${agent} · ${dur}${gate}`;
+          if (metadataOnly) {
+            const latest = runs[0];
+            const verdictParts: string[] = [];
+            if (latest.exit_code !== null && latest.exit_code !== undefined) {
+              verdictParts.push(`exit ${latest.exit_code}`);
+            }
+            if (latest.gate_result) {
+              verdictParts.push(`gate ${latest.gate_result}`);
+            }
+            if (latest.review_verdict) {
+              verdictParts.push(`review ${latest.review_verdict}`);
+            }
+            const text =
+              verdictParts.length > 0
+                ? `*Recent runs:* ${runs.length}\n• Latest run verdict: ${verdictParts.join(" · ")}`
+                : `*Recent runs:* ${runs.length}`;
+            blocks.push({
+              type: "section",
+              text: { type: "mrkdwn", text },
+            });
+          } else {
+            const recent = runs.slice(0, 5);
+            let text = `*Recent runs for ${lookupFeatureId}:*`;
+            for (const r of recent) {
+              const status =
+                r.exit_code === 0 ? "✅" : r.exit_code === null ? "🔄" : "❌";
+              const phase = r.phase_id || "—";
+              const agent = r.agent_backend || "—";
+              const dur = r.duration_s != null ? `${r.duration_s}s` : "running";
+              const gate = r.gate_result ? ` [${r.gate_result}]` : "";
+              text += `\n${status} ${phase} · ${agent} · ${dur}${gate}`;
+            }
+            blocks.push({
+              type: "section",
+              text: { type: "mrkdwn", text },
+            });
           }
-          blocks.push({
-            type: "section",
-            text: { type: "mrkdwn", text },
-          });
         } else if (!featureDispatch) {
           blocks.push({
             type: "section",
             text: {
               type: "mrkdwn",
-              text: `*Feature ${lookupFeatureId}:* No dispatch runs found.`,
+              text: metadataOnly
+                ? "*No dispatch runs found.*"
+                : `*Feature ${lookupFeatureId}:* No dispatch runs found.`,
             },
           });
         }
@@ -937,7 +972,9 @@ const handlers: Record<string, SlashCommandHandler> = {
           type: "section",
           text: {
             type: "mrkdwn",
-            text: `*Ship runs on disk:* ${diskRunFiles.length} (latest: \`${diskRunFiles[0]}\`)`,
+            text: metadataOnly
+              ? `*Ship runs on disk:* ${diskRunFiles.length}`
+              : `*Ship runs on disk:* ${diskRunFiles.length} (latest: \`${diskRunFiles[0]}\`)`,
           },
         });
       }

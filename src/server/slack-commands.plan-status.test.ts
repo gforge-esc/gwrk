@@ -8,6 +8,7 @@ import {
   mkdtempSync,
   realpathSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { devNull, tmpdir } from "node:os";
@@ -1553,6 +1554,242 @@ describe("FR-005 / US-003 / TR-005: Plan-backed /gwrk status <feature> and open-
       expect(shippedTexts[2]).toContain(
         "https://gwrk.gforge.ai/?project=shipped-proj&view=initiatives&stage=all",
       );
+    } finally {
+      db.close();
+    }
+  });
+
+  it("FR-005: redacts legacy /gwrk status <feature> fallback under metadata-only when absent from PlanStore", async () => {
+    const tmp = mkdtempSync(join(tmpdir(), "gwrk-slack-legacy-redact-"));
+    tempDirs.push(tmp);
+    const repo = initCommittedRepo(
+      join(tmp, "private-legacy"),
+      "org/canary-private-legacy",
+    );
+    const legacyFeatureId = "099-canary-secret-legacy";
+    const diskRunFile = "2026-12-29_secret_disk_run.json";
+    const runsDir = join(repo, "specs", legacyFeatureId, ".gwrk", "runs");
+    mkdirSync(runsDir, { recursive: true });
+    writeFileSync(
+      join(runsDir, diskRunFile),
+      JSON.stringify({ exit_code: 0, phase_id: "phase-09-secret" }),
+    );
+
+    const projectId = resolveProjectId(repo);
+    const db = openDatabase({ dbPath: join(tmp, "gwrk.db") });
+    const registry = createSqliteProjectRegistryAdapter({ db });
+    registry.enrollProject({
+      ...SYNTHETIC_PROJECT_ALPHA,
+      projectId,
+      slug: "private-slug",
+      repoSlug: "org/canary-private-legacy",
+      notificationPolicy: "metadata-only",
+      legacyProjectIds: [],
+      localRoot: repo,
+    });
+    registry.setRoleBinding({
+      projectId,
+      principalType: "slack_user",
+      principalId: `${SYNTHETIC_WORKSPACE_ID}:${SYNTHETIC_USER_VIEWER}`,
+      role: "viewer",
+    });
+
+    // Seed a different feature in PlanStore so lazy hydration does not import 099-canary-secret-legacy
+    const store = new PlanStore(projectId, db);
+    store.addFeature({
+      id: "001-existing-feature",
+      name: "001-existing-feature",
+      status: "SHIPPED",
+      sp_total: 1,
+    });
+
+    recordRun(
+      {
+        feature_id: legacyFeatureId,
+        phase_id: "phase-09-secret",
+        project_id: projectId,
+        command: "ship",
+        agent_backend: "canary-agent",
+        exit_code: 0,
+        duration_s: 42,
+        gate_result: "PASS",
+        review_verdict: "GO",
+      },
+      db,
+    );
+
+    const queueWithDispatch = {
+      getQueue: vi.fn().mockReturnValue({
+        active: [
+          {
+            featureId: legacyFeatureId,
+            phaseId: "phase-09-secret",
+            status: "running",
+          },
+        ],
+        queued: [],
+        throttled: false,
+        paused: false,
+      }),
+      getDispatch: vi.fn((fid: string) =>
+        fid === legacyFeatureId
+          ? {
+              featureId: legacyFeatureId,
+              phaseId: "phase-09-secret",
+              status: "running",
+            }
+          : undefined,
+      ),
+      enqueue: vi.fn(),
+      pause: vi.fn(),
+    } as unknown as DispatchQueue;
+
+    const routingService = createProjectRoutingService({ registry });
+    const viewerCtx = buildBaseContext(
+      repo,
+      projectId,
+      routingService,
+      db,
+      undefined,
+      {
+        userId: SYNTHETIC_USER_VIEWER,
+        queue: queueWithDispatch,
+        portalOrigin: "https://gwrk.gforge.ai",
+      },
+    );
+
+    try {
+      // Prefix lookup expands 099 -> 099-canary-secret-legacy; all sensitive identifiers must stay redacted
+      const activeRes = await handleSlashCommand("status 099", viewerCtx);
+      expect(activeRes.response_type).toBe("ephemeral");
+      const activeText = JSON.stringify(activeRes.blocks);
+      expect(activeText).toContain("*Active dispatch:* running");
+      expect(activeText).toContain("*Recent runs:* 1");
+      expect(activeText).toContain("exit 0");
+      expect(activeText).toContain("gate PASS");
+      expect(activeText).toContain("review GO");
+      expect(activeText).toContain("*Ship runs on disk:* 1");
+      expect(activeText).toContain(
+        "https://gwrk.gforge.ai/?project=private-slug&view=overview",
+      );
+      for (const canary of [
+        legacyFeatureId,
+        "phase-09-secret",
+        "canary-agent",
+        diskRunFile,
+        "canary-private-legacy",
+      ]) {
+        expect(activeText).not.toContain(canary);
+      }
+
+      // Empty runs fallback under metadata-only must also omit feature ID
+      const emptyFeatureId = "098-canary-empty-legacy";
+      const emptyRes = await handleSlashCommand(
+        `status ${emptyFeatureId}`,
+        viewerCtx,
+      );
+      expect(emptyRes.response_type).toBe("ephemeral");
+      const emptyText = JSON.stringify(emptyRes.blocks);
+      expect(emptyText).toContain("*No dispatch runs found.*");
+      expect(emptyText).not.toContain(emptyFeatureId);
+    } finally {
+      db.close();
+    }
+  });
+
+  it("FR-005: resolves PLANNED PlanStore feature despite prefix-matching regular file while still blocking external symlink", async () => {
+    const tmp = mkdtempSync(join(tmpdir(), "gwrk-slack-regular-file-prefix-"));
+    tempDirs.push(tmp);
+    const repo = initCommittedRepo(join(tmp, "alpha"), "org/alpha");
+    const foreignRepo = initCommittedRepo(join(tmp, "beta"), "org/beta");
+    const specsDir = join(repo, "specs");
+    mkdirSync(specsDir, { recursive: true });
+    // Regular files sharing prefixes with PLANNED features (no specs/<feature>/ directory yet)
+    writeFileSync(join(specsDir, "058-notes.md"), "# Notes\n");
+    writeFileSync(
+      join(specsDir, "058-planned-feature-notes.md"),
+      "# Planned Feature Notes\n",
+    );
+
+    const projectId = resolveProjectId(repo);
+    const db = openDatabase({ dbPath: join(tmp, "gwrk.db") });
+    const registry = createSqliteProjectRegistryAdapter({ db });
+    registry.enrollProject({
+      ...SYNTHETIC_PROJECT_ALPHA,
+      projectId,
+      legacyProjectIds: [],
+      localRoot: repo,
+    });
+    registry.setRoleBinding({
+      projectId,
+      principalType: "slack_user",
+      principalId: `${SYNTHETIC_WORKSPACE_ID}:${SYNTHETIC_USER_VIEWER}`,
+      role: "viewer",
+    });
+
+    const store = new PlanStore(projectId, db);
+    store.addFeature({
+      id: "058-planned-feature",
+      name: "Planned Feature Without Spec Dir",
+      status: "PLANNED",
+      sp_total: 5,
+    });
+    store.addPhase({
+      id: "058-planned-feature/phase-01",
+      feature_id: "058-planned-feature",
+      name: "Initial Planned Phase",
+      status: "PLANNED",
+      health: "CLEAN",
+      sp_estimate: 5,
+      seq: 1,
+    });
+
+    const routingService = createProjectRoutingService({ registry });
+    const viewerCtx = buildBaseContext(
+      repo,
+      projectId,
+      routingService,
+      db,
+      undefined,
+      {
+        userId: SYNTHETIC_USER_VIEWER,
+        portalOrigin: "https://gwrk.gforge.ai",
+      },
+    );
+
+    try {
+      // Exact PLANNED feature lookup succeeds despite prefix-matching regular file specs/058-planned-feature-notes.md
+      const exactRes = await handleSlashCommand(
+        "status 058-planned-feature",
+        viewerCtx,
+      );
+      expect(exactRes.response_type).toBe("ephemeral");
+      const exactText = JSON.stringify(exactRes.blocks);
+      expect(exactText).toContain("058-planned-feature");
+      expect(exactText).toContain("Planned Feature Without Spec Dir");
+      expect(exactText).toContain("Initial Planned Phase");
+      expect(exactText).toContain(
+        "https://gwrk.gforge.ai/?project=alpha&initiative=058-planned-feature",
+      );
+
+      // Numeric prefix lookup also succeeds despite regular file specs/058-notes.md
+      const prefixRes = await handleSlashCommand("status 058", viewerCtx);
+      const prefixText = JSON.stringify(prefixRes.blocks);
+      expect(prefixText).toContain("058-planned-feature");
+      expect(prefixText).toContain("Planned Feature Without Spec Dir");
+
+      // Adding a prefix-matching external symlink MUST still block PlanStore lookup
+      const foreignFeatureDir = join(foreignRepo, "specs", "058-foreign");
+      mkdirSync(foreignFeatureDir, { recursive: true });
+      symlinkSync(
+        foreignFeatureDir,
+        join(specsDir, "058-foreign-escape"),
+        "dir",
+      );
+      const escapedRes = await handleSlashCommand("status 058", viewerCtx);
+      const escapedText = JSON.stringify(escapedRes.blocks);
+      expect(escapedText).not.toContain("Planned Feature Without Spec Dir");
+      expect(escapedText).toContain("No dispatch runs found");
     } finally {
       db.close();
     }
