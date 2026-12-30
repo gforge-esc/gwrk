@@ -9,10 +9,12 @@ import { describe, expect, it } from "vitest";
 import { parse as parseYaml } from "yaml";
 import {
   DecisionsResponseSchema,
+  PlanFeatureDetailResponseSchema,
   PlanFeaturesResponseSchema,
   PlanVerifyResponseSchema,
   PlanWavesResponseSchema,
   ProjectsResponseSchema,
+  RunDetailResponseSchema,
   RunsListResponseSchema,
 } from "../../domain/plan-api.js";
 import { LOGIN_ENTRY } from "./portal-html.js";
@@ -1423,7 +1425,7 @@ function parseHtmlNodes(html: string): DomNode[] {
         cursor += 1;
         break;
       }
-      const attrMatch = html.slice(cursor).match(/^[^\s=/>"']+/);
+      const attrMatch = html.slice(cursor).match(/^[^\s=\/>"']+/);
       if (!attrMatch) {
         cursor += 1;
         continue;
@@ -2843,6 +2845,847 @@ describe("FR-009 / US-006 / TR-009: Authenticated Level 0 Portfolio and Level 1 
       expect(emptyPortal.unhandledRejections).toEqual([]);
     } finally {
       emptyPortal.cleanup();
+    }
+  });
+});
+
+/* =========================================================================
+ * Phase 4 (FR-010 / US-007 / TR-010 / TC-007):
+ * Authenticated Level 2 and Level 3 Initiative Detail and Run Log Viewer
+ * ========================================================================= */
+
+function buildFeature057InitiativeDetailMocks() {
+  const featureDetailPayload = PlanFeatureDetailResponseSchema.parse({
+    projectId: "proj-gwrk",
+    feature: {
+      id: "057-remote-phone-home",
+      name: "Remote Phone Home and Plan API",
+      status: "IN_PROGRESS",
+      spTotal: 21,
+      phases: [
+        {
+          id: "057-remote-phone-home/phase-01",
+          featureId: "057-remote-phone-home",
+          name: "Phase 1 Storage",
+          status: "SHIPPED",
+          health: "healthy",
+          spEstimate: 5,
+          seq: 1,
+        },
+        {
+          id: "057-remote-phone-home/phase-02",
+          featureId: "057-remote-phone-home",
+          name: "Phase 2 HTTP Routes",
+          status: "IN_PROGRESS",
+          health: "healthy",
+          spEstimate: 8,
+          seq: 2,
+        },
+        {
+          id: "057-remote-phone-home/phase-03",
+          featureId: "057-remote-phone-home",
+          name: "Phase 3 Auth Wiring",
+          status: "DEFINED",
+          health: "healthy",
+          spEstimate: 5,
+          seq: 3,
+        },
+        {
+          id: "057-remote-phone-home/phase-04",
+          featureId: "057-remote-phone-home",
+          name: "Phase 4 Rollout",
+          status: "PLANNED",
+          health: "healthy",
+          spEstimate: 3,
+          seq: 4,
+        },
+      ],
+    },
+    phases: [
+      {
+        id: "057-remote-phone-home/phase-01",
+        name: "Phase 1 Storage",
+        status: "SHIPPED",
+        health: "healthy",
+        spEstimate: 5,
+        seq: 1,
+        tasks: [
+          {
+            id: "T001",
+            title: "Create remote runs table",
+            status: "completed",
+            sp: 3,
+            gate: {
+              path: "specs/057-remote-phone-home/gates/T001-gate.sh",
+              exists: true,
+              authored: true,
+              latestExitCode: 0,
+            },
+          },
+        ],
+      },
+      {
+        id: "057-remote-phone-home/phase-02",
+        name: "Phase 2 HTTP Routes",
+        status: "IN_PROGRESS",
+        health: "healthy",
+        spEstimate: 8,
+        seq: 2,
+        tasks: [
+          {
+            id: "T002",
+            title: "Wire GET /api/plan/features detail route",
+            status: "in_progress",
+            sp: 5,
+            gate: {
+              path: "specs/057-remote-phone-home/gates/T002-gate.sh",
+              exists: true,
+              authored: true,
+              latestExitCode: 1,
+            },
+          },
+        ],
+      },
+      {
+        id: "057-remote-phone-home/phase-03",
+        name: "Phase 3 Auth Wiring",
+        status: "DEFINED",
+        health: "healthy",
+        spEstimate: 5,
+        seq: 3,
+        tasks: [
+          {
+            id: "T003",
+            title: "Add redacted run log snippet endpoint",
+            status: "open",
+            sp: 3,
+            gate: {
+              path: "specs/057-remote-phone-home/gates/T003-gate.sh",
+              exists: false,
+              authored: false,
+              latestExitCode: null,
+            },
+          },
+        ],
+      },
+      {
+        id: "057-remote-phone-home/phase-04",
+        name: "Phase 4 Rollout",
+        status: "PLANNED",
+        health: "healthy",
+        spEstimate: 3,
+        seq: 4,
+        tasks: [],
+      },
+    ],
+    commitments: [
+      {
+        kind: "spec",
+        path: "specs/057-remote-phone-home/spec.md",
+        exists: true,
+      },
+      {
+        kind: "plan",
+        path: "specs/057-remote-phone-home/plan.md",
+        exists: true,
+      },
+      {
+        kind: "tasks",
+        path: "specs/057-remote-phone-home/tasks.json",
+        exists: false,
+      },
+      {
+        kind: "contracts",
+        path: "specs/057-remote-phone-home/contracts",
+        exists: true,
+      },
+      {
+        kind: "gates",
+        path: "specs/057-remote-phone-home/gates",
+        exists: true,
+      },
+    ],
+    openPrs: [
+      {
+        featureId: "057-remote-phone-home",
+        phaseId: "phase-02",
+        prNumber: 274,
+        prUrl: "https://github.com/gforge-esc/gwrk/pull/274",
+      },
+    ],
+    recentRuns: [
+      {
+        id: 14552,
+        projectId: "proj-gwrk",
+        featureId: "057-remote-phone-home",
+        phaseId: "phase-02",
+        command: "gwrk ship",
+        agentBackend: "agy",
+        model: "gemini-neon",
+        workflow: "gwrk-ship",
+        attempt: 1,
+        startedAt: "2026-12-29T23:10:00.000Z",
+        finishedAt: "2026-12-29T23:13:05.000Z",
+        exitCode: 0,
+        durationS: 185,
+        gateResult: "PASS",
+        reviewVerdict: "GO",
+        retryReason: null,
+        filesChanged: 5,
+        linesAdded: 180,
+        linesDeleted: 14,
+        prNumber: 274,
+        prUrl: "https://github.com/gforge-esc/gwrk/pull/274",
+        status: "open",
+        mergeCommitSha: null,
+        deviceId: "dev-1",
+        hostname: "runner-1",
+        tokensIn: 9500,
+        tokensOut: 2800,
+        costUsd: 0.11,
+      },
+      {
+        id: 14551,
+        projectId: "proj-gwrk",
+        featureId: "057-remote-phone-home",
+        phaseId: "phase-01",
+        command: "gwrk ship",
+        agentBackend: "claude",
+        model: "sonnet",
+        workflow: "gwrk-ship",
+        attempt: 1,
+        startedAt: "2026-12-29T22:10:00.000Z",
+        finishedAt: "2026-12-29T22:11:35.000Z",
+        exitCode: 1,
+        durationS: 95,
+        gateResult: "FAIL",
+        reviewVerdict: "NO-GO",
+        retryReason: "T002 gate failed",
+        filesChanged: 2,
+        linesAdded: 40,
+        linesDeleted: 8,
+        prNumber: null,
+        prUrl: null,
+        status: "failed",
+        mergeCommitSha: null,
+        deviceId: "dev-1",
+        hostname: "runner-1",
+        tokensIn: 6200,
+        tokensOut: 1900,
+        costUsd: 0.08,
+      },
+    ],
+  });
+
+  const runDetail14552 = RunDetailResponseSchema.parse({
+    projectId: "proj-gwrk",
+    run: {
+      ...featureDetailPayload.recentRuns[0],
+      logSnippet:
+        "[REDACTED] gate T001 passed\n[exit:0 | 185s] review verdict GO",
+    },
+  });
+
+  const runDetail14551 = RunDetailResponseSchema.parse({
+    projectId: "proj-gwrk",
+    run: {
+      ...featureDetailPayload.recentRuns[1],
+      logSnippet: "T002 gate failed with exit 1\n[exit:1 | 95s]",
+    },
+  });
+
+  return {
+    featureDetailPayload,
+    runDetail14552,
+    runDetail14551,
+  };
+}
+
+function findPhaseDetails(
+  root: DomElement,
+  phaseShortId: string,
+  phaseName: string,
+): DomElement | undefined {
+  return root.querySelectorAll("details").find((d) => {
+    const summaryText = d.querySelector("summary")?.textContent ?? "";
+    if (summaryText.includes("14552") || summaryText.includes("14551")) {
+      return false;
+    }
+    return (
+      summaryText.includes(phaseName) || summaryText.includes(phaseShortId)
+    );
+  });
+}
+
+function findRunDetails(
+  root: DomElement,
+  runId: number,
+): DomElement | undefined {
+  return root.querySelectorAll("details").find((d) => {
+    const summaryText = d.querySelector("summary")?.textContent ?? "";
+    return summaryText.includes(String(runId));
+  });
+}
+
+describe("FR-010 / US-007 / TR-010: Authenticated Level 2 and Level 3 Initiative Detail and Run Log Viewer", () => {
+  it("FR-010: renders Level 2 and Level 3 Initiative detail with phases, 1:1 gates, commitments, and run log viewer", async () => {
+    const baseMocks = buildFeature057Mocks();
+    const detailMocks = buildFeature057InitiativeDetailMocks();
+
+    const detailFetch: FetchHandler = async (rawUrl) => {
+      const parsed = new URL(rawUrl, "https://gwrk.gforge.ai");
+      if (parsed.pathname === "/api/auth/session") {
+        return makeResponse(200, {
+          ok: true,
+          expiresAt: "2026-12-30T00:00:00.000Z",
+          csrfToken: "csrf-058-l2-l3",
+        });
+      }
+      if (parsed.pathname === "/api/projects") {
+        return makeResponse(200, baseMocks.projectsPayload);
+      }
+      if (parsed.pathname === "/api/plan/features/057-remote-phone-home") {
+        return makeResponse(200, detailMocks.featureDetailPayload);
+      }
+      if (parsed.pathname === "/api/runs") {
+        const runId = parsed.searchParams.get("runId");
+        if (runId === "14552") {
+          return makeResponse(200, detailMocks.runDetail14552);
+        }
+        if (runId === "14551") {
+          return makeResponse(200, detailMocks.runDetail14551);
+        }
+        return makeResponse(200, baseMocks.runsPayload);
+      }
+      throw new Error(`Unexpected fetch in Level 2/3 mock: ${rawUrl}`);
+    };
+
+    // 1. Deep-linked Initiative with short ?phase=phase-02 and ?run=14552
+    const portal = mountPortalDom({
+      initialUrl:
+        "https://gwrk.gforge.ai/?project=gwrk&initiative=057-remote-phone-home&phase=phase-02&run=14552",
+      fetchHandler: detailFetch,
+    });
+    try {
+      await flushAsync();
+
+      const splash = portal.document.getElementById("splash-curtain");
+      expect(splash?.getAttribute("data-dismissed")).toBe("true");
+
+      const featureCall = portal.fetchCalls.find((c) => {
+        const u = new URL(c.url, "https://gwrk.gforge.ai");
+        return (
+          u.pathname === "/api/plan/features/057-remote-phone-home" &&
+          u.searchParams.get("project") === "gwrk"
+        );
+      });
+      expect(featureCall).toBeDefined();
+      expect(featureCall?.init?.credentials).toBe("same-origin");
+
+      const runCall14552 = portal.fetchCalls.find((c) => {
+        const u = new URL(c.url, "https://gwrk.gforge.ai");
+        return (
+          u.pathname === "/api/runs" &&
+          u.searchParams.get("project") === "gwrk" &&
+          u.searchParams.get("runId") === "14552"
+        );
+      });
+      expect(runCall14552).toBeDefined();
+      expect(runCall14552?.init?.credentials).toBe("same-origin");
+
+      const active = portal.activePanel();
+      expect(active).not.toBeNull();
+      const fullText = active?.textContent ?? "";
+
+      // Initiative header: ID, name, lifecycle stage, total SP, open PR badge, CLI hint
+      expect(fullText).toContain("057-remote-phone-home");
+      expect(fullText).toContain("Remote Phone Home and Plan API");
+      expect(fullText).toContain("IN_PROGRESS");
+      expect(fullText).toContain("21");
+      expect(fullText).toContain("274");
+      expect(fullText).toContain("/gwrk status 057-remote-phone-home");
+      expect(
+        active?.querySelector(
+          'a[href="https://github.com/gforge-esc/gwrk/pull/274"]',
+        ),
+      ).not.toBeNull();
+
+      // Phases rendered as native <details> with auto-open and highlight semantics
+      const phase1 = findPhaseDetails(active!, "phase-01", "Phase 1 Storage");
+      const phase2 = findPhaseDetails(
+        active!,
+        "phase-02",
+        "Phase 2 HTTP Routes",
+      );
+      const phase3 = findPhaseDetails(
+        active!,
+        "phase-03",
+        "Phase 3 Auth Wiring",
+      );
+      const phase4 = findPhaseDetails(active!, "phase-04", "Phase 4 Rollout");
+      expect(phase1).toBeDefined();
+      expect(phase2).toBeDefined();
+      expect(phase3).toBeDefined();
+      expect(phase4).toBeDefined();
+
+      // SHIPPED (phase-01) and PLANNED (phase-04) remain collapsed; IN_PROGRESS target (phase-02)
+      // is auto-opened and highlighted; DEFINED (phase-03) is auto-opened without highlight.
+      expect(phase1?.open).toBe(false);
+      expect(phase1?.getAttribute("data-highlighted")).not.toBe("true");
+      expect(phase2?.open).toBe(true);
+      expect(phase2?.getAttribute("data-highlighted")).toBe("true");
+      expect(phase3?.open).toBe(true);
+      expect(phase3?.getAttribute("data-highlighted")).not.toBe("true");
+      expect(phase4?.open).toBe(false);
+      expect(phase4?.getAttribute("data-highlighted")).not.toBe("true");
+
+      // Tasks and 1:1 Gate metadata (AX-001, AX-002, AX-006)
+      expect(phase1?.textContent).toContain("T001");
+      expect(phase1?.textContent).toContain("Create remote runs table");
+      expect(phase1?.textContent).toContain(
+        "specs/057-remote-phone-home/gates/T001-gate.sh",
+      );
+      expect(phase1?.textContent).toContain("# AUTHORED");
+      expect(phase1?.textContent).toContain("EXIT 0");
+
+      expect(phase2?.textContent).toContain("T002");
+      expect(phase2?.textContent).toContain(
+        "Wire GET /api/plan/features detail route",
+      );
+      expect(phase2?.textContent).toContain(
+        "specs/057-remote-phone-home/gates/T002-gate.sh",
+      );
+      expect(phase2?.textContent).toContain("# AUTHORED");
+      expect(phase2?.textContent).toContain("EXIT 1");
+
+      expect(phase3?.textContent).toContain("T003");
+      expect(phase3?.textContent).toContain(
+        "Add redacted run log snippet endpoint",
+      );
+      expect(phase3?.textContent).toContain(
+        "specs/057-remote-phone-home/gates/T003-gate.sh",
+      );
+      expect(phase3?.textContent).toContain("PENDING");
+      expect(phase3?.textContent).not.toContain("# AUTHORED");
+      expect(phase3?.textContent).toMatch(/missing|absent|not found|unauthored/i);
+
+      // Tracked Commitments (AX-003)
+      for (const commitment of detailMocks.featureDetailPayload.commitments) {
+        expect(fullText).toContain(commitment.path);
+        expect(fullText.toLowerCase()).toContain(commitment.kind);
+      }
+
+      // Execution Runs rendered as native <details> with auto-open/highlight on ?run=14552
+      const run14552 = findRunDetails(active!, 14552);
+      const run14551 = findRunDetails(active!, 14551);
+      expect(run14552).toBeDefined();
+      expect(run14551).toBeDefined();
+      expect(run14552?.open).toBe(true);
+      expect(run14552?.getAttribute("data-highlighted")).toBe("true");
+      expect(run14552?.textContent).toContain("agy");
+      expect(run14552?.textContent).toContain("185");
+      expect(run14552?.textContent).toContain("PASS");
+      expect(run14552?.textContent).toContain("GO");
+
+      const code14552 = run14552?.querySelector("pre code");
+      expect(code14552).not.toBeNull();
+      expect(code14552?.textContent).toContain("[REDACTED] gate T001 passed");
+
+      expect(run14551?.open).toBe(false);
+      expect(run14551?.getAttribute("data-highlighted")).not.toBe("true");
+      expect(run14551?.textContent).toContain("claude");
+      expect(run14551?.textContent).toContain("95");
+      expect(run14551?.textContent).toContain("FAIL");
+      expect(run14551?.textContent).toContain("NO-GO");
+
+      // Expanding non-deep-linked run <details> fetches GET /api/runs?project=gwrk&runId=14551 on demand
+      run14551!.open = true;
+      run14551!.dispatchEvent({ type: "toggle" });
+      await flushAsync();
+      const hasRun14551Fetch = () =>
+        portal.fetchCalls.some((c) => {
+          const u = new URL(c.url, "https://gwrk.gforge.ai");
+          return (
+            u.pathname === "/api/runs" &&
+            u.searchParams.get("project") === "gwrk" &&
+            u.searchParams.get("runId") === "14551"
+          );
+        });
+      if (!hasRun14551Fetch()) {
+        run14551!.querySelector("summary")?.click();
+        await flushAsync();
+      }
+      expect(hasRun14551Fetch()).toBe(true);
+      const code14551 = run14551?.querySelector("pre code");
+      expect(code14551).not.toBeNull();
+      expect(code14551?.textContent).toContain("T002 gate failed with exit 1");
+
+      // AX-004: Zero UI actions ratify ADRs or merge protected branches
+      const forbiddenAction = active!
+        .querySelectorAll("button, input[type='submit'], form")
+        .find((el) =>
+          /ratify|approve adr|merge pr|merge branch/i.test(el.textContent),
+        );
+      expect(forbiddenAction).toBeUndefined();
+      expect(
+        portal.fetchCalls.some((c) => {
+          const method = (c.init?.method ?? "GET").toUpperCase();
+          return method !== "GET" && method !== "HEAD";
+        }),
+      ).toBe(false);
+      expect(portal.unhandledRejections).toEqual([]);
+    } finally {
+      portal.cleanup();
+    }
+
+    // 2. Full featureId/phase-NN matching on ?phase auto-opens and highlights a SHIPPED phase
+    const fullPhasePortal = mountPortalDom({
+      initialUrl:
+        "https://gwrk.gforge.ai/?project=gwrk&initiative=057-remote-phone-home&phase=057-remote-phone-home%2Fphase-01",
+      fetchHandler: detailFetch,
+    });
+    try {
+      await flushAsync();
+      const active = fullPhasePortal.activePanel();
+      expect(active).not.toBeNull();
+      const phase1 = findPhaseDetails(active!, "phase-01", "Phase 1 Storage");
+      const phase2 = findPhaseDetails(
+        active!,
+        "phase-02",
+        "Phase 2 HTTP Routes",
+      );
+      expect(phase1?.open).toBe(true);
+      expect(phase1?.getAttribute("data-highlighted")).toBe("true");
+      expect(phase2?.open).toBe(true);
+      expect(phase2?.getAttribute("data-highlighted")).not.toBe("true");
+      expect(fullPhasePortal.unhandledRejections).toEqual([]);
+    } finally {
+      fullPhasePortal.cleanup();
+    }
+  });
+
+  it("FR-010: handles HTTP 404 initiative not found, unavailable/null run logs, empty sections, and 401/403 errors", async () => {
+    const baseMocks = buildFeature057Mocks();
+    const detailMocks = buildFeature057InitiativeDetailMocks();
+
+    // 1. HTTP 404 on GET /api/plan/features/:featureId -> Initiative-not-found notice + link back to Initiatives
+    const notFoundPortal = mountPortalDom({
+      initialUrl:
+        "https://gwrk.gforge.ai/?project=gwrk&initiative=999-missing-feature",
+      fetchHandler: async (rawUrl) => {
+        const parsed = new URL(rawUrl, "https://gwrk.gforge.ai");
+        if (parsed.pathname === "/api/auth/session") {
+          return makeResponse(200, {
+            ok: true,
+            expiresAt: "2026-12-30T00:00:00.000Z",
+            csrfToken: "csrf-404",
+          });
+        }
+        if (parsed.pathname === "/api/projects") {
+          return makeResponse(200, baseMocks.projectsPayload);
+        }
+        return makeResponse(404, {
+          ok: false,
+          code: "NOT_FOUND",
+          error: "Initiative not found",
+        });
+      },
+    });
+    try {
+      await flushAsync();
+      const active = notFoundPortal.activePanel();
+      expect(active).not.toBeNull();
+      expect(active?.textContent).toMatch(/not found|404|missing/i);
+      expect(
+        hasQueryLink(active!, {
+          project: "gwrk",
+          view: "initiatives",
+          stage: "open",
+        }),
+      ).toBe(true);
+      expect(notFoundPortal.unhandledRejections).toEqual([]);
+    } finally {
+      notFoundPortal.cleanup();
+    }
+
+    // 2. HTTP 404 and null logSnippet on GET /api/runs?runId= -> unavailable log fallback
+    for (const runLogMode of ["404", "null"] as const) {
+      const logUnavailablePortal = mountPortalDom({
+        initialUrl:
+          "https://gwrk.gforge.ai/?project=gwrk&initiative=057-remote-phone-home&run=14552",
+        fetchHandler: async (rawUrl) => {
+          const parsed = new URL(rawUrl, "https://gwrk.gforge.ai");
+          if (parsed.pathname === "/api/auth/session") {
+            return makeResponse(200, {
+              ok: true,
+              expiresAt: "2026-12-30T00:00:00.000Z",
+              csrfToken: `csrf-log-${runLogMode}`,
+            });
+          }
+          if (parsed.pathname === "/api/projects") {
+            return makeResponse(200, baseMocks.projectsPayload);
+          }
+          if (parsed.pathname === "/api/plan/features/057-remote-phone-home") {
+            return makeResponse(200, detailMocks.featureDetailPayload);
+          }
+          if (parsed.pathname === "/api/runs") {
+            if (runLogMode === "404") {
+              return makeResponse(404, {
+                ok: false,
+                code: "NOT_FOUND",
+                error: "Run not found",
+              });
+            }
+            return makeResponse(
+              200,
+              RunDetailResponseSchema.parse({
+                projectId: "proj-gwrk",
+                run: {
+                  ...detailMocks.featureDetailPayload.recentRuns[0],
+                  logSnippet: null,
+                },
+              }),
+            );
+          }
+          return makeResponse(200, baseMocks.runsPayload);
+        },
+      });
+      try {
+        await flushAsync();
+        const active = logUnavailablePortal.activePanel();
+        expect(active).not.toBeNull();
+        expect(active?.textContent).toContain("057-remote-phone-home");
+        expect(active?.textContent).toMatch(
+          /Log output unavailable for this run\./i,
+        );
+        expect(logUnavailablePortal.unhandledRejections).toEqual([]);
+      } finally {
+        logUnavailablePortal.cleanup();
+      }
+    }
+
+    // 3. Empty phases, commitments, openPrs, and recentRuns render clean empty-section notices
+    const emptyDetailPayload = PlanFeatureDetailResponseSchema.parse({
+      projectId: "proj-gwrk",
+      feature: {
+        id: "059-empty-initiative",
+        name: "Empty Initiative",
+        status: "PLANNED",
+        spTotal: 0,
+        phases: [],
+      },
+      phases: [],
+      commitments: [],
+      openPrs: [],
+      recentRuns: [],
+    });
+    const emptyPortal = mountPortalDom({
+      initialUrl:
+        "https://gwrk.gforge.ai/?project=gwrk&initiative=059-empty-initiative",
+      fetchHandler: async (rawUrl) => {
+        const parsed = new URL(rawUrl, "https://gwrk.gforge.ai");
+        if (parsed.pathname === "/api/auth/session") {
+          return makeResponse(200, {
+            ok: true,
+            expiresAt: "2026-12-30T00:00:00.000Z",
+            csrfToken: "csrf-empty-detail",
+          });
+        }
+        if (parsed.pathname === "/api/projects") {
+          return makeResponse(200, baseMocks.projectsPayload);
+        }
+        if (parsed.pathname === "/api/plan/features/059-empty-initiative") {
+          return makeResponse(200, emptyDetailPayload);
+        }
+        return makeResponse(200, baseMocks.runsPayload);
+      },
+    });
+    try {
+      await flushAsync();
+      const active = emptyPortal.activePanel();
+      expect(active).not.toBeNull();
+      const text = active?.textContent ?? "";
+      expect(text).toContain("059-empty-initiative");
+      expect(text).toMatch(/no .*phase|empty/i);
+      expect(text).toMatch(/no .*commitment|empty/i);
+      expect(text).toMatch(/no .*run|empty/i);
+      expect(text).not.toContain("undefined");
+      expect(emptyPortal.unhandledRejections).toEqual([]);
+    } finally {
+      emptyPortal.cleanup();
+    }
+
+    // 4. HTTP 401 and 403 on Initiative detail preserve OAuth target and fail closed
+    const unauthDetailPortal = mountPortalDom({
+      initialUrl:
+        "https://gwrk.gforge.ai/?project=gwrk&initiative=057-remote-phone-home&phase=phase-02",
+      fetchHandler: async (rawUrl) => {
+        const parsed = new URL(rawUrl, "https://gwrk.gforge.ai");
+        if (parsed.pathname === "/api/auth/session") {
+          return makeResponse(200, {
+            ok: true,
+            expiresAt: "2026-12-30T00:00:00.000Z",
+            csrfToken: "csrf-401-detail",
+          });
+        }
+        return makeResponse(401, { ok: false, code: "AUTH_REQUIRED" });
+      },
+    });
+    try {
+      await flushAsync();
+      const saved = unauthDetailPortal.sessionMap.get("gwrk_post_auth_query");
+      expect(saved).toContain("initiative=057-remote-phone-home");
+      expect(
+        unauthDetailPortal
+          .activePanel()
+          ?.querySelector('a[href="/oauth2/start"]'),
+      ).not.toBeNull();
+      expect(unauthDetailPortal.unhandledRejections).toEqual([]);
+    } finally {
+      unauthDetailPortal.cleanup();
+    }
+
+    const forbiddenDetailPortal = mountPortalDom({
+      initialUrl:
+        "https://gwrk.gforge.ai/?project=secret-proj&initiative=057-remote-phone-home",
+      fetchHandler: async (rawUrl) => {
+        const parsed = new URL(rawUrl, "https://gwrk.gforge.ai");
+        if (parsed.pathname === "/api/auth/session") {
+          return makeResponse(200, {
+            ok: true,
+            expiresAt: "2026-12-30T00:00:00.000Z",
+            csrfToken: "csrf-403-detail",
+          });
+        }
+        return makeResponse(403, {
+          ok: false,
+          code: "FORBIDDEN",
+          error: "Project role required",
+        });
+      },
+    });
+    try {
+      await flushAsync();
+      const active = forbiddenDetailPortal.activePanel();
+      expect(active).not.toBeNull();
+      expect(active?.textContent).toMatch(
+        /403|forbidden|denied|access|permission|role/i,
+      );
+      expect(active?.textContent).not.toContain("alpha-ops");
+      expect(forbiddenDetailPortal.unhandledRejections).toEqual([]);
+    } finally {
+      forbiddenDetailPortal.cleanup();
+    }
+  });
+
+  it("FR-010: escapes XSS payloads in Level 2 tasks, gates, commitments, PR links, and Level 3 run logSnippet", async () => {
+    const baseMocks = buildFeature057Mocks();
+    const detailMocks = buildFeature057InitiativeDetailMocks();
+
+    const xssDetailPayload = PlanFeatureDetailResponseSchema.parse({
+      ...detailMocks.featureDetailPayload,
+      feature: {
+        ...detailMocks.featureDetailPayload.feature,
+        name: '<script>window.__xss=10</script>Remote & "Quoted"',
+      },
+      phases: [
+        {
+          ...detailMocks.featureDetailPayload.phases[1],
+          name: '<img src=x onerror="window.__xss=11">Phase 2',
+          tasks: [
+            {
+              ...detailMocks.featureDetailPayload.phases[1].tasks[0],
+              title: '<svg onload="window.__xss=12">Task XSS',
+              gate: {
+                ...detailMocks.featureDetailPayload.phases[1].tasks[0].gate,
+                path: 'specs/<script>x</script>/T002-gate.sh',
+              },
+            },
+          ],
+        },
+      ],
+      commitments: [
+        {
+          kind: "spec",
+          path: 'specs/<img src=x onerror="window.__xss=13">/spec.md',
+          exists: true,
+        },
+      ],
+      openPrs: [
+        {
+          featureId: "057-remote-phone-home",
+          phaseId: "phase-02",
+          prNumber: 274,
+          prUrl: "javascript:alert(1)",
+        },
+      ],
+    });
+
+    const xssRunDetail = RunDetailResponseSchema.parse({
+      projectId: "proj-gwrk",
+      run: {
+        ...detailMocks.featureDetailPayload.recentRuns[0],
+        logSnippet:
+          '<script>window.__xss=14</script><img src=x onerror="window.__xss=15"> & "quoted"',
+      },
+    });
+
+    const portal = mountPortalDom({
+      initialUrl:
+        "https://gwrk.gforge.ai/?project=gwrk&initiative=057-remote-phone-home&phase=phase-02&run=14552",
+      fetchHandler: async (rawUrl) => {
+        const parsed = new URL(rawUrl, "https://gwrk.gforge.ai");
+        if (parsed.pathname === "/api/auth/session") {
+          return makeResponse(200, {
+            ok: true,
+            expiresAt: "2026-12-30T00:00:00.000Z",
+            csrfToken: "csrf-xss-l2-l3",
+          });
+        }
+        if (parsed.pathname === "/api/projects") {
+          return makeResponse(200, baseMocks.projectsPayload);
+        }
+        if (parsed.pathname === "/api/plan/features/057-remote-phone-home") {
+          return makeResponse(200, xssDetailPayload);
+        }
+        if (parsed.pathname === "/api/runs") {
+          return makeResponse(200, xssRunDetail);
+        }
+        return makeResponse(200, baseMocks.runsPayload);
+      },
+    });
+    try {
+      await flushAsync();
+      const active = portal.activePanel();
+      expect(active).not.toBeNull();
+      expect(active!.querySelectorAll("script")).toHaveLength(0);
+      expect(
+        active!
+          .querySelectorAll("img")
+          .filter((el) => el.hasAttribute("onerror")),
+      ).toHaveLength(0);
+      expect(
+        active!
+          .querySelectorAll("svg")
+          .filter((el) => el.hasAttribute("onload")),
+      ).toHaveLength(0);
+      expect(
+        active!
+          .querySelectorAll("a")
+          .filter((a) =>
+            (a.getAttribute("href") ?? "")
+              .trim()
+              .toLowerCase()
+              .startsWith("javascript:"),
+          ),
+      ).toHaveLength(0);
+
+      const codeEl = active?.querySelector("pre code");
+      expect(codeEl).not.toBeNull();
+      expect(codeEl?.textContent).toContain("<script>window.__xss=14</script>");
+      expect(portal.unhandledRejections).toEqual([]);
+    } finally {
+      portal.cleanup();
     }
   });
 });
