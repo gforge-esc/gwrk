@@ -551,6 +551,20 @@ PORTAL_APP_JS = r"""
       var isAuthenticated = false;
       var activeQueryRoute = null;
       var activeRenderSeq = 0;
+      var initiativesSearchTimer = null;
+
+      function cancelInitiativesSearchTimer() {
+        if (initiativesSearchTimer !== null) {
+          clearTimeout(initiativesSearchTimer);
+          initiativesSearchTimer = null;
+        }
+      }
+
+      function clearActiveQueryRoute() {
+        cancelInitiativesSearchTimer();
+        activeQueryRoute = null;
+        activeRenderSeq += 1;
+      }
 
       function escapeHtml(value) {
         if (value === null || value === undefined) return "";
@@ -817,6 +831,7 @@ PORTAL_APP_JS = r"""
       }
 
       function renderAuthGate(route, message) {
+        cancelInitiativesSearchTimer();
         var targetQuery = serializeQueryRoute(route);
         safeWriteSessionStorage(POST_AUTH_STORAGE_KEY, targetQuery);
         activatePortfolioPanel(route);
@@ -842,6 +857,7 @@ PORTAL_APP_JS = r"""
       }
 
       function renderAccessDenied(route) {
+        cancelInitiativesSearchTimer();
         activatePortfolioPanel(route);
         setPortalContent(
           '<div class="tui-box tui-box--flamingo">' +
@@ -862,6 +878,7 @@ PORTAL_APP_JS = r"""
       }
 
       function renderRecoverableError(route, status, detail) {
+        cancelInitiativesSearchTimer();
         activatePortfolioPanel(route);
         var label = status ? "HTTP " + status : "NETWORK ERROR";
         var msg = detail || "The portal API could not be reached.";
@@ -1494,6 +1511,7 @@ PORTAL_APP_JS = r"""
 
       function renderQueryRoute(route) {
         if (!route) return;
+        cancelInitiativesSearchTimer();
         activeQueryRoute = route;
         activatePortfolioPanel(route);
         var seq = ++activeRenderSeq;
@@ -1559,11 +1577,20 @@ PORTAL_APP_JS = r"""
         }
         var searchInput = portalAppRoot.querySelector("#portal-initiatives-search");
         if (searchInput && activeQueryRoute && activeQueryRoute.kind === "workspace" && activeQueryRoute.view === "initiatives") {
-          var timer = null;
+          var boundProject = activeQueryRoute.project;
           var triggerSearch = function () {
+            cancelInitiativesSearchTimer();
+            if (
+              !activeQueryRoute ||
+              activeQueryRoute.kind !== "workspace" ||
+              activeQueryRoute.view !== "initiatives" ||
+              activeQueryRoute.project !== boundProject
+            ) {
+              return;
+            }
             var nextRoute = {
               kind: "workspace",
-              project: activeQueryRoute.project,
+              project: boundProject,
               view: "initiatives",
               stage: activeQueryRoute.stage || "open",
               status: "all",
@@ -1576,8 +1603,8 @@ PORTAL_APP_JS = r"""
           };
           searchInput.addEventListener("change", triggerSearch);
           searchInput.addEventListener("input", function () {
-            if (timer) clearTimeout(timer);
-            timer = setTimeout(triggerSearch, 180);
+            cancelInitiativesSearchTimer();
+            initiativesSearchTimer = setTimeout(triggerSearch, 180);
           });
         }
         var copyBtns = portalAppRoot.querySelectorAll("[data-copy-url]");
@@ -1603,7 +1630,7 @@ PORTAL_APP_JS = r"""
           var pubView = target.getAttribute("data-public-view");
           if (pubView) {
             ev.preventDefault();
-            activeQueryRoute = null;
+            clearActiveQueryRoute();
             navigateView(pubView);
             return;
           }
@@ -3258,7 +3285,7 @@ def main() -> None:
           }}, true);
           return;
         }}
-        activeQueryRoute = null;
+        clearActiveQueryRoute();
         var hasSearch = getLocationSearch().length > 0;
         var nextHash = "#" + viewName;
         if (hasSearch || window.location.hash !== nextHash) {{
@@ -3277,7 +3304,7 @@ def main() -> None:
 
       function showSplash() {{
         if (!splashCurtain) return;
-        activeQueryRoute = null;
+        clearActiveQueryRoute();
         splashCurtain.setAttribute("data-dismissed", "false");
         if (history.replaceState) {{
           history.replaceState(null, "", window.location.pathname);
@@ -3445,7 +3472,7 @@ def main() -> None:
           }}
           return;
         }}
-        activeQueryRoute = null;
+        clearActiveQueryRoute();
         routeFromHash();
       }}
 
@@ -3485,6 +3512,7 @@ def main() -> None:
           headerSignin.setAttribute("href", "#session");
           headerSignin.onclick = function (e) {{
             e.preventDefault();
+            clearActiveQueryRoute();
             switchView("session", true);
           }};
         }}
@@ -3493,6 +3521,7 @@ def main() -> None:
           heroSignin.setAttribute("href", "#session");
           heroSignin.onclick = function (e) {{
             e.preventDefault();
+            clearActiveQueryRoute();
             switchView("session", true);
           }};
         }}
@@ -3517,7 +3546,7 @@ def main() -> None:
           heroSignin.onclick = null;
         }}
         if (switchToHome) {{
-          activeQueryRoute = null;
+          clearActiveQueryRoute();
           safeRemoveSessionStorage(POST_AUTH_STORAGE_KEY);
           switchView("home", true);
         }}

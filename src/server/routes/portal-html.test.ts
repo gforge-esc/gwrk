@@ -5,7 +5,7 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import vm from "node:vm";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { parse as parseYaml } from "yaml";
 import {
   DecisionsResponseSchema,
@@ -2890,6 +2890,300 @@ describe("FR-009 / US-006 / TR-009: Authenticated Level 0 Portfolio and Level 1 
       expect(emptyPortal.unhandledRejections).toEqual([]);
     } finally {
       emptyPortal.cleanup();
+    }
+  });
+
+  it("FR-008 / FR-009: cancels Initiatives search debounce timer on navigation and change without throwing or hijacking", async () => {
+    const mocks = buildFeature057Mocks();
+    const flushFakeAsync = async () => {
+      for (let i = 0; i < 6; i++) {
+        await vi.advanceTimersByTimeAsync(0);
+      }
+    };
+
+    // 1. Typing in #portal-initiatives-search then navigating to #home before 180ms
+    vi.useFakeTimers();
+    const homePortal = mountPortalDom({
+      initialUrl:
+        "https://gwrk.gforge.ai/?project=gwrk&view=initiatives&stage=open",
+      fetchHandler: makeAuthenticatedFeature057Fetch(mocks),
+    });
+    try {
+      await flushFakeAsync();
+      const searchInput = homePortal.document.getElementById(
+        "portal-initiatives-search",
+      );
+      expect(searchInput).not.toBeNull();
+      const featuresCallsBefore = homePortal.fetchCalls.filter((c) =>
+        c.url.startsWith("/api/plan/features"),
+      ).length;
+
+      searchInput!.value = "phone";
+      searchInput!.dispatchEvent({ type: "input" });
+
+      const homeBtn = homePortal.document.querySelector(
+        '[data-view-btn="home"]',
+      );
+      expect(homeBtn).not.toBeNull();
+      homeBtn!.click();
+      expect(homePortal.activePanel()?.getAttribute("data-view-panel")).toBe(
+        "home",
+      );
+      expect(homePortal.location.hash).toBe("#home");
+      expect(homePortal.location.search).toBe("");
+
+      await vi.advanceTimersByTimeAsync(250);
+      await flushFakeAsync();
+
+      expect(homePortal.activePanel()?.getAttribute("data-view-panel")).toBe(
+        "home",
+      );
+      expect(homePortal.location.hash).toBe("#home");
+      expect(homePortal.location.search).toBe("");
+      expect(
+        homePortal.fetchCalls.filter((c) =>
+          c.url.startsWith("/api/plan/features"),
+        ).length,
+      ).toBe(featuresCallsBefore);
+      expect(homePortal.unhandledRejections).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+      homePortal.cleanup();
+    }
+
+    // 2. Typing in #portal-initiatives-search then navigating to Portfolio (?view=portfolio) before 180ms
+    vi.useFakeTimers();
+    const portfolioPortal = mountPortalDom({
+      initialUrl:
+        "https://gwrk.gforge.ai/?project=gwrk&view=initiatives&stage=open",
+      fetchHandler: makeAuthenticatedFeature057Fetch(mocks),
+    });
+    try {
+      await flushFakeAsync();
+      const searchInput = portfolioPortal.document.getElementById(
+        "portal-initiatives-search",
+      );
+      expect(searchInput).not.toBeNull();
+      const featuresCallsBefore = portfolioPortal.fetchCalls.filter((c) =>
+        c.url.startsWith("/api/plan/features"),
+      ).length;
+
+      searchInput!.value = "phone";
+      searchInput!.dispatchEvent({ type: "input" });
+
+      const navPortfolio =
+        portfolioPortal.document.getElementById("nav-portfolio-tab");
+      expect(navPortfolio).not.toBeNull();
+      navPortfolio!.click();
+      await flushFakeAsync();
+
+      await vi.advanceTimersByTimeAsync(250);
+      await flushFakeAsync();
+
+      expect(portfolioPortal.location.search).toBe("?view=portfolio");
+      expect(
+        portfolioPortal.fetchCalls.filter((c) =>
+          c.url.startsWith("/api/plan/features"),
+        ).length,
+      ).toBe(featuresCallsBefore);
+      expect(portfolioPortal.activePanel()?.textContent).toMatch(
+        /enrolled projects/i,
+      );
+      expect(portfolioPortal.unhandledRejections).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+      portfolioPortal.cleanup();
+    }
+
+    // 3. Typing in #portal-initiatives-search then navigating to another workspace tab before 180ms
+    vi.useFakeTimers();
+    const tabPortal = mountPortalDom({
+      initialUrl:
+        "https://gwrk.gforge.ai/?project=gwrk&view=initiatives&stage=open",
+      fetchHandler: makeAuthenticatedFeature057Fetch(mocks),
+    });
+    try {
+      await flushFakeAsync();
+      const searchInput = tabPortal.document.getElementById(
+        "portal-initiatives-search",
+      );
+      expect(searchInput).not.toBeNull();
+      const featuresCallsBefore = tabPortal.fetchCalls.filter((c) =>
+        c.url.startsWith("/api/plan/features"),
+      ).length;
+
+      searchInput!.value = "phone";
+      searchInput!.dispatchEvent({ type: "input" });
+
+      const planTabLink = tabPortal
+        .activePanel()
+        ?.querySelector('a[href="/?project=gwrk&view=plan"]');
+      expect(planTabLink).not.toBeNull();
+      planTabLink!.click();
+      await flushFakeAsync();
+
+      await vi.advanceTimersByTimeAsync(250);
+      await flushFakeAsync();
+
+      expect(tabPortal.location.search).toBe("?project=gwrk&view=plan");
+      const currentTab = tabPortal
+        .activePanel()
+        ?.querySelector('nav[aria-label="Project workspace"]')
+        ?.querySelector('[aria-current="page"]');
+      expect(currentTab?.textContent).toMatch(/plan/i);
+      expect(
+        tabPortal.fetchCalls.filter((c) =>
+          c.url.startsWith("/api/plan/features"),
+        ).length,
+      ).toBe(featuresCallsBefore);
+      expect(tabPortal.unhandledRejections).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+      tabPortal.cleanup();
+    }
+
+    // 4. Dispatching change cancels any pending input debounce timer (no duplicate fetch)
+    vi.useFakeTimers();
+    const changePortal = mountPortalDom({
+      initialUrl:
+        "https://gwrk.gforge.ai/?project=gwrk&view=initiatives&stage=open",
+      fetchHandler: makeAuthenticatedFeature057Fetch(mocks),
+    });
+    try {
+      await flushFakeAsync();
+      const searchInput = changePortal.document.getElementById(
+        "portal-initiatives-search",
+      );
+      expect(searchInput).not.toBeNull();
+      const featuresCallsInitial = changePortal.fetchCalls.filter((c) =>
+        c.url.startsWith("/api/plan/features"),
+      ).length;
+
+      searchInput!.value = "phone";
+      searchInput!.dispatchEvent({ type: "input" });
+      searchInput!.dispatchEvent({ type: "change" });
+      await flushFakeAsync();
+
+      const featuresCallsAfterChange = changePortal.fetchCalls.filter((c) =>
+        c.url.startsWith("/api/plan/features"),
+      ).length;
+      expect(featuresCallsAfterChange).toBe(featuresCallsInitial + 1);
+
+      await vi.advanceTimersByTimeAsync(250);
+      await flushFakeAsync();
+
+      expect(
+        changePortal.fetchCalls.filter((c) =>
+          c.url.startsWith("/api/plan/features"),
+        ).length,
+      ).toBe(featuresCallsAfterChange);
+      expect(changePortal.location.search).toContain("q=phone");
+      expect(changePortal.unhandledRejections).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+      changePortal.cleanup();
+    }
+  });
+
+  it("FR-008: clears activeQueryRoute and invalidates in-flight renders when leaving query routes", async () => {
+    const mocks = buildFeature057Mocks();
+
+    // 1. Navigating from /?view=portfolio via #header-signin-link or #hero-signin-link to #session
+    //    and clicking #probe-session-btn stays on #view-session without fetching /api/projects
+    for (const triggerId of [
+      "header-signin-link",
+      "hero-signin-link",
+    ] as const) {
+      const portal = mountPortalDom({
+        initialUrl: "https://gwrk.gforge.ai/?view=portfolio",
+        fetchHandler: makeAuthenticatedFeature057Fetch(mocks),
+      });
+      try {
+        await flushAsync();
+        const projectsBefore = portal.fetchCalls.filter((c) =>
+          c.url.startsWith("/api/projects"),
+        ).length;
+        expect(projectsBefore).toBe(1);
+
+        const trigger = portal.document.getElementById(triggerId);
+        expect(trigger).not.toBeNull();
+        trigger!.click();
+        expect(portal.activePanel()?.getAttribute("data-view-panel")).toBe(
+          "session",
+        );
+        expect(portal.location.hash).toBe("#session");
+
+        const probeBtn = portal.document.getElementById("probe-session-btn");
+        expect(probeBtn).not.toBeNull();
+        probeBtn!.click();
+        await flushAsync();
+
+        expect(
+          portal.fetchCalls.filter((c) => c.url.startsWith("/api/projects"))
+            .length,
+        ).toBe(projectsBefore);
+        expect(portal.activePanel()?.getAttribute("data-view-panel")).toBe(
+          "session",
+        );
+        expect(portal.location.hash).toBe("#session");
+        expect(portal.unhandledRejections).toEqual([]);
+      } finally {
+        portal.cleanup();
+      }
+    }
+
+    // 2. Deferred /api/projects failure resolving after leaving /?view=portfolio for #home
+    //    must not switch back to #view-portfolio
+    let resolveProjects!: (value: ReturnType<typeof makeResponse>) => void;
+    const inflightPortal = mountPortalDom({
+      initialUrl: "https://gwrk.gforge.ai/?view=portfolio",
+      fetchHandler: async (rawUrl) => {
+        const parsed = new URL(rawUrl, "https://gwrk.gforge.ai");
+        if (parsed.pathname === "/api/auth/session") {
+          return makeResponse(200, {
+            ok: true,
+            expiresAt: "2026-12-30T00:00:00.000Z",
+            csrfToken: "csrf-inflight-projects",
+          });
+        }
+        if (parsed.pathname === "/api/projects") {
+          return new Promise((resolve) => {
+            resolveProjects = resolve;
+          });
+        }
+        throw new Error(`Unexpected fetch: ${rawUrl}`);
+      },
+    });
+    try {
+      await flushAsync();
+      expect(typeof resolveProjects).toBe("function");
+
+      const homeBtn = inflightPortal.document.querySelector(
+        '[data-view-btn="home"]',
+      );
+      expect(homeBtn).not.toBeNull();
+      homeBtn!.click();
+      expect(
+        inflightPortal.activePanel()?.getAttribute("data-view-panel"),
+      ).toBe("home");
+      expect(inflightPortal.location.hash).toBe("#home");
+
+      resolveProjects(
+        makeResponse(500, {
+          ok: false,
+          code: "INTERNAL_ERROR",
+          error: "Upstream unavailable",
+        }),
+      );
+      await flushAsync();
+
+      expect(
+        inflightPortal.activePanel()?.getAttribute("data-view-panel"),
+      ).toBe("home");
+      expect(inflightPortal.location.hash).toBe("#home");
+      expect(inflightPortal.unhandledRejections).toEqual([]);
+    } finally {
+      inflightPortal.cleanup();
     }
   });
 });
