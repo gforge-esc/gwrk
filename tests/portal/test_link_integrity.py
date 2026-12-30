@@ -104,6 +104,17 @@ class PortalQueryLinks(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, "Unmapped guide reference"):
                     portal.validate_portal_links(f'<a href="{bad_href}">Bad HTML</a>')
 
+    def test_unsafe_schemes_bare_root_and_oauth_query_fail(self):
+        for bad_href in (
+            'javascript:alert(1)',
+            '//evil.example/?view=portfolio',
+            '/?',
+            '/oauth2/start?rd=https://evil.example',
+        ):
+            with self.subTest(href=bad_href):
+                with self.assertRaises(RuntimeError):
+                    portal.validate_portal_links(f'<a href="{bad_href}">Bad Link</a>')
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -19,7 +19,7 @@ import re
 from html import unescape
 from html.parser import HTMLParser
 from pathlib import Path
-from urllib.parse import quote, unquote, urlsplit
+from urllib.parse import parse_qsl, quote, unquote, urlsplit
 
 import sphinx
 import yaml
@@ -99,27 +99,1526 @@ class PortalLinks(HTMLParser):
             self.current_guide = None
 
 
+ALLOWED_PORTAL_QUERY_KEYS = frozenset({
+    "view",
+    "project",
+    "stage",
+    "status",
+    "initiative",
+    "phase",
+    "run",
+})
+KNOWN_PORTAL_ANCHORS = frozenset({
+    "home",
+    "foxtrot",
+    "guides",
+    "api",
+    "session",
+    "portfolio",
+})
+
+
 def validate_portal_links(html_doc: str) -> None:
     parsed = PortalLinks()
     parsed.feed(html_doc)
     for href in parsed.links:
         url = urlsplit(href)
-        if url.scheme or url.netloc:
+        if url.scheme in ("http", "https") and url.netloc:
             continue
+        if url.scheme or url.netloc:
+            raise RuntimeError(f"Unsafe or unsupported link scheme: {href}")
         if url.path.endswith(".html"):
             raise RuntimeError(f"Unmapped guide reference: {href}")
-        if not href.startswith("#guide-"):
-            if url.path and url.path != "/oauth2/start":
-                raise RuntimeError(f"Unserved internal link: {href}")
-            if url.fragment and url.fragment not in parsed.ids and url.fragment not in ("home", "foxtrot", "guides", "api", "session"):
-                raise RuntimeError(f"Missing portal anchor: {href}")
+        if href.startswith("#guide-"):
+            slug, _, fragment = href.removeprefix("#guide-").partition("/")
+            if slug not in parsed.guides:
+                raise RuntimeError(f"Missing guide document: {href}")
+            if fragment and unquote(fragment) not in parsed.guides[slug]:
+                raise RuntimeError(f"Missing guide anchor: {href}")
             continue
-        slug, _, fragment = href.removeprefix("#guide-").partition("/")
-        if slug not in parsed.guides:
-            raise RuntimeError(f"Missing guide document: {href}")
-        if fragment and unquote(fragment) not in parsed.guides[slug]:
-            raise RuntimeError(f"Missing guide anchor: {href}")
+        if url.path == "/oauth2/start" and not url.query and not url.fragment:
+            continue
+        if url.query:
+            if url.path not in ("", "/"):
+                raise RuntimeError(f"Unserved internal link: {href}")
+            if url.fragment:
+                raise RuntimeError(f"Portal query link must not include fragment: {href}")
+            pairs = parse_qsl(url.query, keep_blank_values=True)
+            if not pairs or any(k not in ALLOWED_PORTAL_QUERY_KEYS for k, _ in pairs):
+                raise RuntimeError(f"Disallowed portal query parameter: {href}")
+            continue
+        if url.path:
+            raise RuntimeError(f"Unserved internal link: {href}")
+        if url.fragment and url.fragment not in parsed.ids and url.fragment not in KNOWN_PORTAL_ANCHORS:
+            raise RuntimeError(f"Missing portal anchor: {href}")
 
+
+
+PORTAL_APP_CSS = r"""
+    /* =========================================================================
+       AUTHENTICATED PORTFOLIO PORTAL (LEVEL 0 & LEVEL 1) — SOLARIZED TUI
+       ========================================================================= */
+    .portal-app-root {
+      display: flex;
+      flex-direction: column;
+      gap: 1rem;
+    }
+    .portal-breadcrumbs {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 0.4rem;
+      padding: 0.55rem 1rem;
+      background: var(--bg1);
+      border-bottom: 1px solid var(--border-subtle);
+      font-size: 0.78rem;
+      color: var(--fg1);
+    }
+    .portal-breadcrumbs a {
+      color: var(--sol-cyan);
+      text-decoration: none;
+      font-weight: 700;
+    }
+    .portal-breadcrumbs a:hover,
+    .portal-breadcrumbs a:focus-visible {
+      color: var(--flamingo-hot);
+      text-decoration: underline;
+      outline: none;
+    }
+    .portal-url-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.5rem;
+      padding: 0.45rem 1rem;
+      background: var(--bg0);
+      border-bottom: 1px solid var(--border-subtle);
+      font-size: 0.75rem;
+    }
+    .portal-url-bar__code {
+      color: var(--fg1);
+      overflow-x: auto;
+      white-space: nowrap;
+      max-width: 100%;
+    }
+    .portal-workspace-nav {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 0.45rem;
+      padding: 0.6rem 1rem;
+      background: var(--bg1);
+      border-bottom: 2px solid var(--border-subtle);
+    }
+    .portal-workspace-tab {
+      font-family: var(--font-mono);
+      font-size: 0.76rem;
+      font-weight: 700;
+      letter-spacing: 0.05em;
+      text-transform: uppercase;
+      padding: 0.38rem 0.72rem;
+      background: var(--bg0);
+      color: var(--fg0);
+      border: 1.5px solid var(--border-subtle);
+      text-decoration: none;
+      display: inline-flex;
+      align-items: center;
+      gap: 0.35rem;
+    }
+    .portal-workspace-tab:hover,
+    .portal-workspace-tab:focus-visible {
+      border-color: var(--flamingo-hot);
+      color: var(--flamingo-hot);
+      outline: 2px solid var(--flamingo-hot);
+      outline-offset: 2px;
+    }
+    .portal-workspace-tab[aria-current="page"] {
+      background: var(--flamingo-hot);
+      color: #fff;
+      border-color: var(--flamingo-hot);
+      border-bottom-width: 3px;
+      text-decoration: underline;
+      text-underline-offset: 3px;
+    }
+    .portal-kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+      gap: 0.85rem;
+    }
+    .portal-kpi-card {
+      background: var(--bg0);
+      border: 1.5px solid var(--border-subtle);
+      padding: 0.85rem 1rem;
+      display: flex;
+      flex-direction: column;
+      gap: 0.3rem;
+    }
+    .portal-kpi-card__label {
+      font-size: 0.72rem;
+      font-weight: 700;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      color: var(--fg1);
+    }
+    .portal-kpi-card__value {
+      font-size: 1.65rem;
+      font-weight: 800;
+      color: var(--fg0);
+      line-height: 1.1;
+    }
+    .portal-kpi-card__meta {
+      font-size: 0.74rem;
+      color: var(--sol-cyan);
+    }
+    .portal-project-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+      gap: 0.9rem;
+    }
+    .portal-project-card {
+      background: var(--bg0);
+      border: 1.5px solid var(--border-subtle);
+      padding: 1rem;
+      display: flex;
+      flex-direction: column;
+      gap: 0.65rem;
+    }
+    .portal-project-card__head {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: baseline;
+      gap: 0.45rem;
+    }
+    .portal-project-card__title {
+      font-size: 1rem;
+      font-weight: 800;
+      color: var(--fg0);
+    }
+    .portal-project-card__meta {
+      font-size: 0.78rem;
+      color: var(--fg1);
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.5rem;
+    }
+    .portal-badge-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.35rem;
+      align-items: center;
+    }
+    .tui-badge--red { color: var(--sol-red); }
+    .tui-badge--orange { color: var(--sol-orange); }
+    .tui-badge--blue { color: var(--sol-blue); }
+    .portal-switcher-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 0.5rem;
+    }
+    .portal-select,
+    .portal-search-input {
+      font-family: var(--font-mono);
+      font-size: 0.8rem;
+      padding: 0.38rem 0.6rem;
+      background: var(--bg0);
+      color: var(--fg0);
+      border: 1.5px solid var(--border-subtle);
+    }
+    .portal-select:focus-visible,
+    .portal-search-input:focus-visible {
+      border-color: var(--flamingo-hot);
+      outline: 2px solid var(--flamingo-hot);
+      outline-offset: 1px;
+    }
+    .portal-filter-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.65rem;
+      margin-bottom: 0.85rem;
+    }
+    .portal-filter-pills {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.35rem;
+    }
+    .portal-pill {
+      font-family: var(--font-mono);
+      font-size: 0.72rem;
+      font-weight: 700;
+      padding: 0.28rem 0.58rem;
+      background: var(--bg0);
+      color: var(--fg1);
+      border: 1px solid var(--border-subtle);
+      text-decoration: none;
+      text-transform: uppercase;
+    }
+    .portal-pill:hover,
+    .portal-pill:focus-visible {
+      border-color: var(--sol-cyan);
+      color: var(--fg0);
+      outline: none;
+    }
+    .portal-pill[data-active="true"] {
+      background: var(--sol-cyan);
+      color: #002b36;
+      border-color: var(--sol-cyan);
+    }
+    .portal-table-wrap {
+      overflow-x: auto;
+      max-inline-size: 100%;
+      container-type: inline-size;
+    }
+    .portal-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.82rem;
+    }
+    .portal-table thead th {
+      position: sticky;
+      inset-block-start: 0;
+      z-index: 1;
+      text-align: left;
+      padding: 0.5rem 0.7rem;
+      background: var(--bg1);
+      color: var(--sol-cyan);
+      border: 1px solid var(--border-subtle);
+      text-transform: uppercase;
+      font-size: 0.72rem;
+      letter-spacing: 0.05em;
+    }
+    .portal-table td {
+      padding: 0.5rem 0.7rem;
+      border: 1px solid var(--border-subtle);
+      color: var(--fg0);
+      vertical-align: top;
+    }
+    .portal-table a {
+      color: var(--sol-cyan);
+      text-decoration: none;
+      font-weight: 700;
+    }
+    .portal-table a:hover,
+    .portal-table a:focus-visible {
+      color: var(--flamingo-hot);
+      text-decoration: underline;
+    }
+    @container (width < 640px) {
+      .portal-table,
+      .portal-table thead,
+      .portal-table tbody,
+      .portal-table tr,
+      .portal-table th,
+      .portal-table td {
+        display: block;
+      }
+      .portal-table thead {
+        display: none;
+      }
+      .portal-table tr {
+        margin-block-end: 0.85rem;
+        border: 1px solid var(--border-strong);
+        background: var(--bg0);
+        padding: 0.45rem 0.65rem;
+      }
+      .portal-table td {
+        border: none;
+        border-bottom: 1px dashed var(--border-subtle);
+        padding: 0.35rem 0;
+        display: flex;
+        justify-content: space-between;
+        gap: 0.75rem;
+      }
+      .portal-table td:last-child {
+        border-bottom: none;
+      }
+      .portal-table td::before {
+        content: attr(data-label);
+        font-weight: 700;
+        color: var(--sol-cyan);
+        text-transform: uppercase;
+        font-size: 0.7rem;
+        flex-shrink: 0;
+      }
+    }
+    .portal-waves-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+      gap: 0.85rem;
+    }
+    .portal-wave-col {
+      background: var(--bg0);
+      border: 1px solid var(--border-subtle);
+      padding: 0.8rem;
+      display: flex;
+      flex-direction: column;
+      gap: 0.5rem;
+    }
+    .portal-wave-item {
+      padding: 0.5rem 0.65rem;
+      background: var(--bg1);
+      border-left: 3px solid var(--sol-cyan);
+      display: flex;
+      flex-direction: column;
+      gap: 0.2rem;
+    }
+    .portal-wave-item a {
+      color: var(--fg0);
+      text-decoration: none;
+      font-weight: 700;
+    }
+    .portal-wave-item a:hover {
+      color: var(--flamingo-hot);
+    }
+    .portal-overview-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+      gap: 0.9rem;
+    }
+    .portal-list {
+      list-style: none;
+      display: flex;
+      flex-direction: column;
+      gap: 0.45rem;
+    }
+    .portal-list li {
+      padding: 0.45rem 0.65rem;
+      background: var(--bg0);
+      border: 1px solid var(--border-subtle);
+      font-size: 0.82rem;
+    }
+    .portal-list a {
+      color: var(--sol-cyan);
+      text-decoration: none;
+      font-weight: 700;
+    }
+    .portal-list a:hover {
+      color: var(--flamingo-hot);
+      text-decoration: underline;
+    }
+    .portal-alert {
+      padding: 1rem 1.2rem;
+      background: var(--bg0);
+      border: 2px solid var(--flamingo-hot);
+      display: flex;
+      flex-direction: column;
+      gap: 0.65rem;
+    }
+    .portal-alert--warn {
+      border-color: var(--sol-yellow);
+    }
+    .portal-empty {
+      padding: 1rem;
+      background: var(--bg0);
+      border: 1px dashed var(--border-subtle);
+      color: var(--fg1);
+      font-size: 0.85rem;
+    }
+    @media (forced-colors: active) {
+      .portal-workspace-tab[aria-current="page"] {
+        border: 3px solid CanvasText;
+      }
+    }
+"""
+
+
+PORTAL_APP_JS = r"""
+      var POST_AUTH_STORAGE_KEY = "gwrk_post_auth_query";
+      var PROJECT_SLUG_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/;
+      var INITIATIVE_ID_RE = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/;
+      var PHASE_PARAM_RE = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}(?:\/[a-zA-Z0-9][a-zA-Z0-9_-]{0,63})?$/;
+      var RUN_ID_RE = /^[1-9][0-9]{0,15}$/;
+      var WORKSPACE_TABS = ["overview", "initiatives", "plan", "decisions", "signals"];
+      var STAGE_FILTERS = ["open", "all", "IN_PROGRESS", "DEFINED", "SPECIFIED", "PLANNED", "SHIPPED", "CLOSED"];
+      var DECISION_STATUSES = ["all", "Proposed", "Decided"];
+      var ALLOWED_QUERY_KEYS = {
+        view: true,
+        project: true,
+        stage: true,
+        status: true,
+        q: true,
+        initiative: true,
+        phase: true,
+        run: true
+      };
+
+      var navPortfolioTab = document.getElementById("nav-portfolio-tab");
+      var portalAppRoot = document.getElementById("portal-app-root");
+      var isAuthenticated = false;
+      var activeQueryRoute = null;
+      var activeRenderSeq = 0;
+
+      function escapeHtml(value) {
+        if (value === null || value === undefined) return "";
+        return String(value)
+          .replace(/&/g, "&amp;")
+          .replace(/</g, "&lt;")
+          .replace(/>/g, "&gt;")
+          .replace(/"/g, "&quot;")
+          .replace(/'/g, "&#39;");
+      }
+
+      function safeExternalUrl(url) {
+        if (typeof url !== "string") return null;
+        var trimmed = url.trim();
+        if (/^https?:\/\//i.test(trimmed)) return trimmed;
+        return null;
+      }
+
+      function isValidProjectSlug(slug) {
+        return typeof slug === "string" && PROJECT_SLUG_RE.test(slug) && slug.indexOf("..") === -1;
+      }
+
+      function isValidInitiativeId(id) {
+        return typeof id === "string" && INITIATIVE_ID_RE.test(id);
+      }
+
+      function isValidPhaseParam(phase) {
+        return typeof phase === "string" && PHASE_PARAM_RE.test(phase) && phase.indexOf("..") === -1;
+      }
+
+      function isValidRunId(runId) {
+        return typeof runId === "string" && RUN_ID_RE.test(runId);
+      }
+
+      function getLocationSearch() {
+        try {
+          return window && window.location && typeof window.location.search === "string"
+            ? window.location.search
+            : "";
+        } catch (e) {
+          return "";
+        }
+      }
+
+      function getLocationOrigin() {
+        try {
+          return window && window.location && typeof window.location.origin === "string"
+            ? window.location.origin
+            : "";
+        } catch (e) {
+          return "";
+        }
+      }
+
+      function safeReadSessionStorage(key) {
+        try {
+          if (window && window.sessionStorage && typeof window.sessionStorage.getItem === "function") {
+            return window.sessionStorage.getItem(key);
+          }
+          if (typeof sessionStorage !== "undefined" && sessionStorage && typeof sessionStorage.getItem === "function") {
+            return sessionStorage.getItem(key);
+          }
+        } catch (e) {}
+        return null;
+      }
+
+      function safeWriteSessionStorage(key, value) {
+        try {
+          if (window && window.sessionStorage && typeof window.sessionStorage.setItem === "function") {
+            window.sessionStorage.setItem(key, value);
+            return;
+          }
+          if (typeof sessionStorage !== "undefined" && sessionStorage && typeof sessionStorage.setItem === "function") {
+            sessionStorage.setItem(key, value);
+          }
+        } catch (e) {}
+      }
+
+      function safeRemoveSessionStorage(key) {
+        try {
+          if (window && window.sessionStorage && typeof window.sessionStorage.removeItem === "function") {
+            window.sessionStorage.removeItem(key);
+            return;
+          }
+          if (typeof sessionStorage !== "undefined" && sessionStorage && typeof sessionStorage.removeItem === "function") {
+            sessionStorage.removeItem(key);
+          }
+        } catch (e) {}
+      }
+
+      function parseSearchEntries(rawSearch) {
+        if (typeof rawSearch !== "string" || !rawSearch || rawSearch.charAt(0) !== "?") {
+          return null;
+        }
+        var pairs = [];
+        try {
+          if (typeof URLSearchParams === "function") {
+            var sp = new URLSearchParams(rawSearch);
+            sp.forEach(function (val, key) {
+              pairs.push([key, val]);
+            });
+            return pairs;
+          }
+        } catch (e) {
+          return null;
+        }
+        var body = rawSearch.slice(1);
+        if (!body) return pairs;
+        var parts = body.split("&");
+        for (var i = 0; i < parts.length; i++) {
+          if (!parts[i]) continue;
+          var eq = parts[i].indexOf("=");
+          try {
+            var k = decodeURIComponent((eq === -1 ? parts[i] : parts[i].slice(0, eq)).replace(/\+/g, " "));
+            var v = decodeURIComponent((eq === -1 ? "" : parts[i].slice(eq + 1)).replace(/\+/g, " "));
+            pairs.push([k, v]);
+          } catch (err) {
+            return null;
+          }
+        }
+        return pairs;
+      }
+
+      function parseQueryRoute(rawSearch, strictKeys) {
+        var entries = parseSearchEntries(rawSearch);
+        if (!entries || entries.length === 0) return null;
+        var params = {};
+        for (var i = 0; i < entries.length; i++) {
+          var key = entries[i][0];
+          var val = entries[i][1];
+          if (strictKeys && !ALLOWED_QUERY_KEYS[key]) {
+            return null;
+          }
+          if (params[key] === undefined) {
+            params[key] = val;
+          }
+        }
+        if (params.view === undefined && params.project === undefined && params.initiative === undefined) {
+          return null;
+        }
+
+        var rawProject = params.project !== undefined ? String(params.project).trim() : null;
+        if (rawProject !== null && !isValidProjectSlug(rawProject)) {
+          return null;
+        }
+
+        var rawInitiative = params.initiative !== undefined ? String(params.initiative).trim() : null;
+        if (rawInitiative !== null) {
+          if (!rawProject || !isValidInitiativeId(rawInitiative)) return null;
+          var rawPhase = params.phase !== undefined ? String(params.phase).trim() : null;
+          var validPhase = rawPhase && isValidPhaseParam(rawPhase) ? rawPhase : null;
+          var rawRun = params.run !== undefined ? String(params.run).trim() : null;
+          var validRun = rawRun && isValidRunId(rawRun) ? rawRun : null;
+          return {
+            kind: "initiative",
+            project: rawProject,
+            view: null,
+            stage: "open",
+            status: "all",
+            q: "",
+            initiative: rawInitiative,
+            phase: validPhase,
+            run: validRun
+          };
+        }
+
+        if (rawProject !== null) {
+          var tab = params.view ? String(params.view).trim() : "overview";
+          if (WORKSPACE_TABS.indexOf(tab) === -1) return null;
+          var rawStage = params.stage ? String(params.stage).trim() : "open";
+          var validStage = STAGE_FILTERS.indexOf(rawStage) !== -1 ? rawStage : "open";
+          var rawStatus = params.status ? String(params.status).trim() : "all";
+          var validStatus = DECISION_STATUSES.indexOf(rawStatus) !== -1 ? rawStatus : "all";
+          var rawQ = params.q !== undefined ? String(params.q).replace(/[\u0000-\u001f\u007f]/g, "").slice(0, 200) : "";
+          return {
+            kind: "workspace",
+            project: rawProject,
+            view: tab,
+            stage: validStage,
+            status: validStatus,
+            q: rawQ,
+            initiative: null,
+            phase: null,
+            run: null
+          };
+        }
+
+        if (params.view === "portfolio") {
+          return {
+            kind: "portfolio",
+            project: null,
+            view: "portfolio",
+            stage: "open",
+            status: "all",
+            q: "",
+            initiative: null,
+            phase: null,
+            run: null
+          };
+        }
+
+        return null;
+      }
+
+      function serializeQueryRoute(route) {
+        if (!route) return "?view=portfolio";
+        if (route.kind === "portfolio") {
+          return "?view=portfolio";
+        }
+        if (route.kind === "initiative") {
+          var initParts = [
+            "project=" + encodeURIComponent(route.project),
+            "initiative=" + encodeURIComponent(route.initiative)
+          ];
+          if (route.phase) initParts.push("phase=" + encodeURIComponent(route.phase));
+          if (route.run) initParts.push("run=" + encodeURIComponent(route.run));
+          return "?" + initParts.join("&");
+        }
+        var wsParts = [
+          "project=" + encodeURIComponent(route.project),
+          "view=" + encodeURIComponent(route.view || "overview")
+        ];
+        if (route.view === "initiatives") {
+          wsParts.push("stage=" + encodeURIComponent(route.stage || "open"));
+          if (route.q) wsParts.push("q=" + encodeURIComponent(route.q));
+        } else if (route.view === "decisions" && route.status && route.status !== "all") {
+          wsParts.push("status=" + encodeURIComponent(route.status));
+        }
+        return "?" + wsParts.join("&");
+      }
+
+      function setPortalContent(html) {
+        if (!portalAppRoot) return;
+        portalAppRoot.innerHTML = html;
+        bindPortalDynamicHandlers();
+      }
+
+      function updateStatuslineForRoute(route) {
+        if (!statusFile || !route) return;
+        if (route.kind === "portfolio") {
+          statusFile.textContent = "~/portfolio";
+        } else if (route.kind === "initiative") {
+          statusFile.textContent = "~/" + route.project + "/" + route.initiative;
+        } else {
+          statusFile.textContent = "~/" + route.project + "/" + (route.view || "overview");
+        }
+      }
+
+      function activatePortfolioPanel(route) {
+        if (splashCurtain) splashCurtain.setAttribute("data-dismissed", "true");
+        switchView("portfolio", false);
+        updateStatuslineForRoute(route);
+      }
+
+      function renderCanonicalUrlBar(route) {
+        var qs = serializeQueryRoute(route);
+        var fullUrl = getLocationOrigin() ? getLocationOrigin() + "/" + qs : "/" + qs;
+        return (
+          '<div class="portal-url-bar">' +
+            '<code class="portal-url-bar__code">' + escapeHtml(fullUrl) + '</code>' +
+            '<button type="button" class="tui-btn" data-copy-url="' + escapeHtml(fullUrl) + '">Copy URL</button>' +
+          '</div>'
+        );
+      }
+
+      function renderAuthGate(route, message) {
+        var targetQuery = serializeQueryRoute(route);
+        safeWriteSessionStorage(POST_AUTH_STORAGE_KEY, targetQuery);
+        activatePortfolioPanel(route);
+        var note = message || "Sign in with Google to open your requested workspace view.";
+        setPortalContent(
+          '<div class="tui-box tui-box--flamingo">' +
+            '<div class="section-header">' +
+              '<span>AUTHENTICATION REQUIRED // ADR-014 GOOGLE OIDC</span>' +
+              '<span class="tui-badge tui-badge--magenta">SIGN IN</span>' +
+            '</div>' +
+            '<div class="section-body">' +
+              '<div class="portal-alert">' +
+                '<p>' + escapeHtml(note) + '</p>' +
+                '<p style="font-size:0.8rem;color:var(--fg1)">Target preserved for post-login redirect: <code>/' + escapeHtml(targetQuery) + '</code></p>' +
+                '<div class="hero-cta-row">' +
+                  '<a href="/oauth2/start" class="tui-btn tui-btn--primary">Sign in with Google</a>' +
+                  '<a href="#home" class="tui-btn" data-public-view="home">Public Home</a>' +
+                '</div>' +
+              '</div>' +
+            '</div>' +
+          '</div>'
+        );
+      }
+
+      function renderAccessDenied(route) {
+        activatePortfolioPanel(route);
+        setPortalContent(
+          '<div class="tui-box tui-box--flamingo">' +
+            '<div class="section-header">' +
+              '<span>HTTP 403 // ACCESS DENIED</span>' +
+              '<span class="tui-badge tui-badge--red">FORBIDDEN</span>' +
+            '</div>' +
+            '<div class="section-body">' +
+              '<div class="portal-alert">' +
+                '<p><strong>Access denied (HTTP 403).</strong> Your account does not hold a project role for the requested workspace.</p>' +
+                '<div class="hero-cta-row">' +
+                  '<a href="/?view=portfolio" class="tui-btn tui-btn--cyan">Return to Portfolio</a>' +
+                '</div>' +
+              '</div>' +
+            '</div>' +
+          '</div>'
+        );
+      }
+
+      function renderRecoverableError(route, status, detail) {
+        activatePortfolioPanel(route);
+        var label = status ? "HTTP " + status : "NETWORK ERROR";
+        var msg = detail || "The portal API could not be reached.";
+        setPortalContent(
+          '<div class="tui-box tui-box--flamingo">' +
+            '<div class="section-header">' +
+              '<span>PORTAL API ERROR // ' + escapeHtml(label) + '</span>' +
+              '<span class="tui-badge tui-badge--red">ERROR</span>' +
+            '</div>' +
+            '<div class="section-body">' +
+              '<div class="portal-alert portal-alert--warn">' +
+                '<p><strong>Request failed (' + escapeHtml(label) + '):</strong> ' + escapeHtml(msg) + '</p>' +
+                '<div class="hero-cta-row">' +
+                  '<a href="/?view=portfolio" class="tui-btn tui-btn--cyan">Return to Portfolio</a>' +
+                '</div>' +
+              '</div>' +
+            '</div>' +
+          '</div>'
+        );
+      }
+
+      function apiGetJson(url) {
+        try {
+          return fetch(url, {
+            method: "GET",
+            credentials: "same-origin",
+            headers: { "Accept": "application/json" }
+          }).then(function (res) {
+            return readResponseBody(res).then(function (parsed) {
+              return {
+                ok: res.status >= 200 && res.status < 300,
+                status: res.status,
+                data: parsed.data,
+                raw: parsed.raw,
+                error: null
+              };
+            });
+          }).catch(function (err) {
+            return {
+              ok: false,
+              status: 0,
+              data: null,
+              raw: "",
+              error: err && err.message ? String(err.message) : "Network error"
+            };
+          });
+        } catch (err) {
+          return Promise.resolve({
+            ok: false,
+            status: 0,
+            data: null,
+            raw: "",
+            error: err && err.message ? String(err.message) : "Network error"
+          });
+        }
+      }
+
+      function checkApiErrors(route, responses) {
+        for (var i = 0; i < responses.length; i++) {
+          if (responses[i] && responses[i].status === 401) {
+            isAuthenticated = false;
+            clearAuthenticatedUi(false);
+            renderAuthGate(route, "Your session expired (HTTP 401). Sign in again to resume.");
+            return true;
+          }
+        }
+        for (var j = 0; j < responses.length; j++) {
+          if (responses[j] && responses[j].status === 403) {
+            renderAccessDenied(route);
+            return true;
+          }
+        }
+        for (var k = 0; k < responses.length; k++) {
+          var r = responses[k];
+          if (r && !r.ok) {
+            var errMsg = r.error || (r.data && r.data.error ? r.data.error : (r.raw || "API unavailable"));
+            renderRecoverableError(route, r.status, errMsg);
+            return true;
+          }
+        }
+        return false;
+      }
+
+      function stageBadgeClass(stage) {
+        if (stage === "SHIPPED" || stage === "CLOSED") return "tui-badge--green";
+        if (stage === "IN_PROGRESS") return "tui-badge--magenta";
+        if (stage === "DEFINED") return "tui-badge--cyan";
+        if (stage === "SPECIFIED") return "tui-badge--blue";
+        return "tui-badge--gold";
+      }
+
+      function shortPhaseId(phaseId) {
+        if (!phaseId) return "";
+        var slash = String(phaseId).lastIndexOf("/");
+        return slash !== -1 ? String(phaseId).slice(slash + 1) : String(phaseId);
+      }
+
+      function renderWorkspaceChrome(route, tabLabel, bodyHtml) {
+        var encSlug = encodeURIComponent(route.project);
+        var tabs = [
+          { id: "overview", label: "Overview", href: "/?project=" + encSlug + "&view=overview" },
+          { id: "initiatives", label: "Initiatives", href: "/?project=" + encSlug + "&view=initiatives&stage=open" },
+          { id: "plan", label: "Build Plan", href: "/?project=" + encSlug + "&view=plan" },
+          { id: "decisions", label: "Decisions", href: "/?project=" + encSlug + "&view=decisions" },
+          { id: "signals", label: "Signals", href: "/?project=" + encSlug + "&view=signals" }
+        ];
+        var navLinks = tabs.map(function (t) {
+          var currentAttr = route.kind === "workspace" && route.view === t.id ? ' aria-current="page"' : "";
+          return '<a href="' + escapeHtml(t.href) + '" class="portal-workspace-tab"' + currentAttr + '>' + escapeHtml(t.label) + '</a>';
+        }).join("");
+
+        return (
+          '<div class="tui-box tui-box--cyan">' +
+            '<nav aria-label="Breadcrumb" class="portal-breadcrumbs">' +
+              '<a href="/?view=portfolio">Portfolio</a>' +
+              '<span>/</span>' +
+              '<a href="/?project=' + escapeHtml(encSlug) + '&amp;view=overview">' + escapeHtml(route.project) + '</a>' +
+              '<span>/</span>' +
+              '<span>' + escapeHtml(tabLabel) + '</span>' +
+            '</nav>' +
+            renderCanonicalUrlBar(route) +
+            '<nav aria-label="Project workspace" class="portal-workspace-nav">' + navLinks + '</nav>' +
+            '<div class="section-body">' + bodyHtml + '</div>' +
+          '</div>'
+        );
+      }
+
+      function renderPortfolioView(route, seq) {
+        setPortalContent('<div class="tui-box"><div class="section-body">Loading Portfolio...</div></div>');
+        apiGetJson("/api/projects").then(function (res) {
+          if (seq !== activeRenderSeq) return;
+          if (checkApiErrors(route, [res])) return;
+
+          var projects = (res.data && Array.isArray(res.data.projects)) ? res.data.projects : [];
+          var totalJudgment = 0;
+          var totalOpen = 0;
+          var totalAgents = 0;
+          var judgmentItems = [];
+
+          for (var i = 0; i < projects.length; i++) {
+            var p = projects[i];
+            var openPrs = Number(p.openPrCount || 0);
+            var proposedAdrs = Number(p.proposedAdrCount || 0);
+            var driftCount = Number(p.driftCount || 0);
+            totalJudgment += openPrs + proposedAdrs + driftCount;
+            totalOpen += Number(p.openInitiativeCount || 0);
+            totalAgents += Number(p.activeAgentCount || 0);
+
+            var encSlug = encodeURIComponent(p.slug);
+            if (openPrs > 0) {
+              judgmentItems.push(
+                '<li>' +
+                  '<span class="tui-badge tui-badge--magenta">OPEN PR</span> ' +
+                  '<strong>' + escapeHtml(p.slug) + '</strong>: ' + openPrs + ' open PR(s) awaiting review &mdash; ' +
+                  '<a href="/?project=' + escapeHtml(encSlug) + '&amp;view=signals">Inspect Signals</a>' +
+                '</li>'
+              );
+            }
+            if (proposedAdrs > 0) {
+              judgmentItems.push(
+                '<li>' +
+                  '<span class="tui-badge tui-badge--gold">PROPOSED ADR</span> ' +
+                  '<strong>' + escapeHtml(p.slug) + '</strong>: ' + proposedAdrs + ' Proposed ADR(s) awaiting ratification &mdash; ' +
+                  '<a href="/?project=' + escapeHtml(encSlug) + '&amp;view=decisions&amp;status=Proposed">Review Decisions</a>' +
+                '</li>'
+              );
+            }
+            if (driftCount > 0) {
+              judgmentItems.push(
+                '<li>' +
+                  '<span class="tui-badge tui-badge--orange">DRIFT</span> ' +
+                  '<strong>' + escapeHtml(p.slug) + '</strong>: ' + driftCount + ' plan drift finding(s) &mdash; ' +
+                  '<a href="/?project=' + escapeHtml(encSlug) + '&amp;view=plan">Inspect Build Plan</a>' +
+                '</li>'
+              );
+            }
+          }
+
+          var switcherOptions = '<option value="">Switch project...</option>' + projects.map(function (p) {
+            return '<option value="' + escapeHtml(p.slug) + '">' + escapeHtml(p.slug) + ' (' + escapeHtml(p.name) + ')</option>';
+          }).join("");
+
+          var judgmentHtml = judgmentItems.length > 0
+            ? '<ul class="portal-list">' + judgmentItems.join("") + '</ul>'
+            : '<div class="portal-empty">No pending cross-project judgment items.</div>';
+
+          var projectsHtml = "";
+          if (projects.length === 0) {
+            projectsHtml = '<div class="portal-empty">No enrolled projects available (0).</div>';
+          } else {
+            projectsHtml = '<div class="portal-project-grid">' + projects.map(function (p) {
+              var encSlug = encodeURIComponent(p.slug);
+              var policyBadge = p.notificationPolicy === "metadata-only"
+                ? '<span class="tui-badge tui-badge--gold">metadata-only</span>'
+                : '<span class="tui-badge tui-badge--cyan">full</span>';
+              var driftBadge = p.driftCount === null || p.driftCount === undefined
+                ? '<span class="tui-badge tui-badge--blue">DRIFT N/A</span>'
+                : (p.driftCount > 0
+                  ? '<span class="tui-badge tui-badge--orange">DRIFT ' + escapeHtml(p.driftCount) + '</span>'
+                  : '<span class="tui-badge tui-badge--green">CLEAN</span>');
+              return (
+                '<article class="portal-project-card">' +
+                  '<div class="portal-project-card__head">' +
+                    '<div>' +
+                      '<div class="portal-project-card__title">' + escapeHtml(p.name) + '</div>' +
+                      '<div style="font-size:0.76rem;color:var(--sol-cyan)"><code>' + escapeHtml(p.slug) + '</code></div>' +
+                    '</div>' +
+                    '<div class="portal-badge-row">' + policyBadge + driftBadge + '</div>' +
+                  '</div>' +
+                  '<div class="portal-project-card__meta">' +
+                    '<span>Repo: <code>' + escapeHtml(p.repoSlug || "local-only") + '</code></span>' +
+                    '<span>Trunk: <code>' + escapeHtml(p.trunkBranch) + '</code></span>' +
+                  '</div>' +
+                  '<div class="portal-project-card__meta">' +
+                    '<span>Open / Total: <strong>' + escapeHtml(p.openInitiativeCount) + ' / ' + escapeHtml(p.totalInitiativeCount) + '</strong></span>' +
+                    '<span>Active Agents: <strong>' + escapeHtml(p.activeAgentCount) + '</strong></span>' +
+                    '<span>Open PRs: <strong>' + escapeHtml(p.openPrCount) + '</strong></span>' +
+                  '</div>' +
+                  '<div class="hero-cta-row">' +
+                    '<a href="/?project=' + escapeHtml(encSlug) + '&amp;view=overview" class="tui-btn tui-btn--cyan">Workspace</a>' +
+                    '<a href="/?project=' + escapeHtml(encSlug) + '&amp;view=initiatives&amp;stage=open" class="tui-btn">Initiatives</a>' +
+                    '<a href="/?project=' + escapeHtml(encSlug) + '&amp;view=decisions" class="tui-btn">Decisions</a>' +
+                    '<a href="/?project=' + escapeHtml(encSlug) + '&amp;view=signals" class="tui-btn">Signals</a>' +
+                  '</div>' +
+                '</article>'
+              );
+            }).join("") + '</div>';
+          }
+
+          setPortalContent(
+            '<div class="tui-box tui-box--flamingo">' +
+              '<div class="section-header">' +
+                '<span>PORTFOLIO // CROSS-PROJECT JUDGMENT &amp; ENROLLED PROJECTS</span>' +
+                '<div class="portal-switcher-row">' +
+                  '<label for="portal-project-switcher" style="font-size:0.72rem;color:var(--fg1)">PROJECT</label>' +
+                  '<select id="portal-project-switcher" class="portal-select" aria-label="Project Switcher">' + switcherOptions + '</select>' +
+                '</div>' +
+              '</div>' +
+              renderCanonicalUrlBar(route) +
+              '<div class="section-body" style="display:flex;flex-direction:column;gap:1.1rem">' +
+                '<div class="portal-kpi-grid">' +
+                  '<div class="portal-kpi-card"><span class="portal-kpi-card__label">Judgment Queue</span><span class="portal-kpi-card__value">' + escapeHtml(totalJudgment) + '</span><span class="portal-kpi-card__meta">Open PRs, Proposed ADRs, Drift</span></div>' +
+                  '<div class="portal-kpi-card"><span class="portal-kpi-card__label">Open Initiatives</span><span class="portal-kpi-card__value">' + escapeHtml(totalOpen) + '</span><span class="portal-kpi-card__meta">Active across portfolio</span></div>' +
+                  '<div class="portal-kpi-card"><span class="portal-kpi-card__label">Active Agents</span><span class="portal-kpi-card__value">' + escapeHtml(totalAgents) + '</span><span class="portal-kpi-card__meta">Executing dispatches</span></div>' +
+                  '<div class="portal-kpi-card"><span class="portal-kpi-card__label">Enrolled Projects</span><span class="portal-kpi-card__value">' + escapeHtml(projects.length) + '</span><span class="portal-kpi-card__meta">Authorized workspaces</span></div>' +
+                '</div>' +
+                '<div>' +
+                  '<div class="tui-kicker" style="margin-bottom:0.45rem">CROSS-PROJECT JUDGMENT QUEUE (AX-004)</div>' +
+                  judgmentHtml +
+                '</div>' +
+                '<div>' +
+                  '<div class="tui-kicker" style="color:var(--sol-cyan);margin-bottom:0.45rem">ENROLLED PROJECTS</div>' +
+                  projectsHtml +
+                '</div>' +
+              '</div>' +
+            '</div>'
+          );
+        });
+      }
+
+      function renderOverviewTab(route, seq) {
+        var encSlug = encodeURIComponent(route.project);
+        setPortalContent(renderWorkspaceChrome(route, "Overview", '<div class="portal-empty">Loading project overview...</div>'));
+        Promise.all([
+          apiGetJson("/api/projects"),
+          apiGetJson("/api/plan/features?project=" + encSlug + "&stage=open"),
+          apiGetJson("/api/decisions?project=" + encSlug + "&status=Proposed"),
+          apiGetJson("/api/runs?project=" + encSlug + "&limit=10")
+        ]).then(function (results) {
+          if (seq !== activeRenderSeq) return;
+          for (var errIdx = 0; errIdx < results.length; errIdx++) {
+            if (results[errIdx] && (results[errIdx].status === 401 || results[errIdx].status === 403)) {
+              checkApiErrors(route, [results[errIdx]]);
+              return;
+            }
+          }
+          if (checkApiErrors(route, [results[0], results[1]])) return;
+          if ((results[2] && !results[2].ok && results[2].status !== 404) || (results[3] && !results[3].ok && results[3].status !== 404)) {
+            checkApiErrors(route, [results[2], results[3]]);
+            return;
+          }
+
+          var projectsList = (results[0].data && Array.isArray(results[0].data.projects)) ? results[0].data.projects : [];
+          var currentProj = null;
+          for (var i = 0; i < projectsList.length; i++) {
+            if (projectsList[i].slug === route.project || projectsList[i].projectId === route.project) {
+              currentProj = projectsList[i];
+              break;
+            }
+          }
+          var featuresData = results[1].data || {};
+          var features = Array.isArray(featuresData.features) ? featuresData.features : [];
+          var counts = featuresData.lifecycleCounts || {};
+          var decisionsData = results[2].data || {};
+          var proposedRows = Array.isArray(decisionsData.rows) ? decisionsData.rows : [];
+          var runsData = results[3].data || {};
+          var recentRuns = Array.isArray(runsData.runs) ? runsData.runs : [];
+
+          var openCount = currentProj ? currentProj.openInitiativeCount : features.length;
+          var totalCount = currentProj ? currentProj.totalInitiativeCount : (counts.total || features.length);
+          var activeAgents = currentProj ? currentProj.activeAgentCount : 0;
+          var driftLabel = currentProj && currentProj.driftCount !== null && currentProj.driftCount !== undefined
+            ? String(currentProj.driftCount)
+            : "0";
+
+          var featuresListHtml = features.length > 0
+            ? '<ul class="portal-list">' + features.slice(0, 8).map(function (f) {
+                return (
+                  '<li>' +
+                    '<a href="/?project=' + escapeHtml(encSlug) + '&amp;initiative=' + escapeHtml(encodeURIComponent(f.id)) + '">' + escapeHtml(f.id) + '</a> ' +
+                    '<span class="tui-badge ' + stageBadgeClass(f.status) + '">' + escapeHtml(f.status) + '</span> ' +
+                    '<div style="color:var(--fg1);font-size:0.78rem">' + escapeHtml(f.name) + ' (' + escapeHtml(f.spTotal) + ' SP)</div>' +
+                  '</li>'
+                );
+              }).join("") + '</ul>'
+            : '<div class="portal-empty">No open initiatives.</div>';
+
+          var proposedHtml = proposedRows.length > 0
+            ? '<ul class="portal-list">' + proposedRows.map(function (r) {
+                return (
+                  '<li>' +
+                    '<strong>' + escapeHtml(r.id) + '</strong> ' +
+                    '<span class="tui-badge tui-badge--gold">' + escapeHtml(r.status) + '</span> ' +
+                    '<div>' + escapeHtml(r.scope) + '</div>' +
+                    '<div style="font-size:0.75rem;color:var(--fg1)"><code>/gwrk adr decide ' + escapeHtml(r.id) + '</code></div>' +
+                  '</li>'
+                );
+              }).join("") + '</ul>'
+            : '<div class="portal-empty">No proposed ADRs awaiting judgment.</div>';
+
+          var runsHtml = recentRuns.length > 0
+            ? '<ul class="portal-list">' + recentRuns.map(function (run) {
+                return (
+                  '<li>' +
+                    '<a href="/?project=' + escapeHtml(encSlug) + '&amp;initiative=' + escapeHtml(encodeURIComponent(run.featureId)) + '&amp;run=' + escapeHtml(encodeURIComponent(String(run.id))) + '">#' + escapeHtml(run.id) + '</a> ' +
+                    '<span>' + escapeHtml(run.featureId) + '</span> ' +
+                    '<span class="tui-badge tui-badge--cyan">' + escapeHtml(run.agentBackend || "agent") + '</span> ' +
+                    '<span class="tui-badge ' + (run.gateResult === "PASS" ? "tui-badge--green" : "tui-badge--red") + '">' + escapeHtml(run.gateResult || "N/A") + '</span>' +
+                  '</li>'
+                );
+              }).join("") + '</ul>'
+            : '<div class="portal-empty">No recent runs recorded.</div>';
+
+          var bodyHtml =
+            '<div style="display:flex;flex-direction:column;gap:1.1rem">' +
+              '<div class="portal-kpi-grid">' +
+                '<div class="portal-kpi-card"><span class="portal-kpi-card__label">Open Initiatives</span><span class="portal-kpi-card__value">' + escapeHtml(openCount) + '</span><span class="portal-kpi-card__meta">of ' + escapeHtml(totalCount) + ' total</span></div>' +
+                '<div class="portal-kpi-card"><span class="portal-kpi-card__label">Proposed ADRs</span><span class="portal-kpi-card__value">' + escapeHtml(proposedRows.length) + '</span><span class="portal-kpi-card__meta">Awaiting human judgment</span></div>' +
+                '<div class="portal-kpi-card"><span class="portal-kpi-card__label">Recent Runs</span><span class="portal-kpi-card__value">' + escapeHtml(recentRuns.length) + '</span><span class="portal-kpi-card__meta">Active agents: ' + escapeHtml(activeAgents) + '</span></div>' +
+                '<div class="portal-kpi-card"><span class="portal-kpi-card__label">Plan Drift</span><span class="portal-kpi-card__value">' + escapeHtml(driftLabel) + '</span><span class="portal-kpi-card__meta">' + escapeHtml(currentProj ? currentProj.notificationPolicy : "project") + '</span></div>' +
+              '</div>' +
+              '<div class="portal-overview-grid">' +
+                '<div><div class="tui-kicker" style="margin-bottom:0.4rem">OPEN INITIATIVES</div>' + featuresListHtml + '</div>' +
+                '<div><div class="tui-kicker" style="color:var(--sol-yellow);margin-bottom:0.4rem">PROPOSED ADRS (JUDGMENT)</div>' + proposedHtml + '</div>' +
+                '<div><div class="tui-kicker" style="color:var(--sol-cyan);margin-bottom:0.4rem">RECENT SIGNALS</div>' + runsHtml + '</div>' +
+              '</div>' +
+            '</div>';
+
+          setPortalContent(renderWorkspaceChrome(route, "Overview", bodyHtml));
+        });
+      }
+
+      function renderInitiativesTab(route, seq) {
+        var encSlug = encodeURIComponent(route.project);
+        var stage = route.stage || "open";
+        var apiUrl = "/api/plan/features?project=" + encSlug + "&stage=" + encodeURIComponent(stage);
+        if (route.q) apiUrl += "&q=" + encodeURIComponent(route.q);
+
+        setPortalContent(renderWorkspaceChrome(route, "Initiatives", '<div class="portal-empty">Loading initiatives...</div>'));
+        apiGetJson(apiUrl).then(function (res) {
+          if (seq !== activeRenderSeq) return;
+          if (checkApiErrors(route, [res])) return;
+
+          var data = res.data || {};
+          var features = Array.isArray(data.features) ? data.features : [];
+          var counts = data.lifecycleCounts || {};
+          var openTotal = Number(counts.IN_PROGRESS || 0) + Number(counts.DEFINED || 0) + Number(counts.SPECIFIED || 0) + Number(counts.PLANNED || 0);
+
+          var pillsHtml = STAGE_FILTERS.map(function (st) {
+            var countVal = st === "open" ? openTotal : (st === "all" ? Number(counts.total || 0) : Number(counts[st] || 0));
+            var href = "/?project=" + encSlug + "&view=initiatives&stage=" + encodeURIComponent(st);
+            if (route.q) href += "&q=" + encodeURIComponent(route.q);
+            var activeAttr = st === stage ? ' data-active="true"' : "";
+            return '<a href="' + escapeHtml(href) + '" class="portal-pill"' + activeAttr + '>' + escapeHtml(st) + ' (' + escapeHtml(countVal) + ')</a>';
+          }).join("");
+
+          var tableHtml = "";
+          if (features.length === 0) {
+            tableHtml = '<div class="portal-empty">No initiatives match stage "' + escapeHtml(stage) + '"' + (route.q ? ' and query "' + escapeHtml(route.q) + '"' : '') + '.</div>';
+          } else {
+            var rowsHtml = features.map(function (f) {
+              var phasesArr = Array.isArray(f.phases) ? f.phases : [];
+              var shippedCount = phasesArr.filter(function (ph) { return ph.status === "SHIPPED"; }).length;
+              var detailHref = "/?project=" + encSlug + "&initiative=" + encodeURIComponent(f.id);
+              return (
+                '<tr>' +
+                  '<td data-label="Initiative"><a href="' + escapeHtml(detailHref) + '">' + escapeHtml(f.id) + '</a></td>' +
+                  '<td data-label="Title">' + escapeHtml(f.name) + '</td>' +
+                  '<td data-label="Stage"><span class="tui-badge ' + stageBadgeClass(f.status) + '">' + escapeHtml(f.status) + '</span></td>' +
+                  '<td data-label="SP">' + escapeHtml(f.spTotal) + '</td>' +
+                  '<td data-label="Phases">' + escapeHtml(shippedCount) + ' / ' + escapeHtml(phasesArr.length) + '</td>' +
+                '</tr>'
+              );
+            }).join("");
+            tableHtml =
+              '<div class="portal-table-wrap" tabindex="0" role="region" aria-label="Initiatives catalog">' +
+                '<table class="portal-table">' +
+                  '<thead><tr><th>Initiative</th><th>Title</th><th>Stage</th><th>SP</th><th>Phases</th></tr></thead>' +
+                  '<tbody>' + rowsHtml + '</tbody>' +
+                '</table>' +
+              '</div>';
+          }
+
+          var bodyHtml =
+            '<div class="portal-filter-bar">' +
+              '<div class="portal-filter-pills" role="group" aria-label="Stage filters">' + pillsHtml + '</div>' +
+              '<input type="search" id="portal-initiatives-search" class="portal-search-input" value="' + escapeHtml(route.q || "") + '" placeholder="Search initiatives..." aria-label="Search initiatives">' +
+            '</div>' +
+            tableHtml;
+
+          setPortalContent(renderWorkspaceChrome(route, "Initiatives", bodyHtml));
+        });
+      }
+
+      function renderPlanTab(route, seq) {
+        var encSlug = encodeURIComponent(route.project);
+        setPortalContent(renderWorkspaceChrome(route, "Build Plan", '<div class="portal-empty">Loading build plan...</div>'));
+        Promise.all([
+          apiGetJson("/api/plan/waves?project=" + encSlug),
+          apiGetJson("/api/plan/verify?project=" + encSlug)
+        ]).then(function (results) {
+          if (seq !== activeRenderSeq) return;
+          if (checkApiErrors(route, results)) return;
+
+          var wavesData = results[0].data || {};
+          var waves = Array.isArray(wavesData.waves) ? wavesData.waves : [];
+          var verifyData = results[1].data || {};
+          var driftResults = Array.isArray(verifyData.results) ? verifyData.results : [];
+          var inversions = Array.isArray(verifyData.inversions) ? verifyData.inversions : [];
+          var driftCount = Number(verifyData.driftCount || 0);
+
+          var wavesHtml = waves.length > 0
+            ? '<div class="portal-waves-grid">' + waves.map(function (wave, idx) {
+                var items = (Array.isArray(wave) ? wave : []).map(function (ph) {
+                  var sp = shortPhaseId(ph.id);
+                  var href = "/?project=" + encSlug + "&initiative=" + encodeURIComponent(ph.featureId) + "&phase=" + encodeURIComponent(sp);
+                  return (
+                    '<div class="portal-wave-item">' +
+                      '<a href="' + escapeHtml(href) + '">' + escapeHtml(ph.id) + '</a>' +
+                      '<div style="font-size:0.78rem;color:var(--fg1)">' + escapeHtml(ph.name) + ' &bull; ' + escapeHtml(ph.spEstimate) + ' SP</div>' +
+                    '</div>'
+                  );
+                }).join("");
+                return (
+                  '<div class="portal-wave-col">' +
+                    '<div class="tui-kicker" style="color:var(--sol-cyan)">WAVE ' + (idx + 1) + '</div>' +
+                    (items || '<div class="portal-empty">Empty wave</div>') +
+                  '</div>'
+                );
+              }).join("") + '</div>'
+            : '<div class="portal-empty">No execution waves computed.</div>';
+
+          var driftHtml = driftResults.length > 0
+            ? '<ul class="portal-list">' + driftResults.map(function (item) {
+                return (
+                  '<li>' +
+                    '<span class="tui-badge ' + (item.status === "CLEAN" ? "tui-badge--green" : "tui-badge--orange") + '">' + escapeHtml(item.status) + '</span> ' +
+                    '<strong>' + escapeHtml(item.phaseId || item.featureId || "plan") + '</strong>' +
+                    (item.reason ? ' &mdash; ' + escapeHtml(item.reason) : '') +
+                  '</li>'
+                );
+              }).join("") + '</ul>'
+            : '<div class="portal-empty">No drift discrepancies detected.</div>';
+
+          var inversionsHtml = inversions.length > 0
+            ? '<ul class="portal-list">' + inversions.map(function (inv) {
+                var blockers = Array.isArray(inv.blockedBy) ? inv.blockedBy.join(", ") : "";
+                return (
+                  '<li>' +
+                    '<span class="tui-badge tui-badge--red">INVERSION</span> ' +
+                    '<strong>' + escapeHtml(inv.phaseId) + '</strong> blocked by <code>' + escapeHtml(blockers) + '</code>' +
+                  '</li>'
+                );
+              }).join("") + '</ul>'
+            : '<div class="portal-empty">No status inversions detected.</div>';
+
+          var bodyHtml =
+            '<div style="display:flex;flex-direction:column;gap:1.1rem">' +
+              '<div><div class="tui-kicker" style="color:var(--sol-cyan);margin-bottom:0.45rem">EXECUTION WAVES</div>' + wavesHtml + '</div>' +
+              '<div><div class="tui-kicker" style="color:var(--sol-orange);margin-bottom:0.45rem">DRIFT VERIFICATION (' + escapeHtml(driftCount) + ' DRIFTED)</div>' + driftHtml + '</div>' +
+              '<div><div class="tui-kicker" style="color:var(--sol-red);margin-bottom:0.45rem">STATUS INVERSIONS</div>' + inversionsHtml + '</div>' +
+            '</div>';
+
+          setPortalContent(renderWorkspaceChrome(route, "Build Plan", bodyHtml));
+        });
+      }
+
+      function renderDecisionsTab(route, seq) {
+        var encSlug = encodeURIComponent(route.project);
+        var statusFilter = route.status || "all";
+        var apiUrl = "/api/decisions?project=" + encSlug + "&status=" + encodeURIComponent(statusFilter);
+
+        setPortalContent(renderWorkspaceChrome(route, "Decisions", '<div class="portal-empty">Loading architecture decisions...</div>'));
+        apiGetJson(apiUrl).then(function (res) {
+          if (seq !== activeRenderSeq) return;
+          if (checkApiErrors(route, [res])) return;
+
+          var data = res.data || {};
+          var rows = Array.isArray(data.rows) ? data.rows : [];
+          var indexCheck = data.indexCheck || { ok: true, divergent: [], message: null };
+          var citationSummary = data.citationSummary || { ok: true, findingCount: 0, findings: [] };
+
+          var pillsHtml = DECISION_STATUSES.map(function (st) {
+            var href = "/?project=" + encSlug + "&view=decisions" + (st === "all" ? "" : "&status=" + encodeURIComponent(st));
+            var activeAttr = st === statusFilter ? ' data-active="true"' : "";
+            return '<a href="' + escapeHtml(href) + '" class="portal-pill"' + activeAttr + '>' + escapeHtml(st) + '</a>';
+          }).join("");
+
+          var indexBadge = indexCheck.ok
+            ? '<span class="tui-badge tui-badge--green">INDEX FRESH</span>'
+            : '<span class="tui-badge tui-badge--orange">INDEX DIVERGENT</span>';
+          var citationBadge = citationSummary.ok
+            ? '<span class="tui-badge tui-badge--green">CITATIONS OK (0)</span>'
+            : '<span class="tui-badge tui-badge--red">CITATIONS: ' + escapeHtml(citationSummary.findingCount) + ' FINDINGS</span>';
+
+          var tableHtml = "";
+          if (rows.length === 0) {
+            tableHtml = '<div class="portal-empty">No architecture decisions match status "' + escapeHtml(statusFilter) + '".</div>';
+          } else {
+            var bodyRows = rows.map(function (row) {
+              var isProposed = String(row.status || "").toLowerCase().indexOf("proposed") !== -1;
+              var judgmentCell = isProposed
+                ? '<code>/gwrk adr decide ' + escapeHtml(row.id) + '</code>'
+                : '<span class="tui-badge tui-badge--green">Ratified</span>';
+              return (
+                '<tr>' +
+                  '<td data-label="ADR"><strong>' + escapeHtml(row.id) + '</strong></td>' +
+                  '<td data-label="Scope">' + escapeHtml(row.scope) + '</td>' +
+                  '<td data-label="Status"><span class="tui-badge ' + (isProposed ? "tui-badge--gold" : "tui-badge--cyan") + '">' + escapeHtml(row.status) + '</span></td>' +
+                  '<td data-label="Constraint">' + escapeHtml(row.constraint) + '</td>' +
+                  '<td data-label="Judgment">' + judgmentCell + '</td>' +
+                '</tr>'
+              );
+            }).join("");
+            tableHtml =
+              '<div class="portal-table-wrap" tabindex="0" role="region" aria-label="Architecture decisions">' +
+                '<table class="portal-table">' +
+                  '<thead><tr><th>ADR</th><th>Scope</th><th>Status</th><th>Constraint</th><th>Judgment (AX-004)</th></tr></thead>' +
+                  '<tbody>' + bodyRows + '</tbody>' +
+                '</table>' +
+              '</div>';
+          }
+
+          var bodyHtml =
+            '<div class="portal-filter-bar">' +
+              '<div class="portal-filter-pills" role="group" aria-label="Decision status filters">' + pillsHtml + '</div>' +
+              '<div class="portal-badge-row">' + indexBadge + citationBadge + (data.hash ? '<span class="cite-tag">hash: ' + escapeHtml(data.hash) + '</span>' : '') + '</div>' +
+            '</div>' +
+            (indexCheck.message ? '<div class="portal-empty" style="margin-bottom:0.75rem">' + escapeHtml(indexCheck.message) + '</div>' : '') +
+            tableHtml;
+
+          setPortalContent(renderWorkspaceChrome(route, "Decisions", bodyHtml));
+        });
+      }
+
+      function renderSignalsTab(route, seq) {
+        var encSlug = encodeURIComponent(route.project);
+        setPortalContent(renderWorkspaceChrome(route, "Signals", '<div class="portal-empty">Loading execution signals...</div>'));
+        apiGetJson("/api/runs?project=" + encSlug).then(function (res) {
+          if (seq !== activeRenderSeq) return;
+          if (checkApiErrors(route, [res])) return;
+
+          var data = res.data || {};
+          var runs = Array.isArray(data.runs) ? data.runs : [];
+
+          var tableHtml = "";
+          if (runs.length === 0) {
+            tableHtml = '<div class="portal-empty">No execution runs recorded for this project.</div>';
+          } else {
+            var rowsHtml = runs.map(function (run) {
+              var runHref = "/?project=" + encSlug + "&initiative=" + encodeURIComponent(run.featureId) + "&run=" + encodeURIComponent(String(run.id));
+              var initHref = "/?project=" + encSlug + "&initiative=" + encodeURIComponent(run.featureId);
+              var validPrUrl = safeExternalUrl(run.prUrl);
+              var prCell = "-";
+              if (run.prNumber && validPrUrl) {
+                prCell = '<a href="' + escapeHtml(validPrUrl) + '" target="_blank" rel="noopener noreferrer">#' + escapeHtml(run.prNumber) + '</a>';
+              } else if (run.prNumber) {
+                prCell = '<span>#' + escapeHtml(run.prNumber) + '</span>';
+              }
+              var durCell = run.durationS !== null && run.durationS !== undefined ? escapeHtml(run.durationS) + "s" : "-";
+              var retryNote = run.retryReason ? '<div style="font-size:0.72rem;color:var(--sol-orange)">' + escapeHtml(run.retryReason) + '</div>' : "";
+              return (
+                '<tr>' +
+                  '<td data-label="Run"><a href="' + escapeHtml(runHref) + '">#' + escapeHtml(run.id) + '</a></td>' +
+                  '<td data-label="Initiative"><a href="' + escapeHtml(initHref) + '">' + escapeHtml(run.featureId) + '</a>' + retryNote + '</td>' +
+                  '<td data-label="Phase">' + escapeHtml(run.phaseId || "-") + '</td>' +
+                  '<td data-label="Agent">' + escapeHtml(run.agentBackend || "-") + '</td>' +
+                  '<td data-label="Exit">' + escapeHtml(run.exitCode !== null && run.exitCode !== undefined ? run.exitCode : "-") + '</td>' +
+                  '<td data-label="Gate"><span class="tui-badge ' + (run.gateResult === "PASS" ? "tui-badge--green" : "tui-badge--red") + '">' + escapeHtml(run.gateResult || "-") + '</span></td>' +
+                  '<td data-label="Review">' + escapeHtml(run.reviewVerdict || "-") + '</td>' +
+                  '<td data-label="PR">' + prCell + '</td>' +
+                  '<td data-label="Duration">' + durCell + '</td>' +
+                '</tr>'
+              );
+            }).join("");
+            tableHtml =
+              '<div class="portal-table-wrap" tabindex="0" role="region" aria-label="Execution runs signals">' +
+                '<table class="portal-table">' +
+                  '<thead><tr><th>Run</th><th>Initiative</th><th>Phase</th><th>Agent</th><th>Exit</th><th>Gate</th><th>Review</th><th>PR</th><th>Duration</th></tr></thead>' +
+                  '<tbody>' + rowsHtml + '</tbody>' +
+                '</table>' +
+              '</div>';
+          }
+
+          setPortalContent(renderWorkspaceChrome(route, "Signals", tableHtml));
+        });
+      }
+
+      function renderInitiativeStub(route) {
+        var encSlug = encodeURIComponent(route.project);
+        var bodyHtml =
+          '<div class="portal-empty">' +
+            '<strong>Initiative:</strong> <code>' + escapeHtml(route.initiative) + '</code>' +
+            (route.phase ? ' &bull; Phase: <code>' + escapeHtml(route.phase) + '</code>' : '') +
+            (route.run ? ' &bull; Run: <code>#' + escapeHtml(route.run) + '</code>' : '') +
+            '<div style="margin-top:0.65rem"><a href="/?project=' + escapeHtml(encSlug) + '&amp;view=initiatives&amp;stage=open" class="tui-btn tui-btn--cyan">Back to Initiatives</a></div>' +
+          '</div>';
+        setPortalContent(renderWorkspaceChrome(route, route.initiative, bodyHtml));
+      }
+
+      function renderQueryRoute(route) {
+        if (!route) return;
+        activeQueryRoute = route;
+        activatePortfolioPanel(route);
+        var seq = ++activeRenderSeq;
+
+        if (route.kind === "portfolio") {
+          renderPortfolioView(route, seq);
+          return;
+        }
+        if (route.kind === "initiative") {
+          renderInitiativeStub(route);
+          return;
+        }
+        if (route.view === "overview") {
+          renderOverviewTab(route, seq);
+        } else if (route.view === "initiatives") {
+          renderInitiativesTab(route, seq);
+        } else if (route.view === "plan") {
+          renderPlanTab(route, seq);
+        } else if (route.view === "decisions") {
+          renderDecisionsTab(route, seq);
+        } else if (route.view === "signals") {
+          renderSignalsTab(route, seq);
+        }
+      }
+
+      function navigateQueryRoute(route, push) {
+        if (!route) return;
+        var targetUrl = "/" + serializeQueryRoute(route);
+        try {
+          if (push && history && history.pushState) {
+            history.pushState(null, "", targetUrl);
+          } else if (history && history.replaceState) {
+            history.replaceState(null, "", targetUrl);
+          }
+        } catch (e) {}
+        if (isAuthenticated) {
+          renderQueryRoute(route);
+        } else {
+          renderAuthGate(route);
+        }
+      }
+
+      function bindPortalDynamicHandlers() {
+        if (!portalAppRoot) return;
+        var switcher = portalAppRoot.querySelector("#portal-project-switcher");
+        if (switcher) {
+          switcher.addEventListener("change", function () {
+            var val = switcher.value;
+            if (isValidProjectSlug(val)) {
+              navigateQueryRoute({
+                kind: "workspace",
+                project: val,
+                view: "overview",
+                stage: "open",
+                status: "all",
+                q: "",
+                initiative: null,
+                phase: null,
+                run: null
+              }, true);
+            }
+          });
+        }
+        var searchInput = portalAppRoot.querySelector("#portal-initiatives-search");
+        if (searchInput && activeQueryRoute && activeQueryRoute.kind === "workspace" && activeQueryRoute.view === "initiatives") {
+          var timer = null;
+          var triggerSearch = function () {
+            var nextRoute = {
+              kind: "workspace",
+              project: activeQueryRoute.project,
+              view: "initiatives",
+              stage: activeQueryRoute.stage || "open",
+              status: "all",
+              q: String(searchInput.value || "").replace(/[\u0000-\u001f\u007f]/g, "").slice(0, 200),
+              initiative: null,
+              phase: null,
+              run: null
+            };
+            navigateQueryRoute(nextRoute, false);
+          };
+          searchInput.addEventListener("change", triggerSearch);
+          searchInput.addEventListener("input", function () {
+            if (timer) clearTimeout(timer);
+            timer = setTimeout(triggerSearch, 180);
+          });
+        }
+        var copyBtns = portalAppRoot.querySelectorAll("[data-copy-url]");
+        copyBtns.forEach(function (btn) {
+          btn.addEventListener("click", function () {
+            var url = btn.getAttribute("data-copy-url") || "";
+            try {
+              if (navigator && navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+                Promise.resolve(navigator.clipboard.writeText(url)).then(function () {
+                  btn.textContent = "Copied";
+                }).catch(function () {});
+              }
+            } catch (e) {}
+          });
+        });
+      }
+
+      if (portalAppRoot) {
+        portalAppRoot.addEventListener("click", function (ev) {
+          if (ev.ctrlKey || ev.metaKey || ev.shiftKey || ev.altKey || ev.button !== 0) return;
+          var target = ev.target && typeof ev.target.closest === "function" ? ev.target.closest("a") : null;
+          if (!target) return;
+          var pubView = target.getAttribute("data-public-view");
+          if (pubView) {
+            ev.preventDefault();
+            activeQueryRoute = null;
+            navigateView(pubView);
+            return;
+          }
+          var href = target.getAttribute("href") || "";
+          if (href.indexOf("/?") === 0 || href.indexOf("?") === 0) {
+            var qs = href.indexOf("/?") === 0 ? href.slice(1) : href;
+            var nextRoute = parseQueryRoute(qs, false);
+            if (nextRoute) {
+              ev.preventDefault();
+              navigateQueryRoute(nextRoute, true);
+            }
+          }
+        });
+      }
+"""
 
 
 def main() -> None:
@@ -1085,6 +2584,7 @@ def main() -> None:
       line-height: 1;
       color: var(--fg0);
     }}
+{PORTAL_APP_CSS}
   </style>
 </head>
 <body>
@@ -1141,6 +2641,7 @@ def main() -> None:
         <button type="button" class="tui-tab" data-view-btn="foxtrot">FOXTROT CHARLIE</button>
         <button type="button" class="tui-tab" data-view-btn="guides">GUIDES</button>
         <button type="button" class="tui-tab" data-view-btn="api">OPENAPI</button>
+        <button type="button" class="tui-tab" data-view-btn="portfolio" id="nav-portfolio-tab" style="display:none">PORTFOLIO</button>
         <button type="button" class="tui-tab" data-view-btn="session" id="nav-session-tab" style="display:none">SESSION</button>
         <button type="button" class="tui-btn" id="theme-toggle" aria-label="Switch theme">DARK</button>
         <a href="/oauth2/start" class="tui-btn tui-btn--primary" id="header-signin-link">Sign in with Google</a>
@@ -1671,6 +3172,13 @@ def main() -> None:
         </div>
       </div>
     </section>
+
+    <!-- =====================================================================
+         VIEW 6: AUTHENTICATED PORTFOLIO PORTAL (LEVEL 0 & LEVEL 1)
+         ===================================================================== -->
+    <section class="view-panel" id="view-portfolio" data-view-panel="portfolio" aria-label="Portfolio Portal">
+      <div id="portal-app-root" class="portal-app-root"></div>
+    </section>
   </div>
 
   <!-- =======================================================================
@@ -1724,17 +3232,38 @@ def main() -> None:
             foxtrot: "~/docs/foxtrot-charlie.md",
             guides: "~/docs/guides.md",
             api: "~/docs/openapi.yaml",
-            session: "~/api/auth/session.ts"
+            session: "~/api/auth/session.ts",
+            portfolio: "~/portfolio"
           }};
           statusFile.textContent = map[viewName] || "~/home.ts";
         }}
         if (updateHash !== false && history.replaceState) {{
-          history.replaceState(null, "", "#" + viewName);
+          var hasSearch = getLocationSearch().length > 0;
+          history.replaceState(null, "", (hasSearch ? "/#" : "#") + viewName);
         }}
         window.scrollTo({{ top: 0, behavior: "instant" }});
       }}
       function navigateView(viewName) {{
-        if (window.location.hash !== "#" + viewName) history.pushState(null, "", "#" + viewName);
+        if (viewName === "portfolio") {{
+          navigateQueryRoute({{
+            kind: "portfolio",
+            project: null,
+            view: "portfolio",
+            stage: "open",
+            status: "all",
+            q: "",
+            initiative: null,
+            phase: null,
+            run: null
+          }}, true);
+          return;
+        }}
+        activeQueryRoute = null;
+        var hasSearch = getLocationSearch().length > 0;
+        var nextHash = "#" + viewName;
+        if (hasSearch || window.location.hash !== nextHash) {{
+          history.pushState(null, "", (hasSearch ? "/" : "") + nextHash);
+        }}
         switchView(viewName, false);
         if (viewName === "guides") switchGuide("index");
       }}
@@ -1748,6 +3277,7 @@ def main() -> None:
 
       function showSplash() {{
         if (!splashCurtain) return;
+        activeQueryRoute = null;
         splashCurtain.setAttribute("data-dismissed", "false");
         if (history.replaceState) {{
           history.replaceState(null, "", window.location.pathname);
@@ -1876,6 +3406,19 @@ def main() -> None:
           if (splashCurtain) splashCurtain.setAttribute("data-dismissed", "true");
           switchView(hash, false);
           if (hash === "guides") switchGuide("index");
+        }} else if (hash === "portfolio") {{
+          if (splashCurtain) splashCurtain.setAttribute("data-dismissed", "true");
+          navigateQueryRoute({{
+            kind: "portfolio",
+            project: null,
+            view: "portfolio",
+            stage: "open",
+            status: "all",
+            q: "",
+            initiative: null,
+            phase: null,
+            run: null
+          }}, false);
         }} else if (hash.indexOf("guide-") === 0) {{
           var route = hash.slice(6).split("/");
           if (splashCurtain) splashCurtain.setAttribute("data-dismissed", "true");
@@ -1886,10 +3429,36 @@ def main() -> None:
           splashCurtain.setAttribute("data-dismissed", "false");
         }}
       }}
-      var explicitHash = /^#(home$|foxtrot$|guides$|api$|session$|guide-)/.test(window.location.hash || "");
-      window.addEventListener("popstate", routeFromHash);
-      window.addEventListener("hashchange", routeFromHash);
-      routeFromHash();
+
+{PORTAL_APP_JS}
+
+      var initialQueryRoute = parseQueryRoute(getLocationSearch(), false);
+      var explicitHash = /^#(home$|foxtrot$|guides$|api$|session$|portfolio$|guide-)/.test(window.location.hash || "");
+
+      function handleLocationChange() {{
+        var qRoute = parseQueryRoute(getLocationSearch(), false);
+        if (qRoute) {{
+          if (isAuthenticated) {{
+            renderQueryRoute(qRoute);
+          }} else {{
+            renderAuthGate(qRoute);
+          }}
+          return;
+        }}
+        activeQueryRoute = null;
+        routeFromHash();
+      }}
+
+      window.addEventListener("popstate", handleLocationChange);
+      window.addEventListener("hashchange", handleLocationChange);
+
+      if (initialQueryRoute) {{
+        activeQueryRoute = initialQueryRoute;
+        activatePortfolioPanel(initialQueryRoute);
+        setPortalContent('<div class="tui-box"><div class="section-body">Checking session...</div></div>');
+      }} else {{
+        routeFromHash();
+      }}
 
       // Check `/api/auth/session`: if authenticated (e.g. returning from Google OAuth callback to `/`),
       // dismiss splash and show signed-in session state.
@@ -1905,7 +3474,9 @@ def main() -> None:
 
       function applyAuthenticatedUi(token) {{
         csrfToken = token || null;
+        isAuthenticated = true;
         if (navSessionTab) navSessionTab.style.display = "inline-flex";
+        if (navPortfolioTab) navPortfolioTab.style.display = "inline-flex";
         if (portalAuthBadge) portalAuthBadge.textContent = "AUTHENTICATED";
         if (portalLogoutBtn) portalLogoutBtn.disabled = false;
         if (statusUser) statusUser.textContent = "operator@gwrk";
@@ -1929,7 +3500,9 @@ def main() -> None:
 
       function clearAuthenticatedUi(switchToHome) {{
         csrfToken = null;
+        isAuthenticated = false;
         if (navSessionTab) navSessionTab.style.display = "none";
+        if (navPortfolioTab) navPortfolioTab.style.display = "none";
         if (portalAuthBadge) portalAuthBadge.textContent = "UNAUTHENTICATED";
         if (portalLogoutBtn) portalLogoutBtn.disabled = true;
         if (statusUser) statusUser.textContent = "guest@gwrk";
@@ -1944,6 +3517,8 @@ def main() -> None:
           heroSignin.onclick = null;
         }}
         if (switchToHome) {{
+          activeQueryRoute = null;
+          safeRemoveSessionStorage(POST_AUTH_STORAGE_KEY);
           switchView("home", true);
         }}
       }}
@@ -1987,16 +3562,43 @@ def main() -> None:
           }}
           if (result.status === 200 && result.data && result.data.ok) {{
             applyAuthenticatedUi(result.data.csrfToken);
+            if (activeQueryRoute) {{
+              renderQueryRoute(activeQueryRoute);
+              return;
+            }}
             if (autoEnterIfLoggedIn && !explicitHash) {{
+              var savedQuery = safeReadSessionStorage(POST_AUTH_STORAGE_KEY);
+              if (savedQuery !== null) {{
+                safeRemoveSessionStorage(POST_AUTH_STORAGE_KEY);
+                var restoredRoute = parseQueryRoute(savedQuery, true);
+                if (restoredRoute) {{
+                  if (splashCurtain) splashCurtain.setAttribute("data-dismissed", "true");
+                  var canonicalUrl = "/" + serializeQueryRoute(restoredRoute);
+                  try {{
+                    if (history && history.replaceState) {{
+                      history.replaceState(null, "", canonicalUrl);
+                    }}
+                  }} catch (e) {{}}
+                  renderQueryRoute(restoredRoute);
+                  return;
+                }}
+              }}
               if (splashCurtain) splashCurtain.setAttribute("data-dismissed", "true");
               switchView("guides", true);
             }}
+          }} else if (activeQueryRoute) {{
+            if (portalAuthBadge) portalAuthBadge.textContent = "UNAUTHENTICATED";
+            renderAuthGate(activeQueryRoute);
           }} else if (!autoEnterIfLoggedIn && (result.status === 401 || result.status === 403)) {{
             clearAuthenticatedUi(false);
           }} else if (autoEnterIfLoggedIn) {{
             if (portalAuthBadge) portalAuthBadge.textContent = "UNAUTHENTICATED";
           }}
-        }}).catch(function () {{}});
+        }}).catch(function (err) {{
+          if (activeQueryRoute) {{
+            renderRecoverableError(activeQueryRoute, 0, err && err.message ? err.message : "Could not check session");
+          }}
+        }});
       }}
 
       function performLogout() {{
@@ -2090,6 +3692,13 @@ def main() -> None:
     bad_html_link = re.search(r'href="(?!https?://)[^"]*\.html(?:[#?][^"]*)?"', html_doc)
     if bad_html_link:
         raise RuntimeError(f"Unserved relative .html href remained in portal HTML: {bad_html_link.group(0)}")
+    external_cdn = re.search(
+        r'<script[^>]+src=["\']https?://|<link[^>]+href=["\']https?://|@import\s+url\(["\']?https?://',
+        html_doc,
+        re.IGNORECASE,
+    )
+    if external_cdn:
+        raise RuntimeError(f"External CDN asset not allowed in air-gapped portal HTML: {external_cdn.group(0)}")
     for required_token in [
         'href="/oauth2/start"',
         'href="https://github.com/gforge-esc/gwrk"',

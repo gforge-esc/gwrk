@@ -1483,7 +1483,11 @@ function parseHtmlNodes(html: string): DomNode[] {
     }
   }
 
-  return root.childNodes;
+  const result = [...root.childNodes];
+  for (const child of result) {
+    child.parentNode = null;
+  }
+  return result;
 }
 
 function matchesCompoundSelector(el: DomElement, compound: string): boolean {
@@ -1530,12 +1534,53 @@ function matchesCompoundSelector(el: DomElement, compound: string): boolean {
   return true;
 }
 
+function tokenizeComplexSelector(selector: string): string[] {
+  const tokens: string[] = [];
+  let current = "";
+  let bracketDepth = 0;
+  let quote: string | null = null;
+
+  for (let i = 0; i < selector.length; i++) {
+    const ch = selector[i];
+    if (quote) {
+      current += ch;
+      if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+      current += ch;
+      continue;
+    }
+    if (ch === "[") {
+      bracketDepth += 1;
+      current += ch;
+      continue;
+    }
+    if (ch === "]") {
+      bracketDepth = Math.max(0, bracketDepth - 1);
+      current += ch;
+      continue;
+    }
+    if (bracketDepth === 0 && ch === ">") {
+      if (current.trim()) tokens.push(current.trim());
+      tokens.push(">");
+      current = "";
+      continue;
+    }
+    if (bracketDepth === 0 && /\s/.test(ch)) {
+      if (current.trim()) tokens.push(current.trim());
+      current = "";
+      continue;
+    }
+    current += ch;
+  }
+  if (current.trim()) tokens.push(current.trim());
+  return tokens;
+}
+
 function matchesComplexSelector(el: DomElement, selector: string): boolean {
-  const tokens = selector
-    .trim()
-    .replace(/\s*>\s*/g, " > ")
-    .split(/\s+/)
-    .filter(Boolean);
+  const tokens = tokenizeComplexSelector(selector);
   if (tokens.length === 0) return false;
   if (!matchesCompoundSelector(el, tokens[tokens.length - 1])) return false;
 
