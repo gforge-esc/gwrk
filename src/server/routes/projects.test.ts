@@ -267,5 +267,81 @@ describe("FR-004 / US-003 / TR-004: GET /api/projects portfolio route", () => {
     const cleanRoot = initGitRepo(join(tmp, "clean"), "org/clean");
     expect(countProposedAdrsFromCheckout(undefined)).toBeNull();
     expect(countProposedAdrsFromCheckout(cleanRoot)).toBe(0);
+
+    // Project with disallowed hosted runner policy is omitted in hosted mode
+    const localOnlyRoot = initGitRepo(join(tmp, "local-only"), "org/local");
+    const localOnlyId = resolveProjectId(localOnlyRoot);
+    const cleanId = resolveProjectId(cleanRoot);
+    const db = openDatabase({ dbPath: join(tmp, "gwrk.db") });
+    const registry = createSqliteProjectRegistryAdapter({ db });
+    registry.enrollProject({
+      projectId: cleanId,
+      slug: "clean",
+      name: "Clean",
+      repoSlug: "org/clean",
+      trunkBranch: "main",
+      localRoot: cleanRoot,
+      mirrorPath: null,
+      runnerPolicy: { allowedKinds: ["local", "hosted"] },
+      slack: null,
+      legacyProjectIds: [],
+      createdAt: "2026-12-29T00:00:00.000Z",
+      updatedAt: "2026-12-29T00:00:00.000Z",
+    });
+    registry.enrollProject({
+      projectId: localOnlyId,
+      slug: "local-only",
+      name: "Local Only",
+      repoSlug: "org/local",
+      trunkBranch: "main",
+      localRoot: localOnlyRoot,
+      mirrorPath: null,
+      runnerPolicy: { allowedKinds: ["local"] },
+      slack: null,
+      legacyProjectIds: [],
+      createdAt: "2026-12-29T00:00:00.000Z",
+      updatedAt: "2026-12-29T00:00:00.000Z",
+    });
+    for (const pid of [cleanId, localOnlyId]) {
+      registry.setRoleBinding({
+        projectId: pid,
+        principalType: "google_sub",
+        principalId: "iss:viewer",
+        role: "viewer",
+      });
+    }
+
+    const { projectsRoutes } = await import(projectsModule);
+    const server = fastify();
+    try {
+      await projectsRoutes(server, {
+        registry,
+        db,
+        transport: "hosted",
+        resolvePrincipal: () => ({
+          principalType: "google_sub",
+          principalId: "iss:viewer",
+        }),
+      });
+      const res = await server.inject({
+        method: "GET",
+        url: "/api/projects",
+      });
+      expect(res.statusCode).toBe(200);
+      const parsed = ProjectsResponseSchema.parse(res.json());
+      expect(parsed.projects).toHaveLength(1);
+      expect(parsed.projects[0]).toMatchObject({
+        projectId: cleanId,
+        slug: "clean",
+        notificationPolicy: "full",
+        openInitiativeCount: 0,
+        totalInitiativeCount: 0,
+        proposedAdrCount: 0,
+        driftCount: null,
+      });
+    } finally {
+      await server.close();
+      db.close();
+    }
   });
 });

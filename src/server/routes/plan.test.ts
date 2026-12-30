@@ -380,6 +380,21 @@ describe("FR-005 / US-004 / TR-005: /api/plan/* read and sync routes", () => {
       });
       expect(cycleRes.statusCode).toBe(409);
       expect(cycleRes.json().code).toBe("PLAN_CYCLE_DETECTED");
+
+      const criticalCycleRes = await server.inject({
+        method: "GET",
+        url: "/api/plan/critical?project=alpha",
+        headers: { "x-test-sub": "iss:viewer" },
+      });
+      expect(criticalCycleRes.statusCode).toBe(409);
+      expect(criticalCycleRes.json().code).toBe("PLAN_CYCLE_DETECTED");
+
+      const badAllRes = await server.inject({
+        method: "GET",
+        url: "/api/plan/waves?project=alpha&all=maybe",
+        headers: { "x-test-sub": "iss:viewer" },
+      });
+      expect(badAllRes.statusCode).toBe(400);
     } finally {
       await server.close();
       db.close();

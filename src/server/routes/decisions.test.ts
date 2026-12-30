@@ -196,6 +196,24 @@ describe("FR-006 / US-005 / TR-006: GET /api/decisions route", () => {
         url: "/api/decisions?project=alpha&status=Invalid",
       });
       expect(badStatus.statusCode).toBe(400);
+
+      // Dangling ADR citation surfaces in citationSummary without mutating disk
+      mkdirSync(join(alphaRoot, "src"), { recursive: true });
+      const missingAdrId = ["ADR", "999"].join("-");
+      writeFileSync(
+        join(alphaRoot, "src", "example.ts"),
+        `// cites ${missingAdrId} which does not exist\nexport const ok = true;\n`,
+      );
+      const citeRes = await server.inject({
+        method: "GET",
+        url: "/api/decisions?project=alpha",
+      });
+      expect(citeRes.statusCode).toBe(200);
+      const cited = DecisionsResponseSchema.parse(citeRes.json());
+      expect(cited.citationSummary.ok).toBe(false);
+      expect(cited.citationSummary.findingCount).toBe(1);
+      expect(cited.citationSummary.findings[0].assertion).toBe(1);
+      expect(readFileSync(indexPath, "utf-8")).toBe(indexBefore);
     } finally {
       await server.close();
       db.close();
