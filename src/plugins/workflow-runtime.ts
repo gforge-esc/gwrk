@@ -76,30 +76,34 @@ export function extractJsonFromOutput(stdout: string): unknown {
     }
   }
 
-  // Step 0b: Unwrap a single `--output-format json` envelope. Its real payload
-  // lives in `structured_output` (under `--json-schema`) or as a string in the
-  // `result` field, so return or recurse into it.
+  // Step 0b: Unwrap a single `--output-format json` envelope, or return a
+  // complete direct JSON object immediately when `type !== "result"` so
+  // embedded markdown fences or unbalanced braces in string values never fall
+  // through to Step 1 / Step 2.
   if (trimmed.startsWith("{") && trimmed.endsWith("}")) {
     let envelope: Record<string, unknown> | undefined;
     try {
-      envelope = JSON.parse(trimmed) as Record<string, unknown>;
+      const parsed: unknown = JSON.parse(trimmed);
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        envelope = parsed as Record<string, unknown>;
+      }
     } catch {
       // Not a single well-formed JSON value — fall through to fence/brace scan.
       envelope = undefined;
     }
-    if (
-      envelope &&
-      typeof envelope === "object" &&
-      envelope.type === "result"
-    ) {
-      if (
-        envelope.structured_output &&
-        typeof envelope.structured_output === "object"
-      ) {
-        return envelope.structured_output;
-      }
-      if (typeof envelope.result === "string") {
-        return extractJsonFromOutput(envelope.result);
+    if (envelope) {
+      if (envelope.type === "result") {
+        if (
+          envelope.structured_output &&
+          typeof envelope.structured_output === "object"
+        ) {
+          return envelope.structured_output;
+        }
+        if (typeof envelope.result === "string") {
+          return extractJsonFromOutput(envelope.result);
+        }
+      } else {
+        return envelope;
       }
     }
   }

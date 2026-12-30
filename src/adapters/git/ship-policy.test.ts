@@ -2,11 +2,16 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+/**
+ * @phase 4
+ */
+
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { z } from "zod";
 import { ShipOrchestrator } from "../../engine/ship-orchestrator.js";
 import { resolveCheckoutShipPolicy } from "./ship-policy.js";
 
@@ -175,4 +180,133 @@ describe("consumer ship policy", () => {
       ).toThrow();
     },
   );
+});
+
+type WorktreeShipPolicyInput = Parameters<
+  typeof resolveCheckoutShipPolicy
+>[0] & {
+  worktree?: boolean;
+};
+
+const ShipBranchPolicySchema = z.object({
+  trunkBranch: z.string().min(1),
+  branchName: z.string().min(1),
+  baseRef: z.string().min(1),
+});
+
+function resolvePolicyWithWorktree(input: WorktreeShipPolicyInput) {
+  return resolveCheckoutShipPolicy(
+    input as Parameters<typeof resolveCheckoutShipPolicy>[0],
+  );
+}
+
+function worktreeBranchSpecFixture(feature = "059-fixture") {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "ship-policy-wt-"));
+  roots.push(root);
+  const env = { ...process.env, GIT_CONFIG_COUNT: undefined };
+  const git = (...args: string[]) =>
+    execFileSync("git", args, { cwd: root, env, encoding: "utf8" }).trim();
+  git("init", "-b", "develop");
+  git(
+    "-c",
+    "user.name=Fixture",
+    "-c",
+    "user.email=fixture@example.invalid",
+    "commit",
+    "--allow-empty",
+    "-m",
+    "develop base",
+  );
+  git("checkout", "-b", `feat/${feature}`);
+  fs.mkdirSync(path.join(root, "specs", feature), { recursive: true });
+  fs.writeFileSync(
+    path.join(root, "specs", feature, "spec.md"),
+    `# Feature ${feature}\n`,
+  );
+  git("add", "specs");
+  git(
+    "-c",
+    "user.name=Fixture",
+    "-c",
+    "user.email=fixture@example.invalid",
+    "commit",
+    "-m",
+    "add feature spec on ship branch",
+  );
+  git("checkout", "develop");
+  return { root, git, developSha: git("rev-parse", "HEAD") };
+}
+
+describe("FR-012: validates specs/<feature>/spec.md on target branch ref when worktree mode is enabled", () => {
+  it("US-007 / TR-010: accepts spec.md on refs/heads/<branchName> when worktree is true and baseRef on develop lacks the spec", () => {
+    const { root, git, developSha } = worktreeBranchSpecFixture("059-fixture");
+
+    const policy = resolvePolicyWithWorktree({
+      cwd: root,
+      feature: "059-fixture",
+      trunkBranch: "develop",
+      branchPrefix: "feat/",
+      worktree: true,
+    });
+
+    const parsed = ShipBranchPolicySchema.parse(policy);
+    expect(parsed).toEqual({
+      trunkBranch: "develop",
+      branchName: "feat/059-fixture",
+      baseRef: developSha,
+    });
+    expect(git("branch", "--show-current")).toBe("develop");
+  });
+
+  it("US-007 / TR-010 (negative): rejects missing spec.md on baseRef when worktree is false even if refs/heads/<branchName> has the spec", () => {
+    const { root } = worktreeBranchSpecFixture("059-fixture");
+
+    expect(() =>
+      resolvePolicyWithWorktree({
+        cwd: root,
+        feature: "059-fixture",
+        trunkBranch: "develop",
+        branchPrefix: "feat/",
+        worktree: false,
+      }),
+    ).toThrow();
+  });
+
+  it("US-007 / TR-010 (negative): rejects worktree target branch carrying spec.md when it does not descend from baseRef", () => {
+    const { root, git } = worktreeBranchSpecFixture("059-fixture");
+    git(
+      "-c",
+      "user.name=Fixture",
+      "-c",
+      "user.email=fixture@example.invalid",
+      "commit",
+      "--allow-empty",
+      "-m",
+      "advance develop past feature branch",
+    );
+
+    expect(() =>
+      resolvePolicyWithWorktree({
+        cwd: root,
+        feature: "059-fixture",
+        trunkBranch: "develop",
+        branchPrefix: "feat/",
+        worktree: true,
+      }),
+    ).toThrow(/omits approved source commits|ancestor|spec\.md/i);
+  });
+
+  it("US-007 / TR-010 (negative): rejects worktree policy when neither baseRef nor target branch ref contains specs/<feature>/spec.md", () => {
+    const { root } = worktreeBranchSpecFixture("059-fixture");
+
+    expect(() =>
+      resolvePolicyWithWorktree({
+        cwd: root,
+        feature: "059-missing-feature",
+        trunkBranch: "develop",
+        branchPrefix: "feat/",
+        worktree: true,
+      }),
+    ).toThrow();
+  });
 });

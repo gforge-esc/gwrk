@@ -2,6 +2,10 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+/**
+ * @phase 1
+ */
+
 import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -286,5 +290,81 @@ describe("consumer test generation contract", () => {
       `specs/${feature}/spec.md`,
     );
     expect(git("diff", "--cached", "--name-only")).toBe("personal-note.txt");
+  });
+});
+
+describe("FR-003: prompt requires phase tags, future-phase skip wrappers, dynamic imports, and consistent gap-matrix phases", () => {
+  let root: string;
+
+  beforeEach(() => {
+    root = fs.mkdtempSync(path.join(os.tmpdir(), "gwrk-prompt-contract-"));
+    const plugin = path.join(root, ".gwrk/plugins/workflows/gwrk-define-tests");
+    fs.cpSync(
+      new URL("./builtins/workflows/gwrk-define-tests", import.meta.url),
+      plugin,
+      { recursive: true },
+    );
+  });
+
+  afterEach(() => fs.rmSync(root, { recursive: true, force: true }));
+
+  it("TR-003 / US-003: requires @phase N tags, multi-language future-phase skip wrappers, dynamic imports, and canonical gap-matrix phases", async () => {
+    const nodeProfile = {
+      type: "javascript",
+      stack: { language: "JavaScript" },
+      toolchain: {
+        test: "node-test" as const,
+        testExtension: ".test.mjs",
+        sourceExtension: ".mjs",
+      },
+    };
+
+    const rendered = await new WorkflowRuntime().renderWorkflowPrompt(
+      "gwrk-define-tests",
+      "Generate tests for feature 059-fixture phase p01",
+      { projectRoot: root, profile: nodeProfile },
+    );
+
+    expect(rendered.template).toMatch(/@phase\s+N/i);
+    expect(rendered.template).toMatch(/describe\.skip|it\.skip/);
+    expect(rendered.template).toContain("@pytest.mark.skip");
+    expect(rendered.template).toContain("#[ignore]");
+    expect(rendered.template).toContain("t.Skip");
+    expect(rendered.template).toContain("await import(");
+    expect(rendered.template).toMatch(/FR-###|FR-\d/);
+    expect(rendered.template).toMatch(/TR-###|TR-\d/);
+    expect(rendered.template).toMatch(/US-###|US-\d/);
+    expect(rendered.template).toMatch(/TC-###|TC-\d/);
+    expect(rendered.template).toContain("phase-01");
+    expect(rendered.template).toContain("phase-02");
+    expect(rendered.template).not.toMatch(
+      /pnpm|vitest|fastify|\.test\.ts|git add|git commit/i,
+    );
+  });
+
+  it("TR-003 / US-003: keeps PROMPT.md harness-isolated when rendered for a Python profile", async () => {
+    const pythonProfile = {
+      type: "python",
+      stack: { language: "Python" },
+      toolchain: {
+        test: "pytest" as const,
+        testExtension: ".py",
+        sourceExtension: ".py",
+      },
+    };
+
+    const rendered = await new WorkflowRuntime().renderWorkflowPrompt(
+      "gwrk-define-tests",
+      "Generate tests for feature 059-fixture phase p01",
+      { projectRoot: root, profile: pythonProfile },
+    );
+
+    expect(rendered.template).toContain("pytest");
+    expect(rendered.template).toMatch(/@phase\s+N/i);
+    expect(rendered.template).toContain("@pytest.mark.skip");
+    expect(rendered.template).toContain("await import(");
+    expect(rendered.template).not.toMatch(
+      /pnpm|vitest|fastify|\.test\.ts|git add|git commit/i,
+    );
   });
 });

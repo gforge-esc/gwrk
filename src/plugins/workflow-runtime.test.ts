@@ -2,6 +2,10 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+/**
+ * @phase 1
+ */
+
 import { execSync } from "node:child_process";
 import fs from "node:fs/promises";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -800,6 +804,116 @@ describe("WorkflowRuntime tolerant JSON extraction", () => {
 
     expect(agentUtils.dispatchToAgent).toHaveBeenCalledWith(
       expect.objectContaining({ outputSchema: undefined }),
+    );
+  });
+});
+
+describe("FR-001: returns direct parsed JSON objects containing fences and unbalanced braces without fallthrough", () => {
+  const fence = "`".repeat(3);
+  const openBrace = "\x7b";
+
+  it("TR-001 / US-001: returns a complete direct JSON intent payload with embedded markdown fences and unbalanced braces (run #14601 / #335)", () => {
+    const payload = {
+      summary: "Synthetic Feature 058 Phase 2 run #14601 intent payload",
+      intents: [
+        {
+          action: "WRITE_FILE",
+          filePath: "src/server/routes/portal-html.test.ts",
+          content: [
+            "// Fixture containing markdown fences and unbalanced braces",
+            `${fence}json`,
+            '{"inner":"value"}',
+            fence,
+            `const template = "unbalanced ${openBrace} inside string literal";`,
+          ].join("\n"),
+        },
+      ],
+    };
+
+    const result = extractJsonFromOutput(JSON.stringify(payload));
+    expect(result).toEqual(payload);
+  });
+
+  it("TR-001 / US-001: returns the outer direct JSON object even when string fields contain a bare fenced JSON snippet", () => {
+    const payload = {
+      summary: "Direct JSON with bare fenced object inside content",
+      intents: [
+        {
+          action: "WRITE_FILE",
+          filePath: "specs/059-fixture/notes.md",
+          content: `Inline fence ${fence}json {}${fence} must not hijack extraction`,
+        },
+      ],
+    };
+
+    const result = extractJsonFromOutput(JSON.stringify(payload));
+    expect(result).toEqual(payload);
+  });
+
+  it("TR-001 / US-001: returns direct JSON objects whose type property is not result without fallthrough", () => {
+    const payload = {
+      type: "custom-contract",
+      summary: "Direct typed payload",
+      body: `${fence}json {}${fence} trailing ${openBrace}`,
+      intents: [],
+    };
+
+    const result = extractJsonFromOutput(JSON.stringify(payload));
+    expect(result).toEqual(payload);
+  });
+
+  it("TR-001 / US-001: falls through cleanly on malformed JSON and rejects non-object or unrecoverable payloads", () => {
+    const malformedWithFence = [
+      `${openBrace}not valid json`,
+      `${fence}json`,
+      '{"summary": "recovered", "intents": []}',
+      fence,
+    ].join("\n");
+    expect(extractJsonFromOutput(malformedWithFence)).toEqual({
+      summary: "recovered",
+      intents: [],
+    });
+
+    expect(() => extractJsonFromOutput("[1, 2, 3]")).toThrow(
+      /Expected JSON object/,
+    );
+    expect(() => extractJsonFromOutput(`${openBrace}broken json\x7d`)).toThrow(
+      /Expected JSON object/,
+    );
+  });
+
+  it("TR-001 / US-001: preserves Claude result envelope unwrapping and prose-only rejection", () => {
+    const structuredEnvelope = JSON.stringify({
+      type: "result",
+      subtype: "success",
+      is_error: false,
+      result: "",
+      structured_output: { summary: "structured-ok", intents: [] },
+    });
+    expect(extractJsonFromOutput(structuredEnvelope)).toEqual({
+      summary: "structured-ok",
+      intents: [],
+    });
+
+    const resultEnvelope = JSON.stringify({
+      type: "result",
+      subtype: "success",
+      is_error: false,
+      result: `Done\n${fence}json\n{"summary":"unwrapped","intents":[]}\n${fence}`,
+    });
+    expect(extractJsonFromOutput(resultEnvelope)).toEqual({
+      summary: "unwrapped",
+      intents: [],
+    });
+
+    const proseOnlyEnvelope = JSON.stringify({
+      type: "result",
+      subtype: "success",
+      is_error: false,
+      result: "No contract payload present",
+    });
+    expect(() => extractJsonFromOutput(proseOnlyEnvelope)).toThrow(
+      /Expected JSON object/,
     );
   });
 });

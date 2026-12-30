@@ -18,7 +18,11 @@ import {
 import { assertArtifactTargets } from "../adapters/filesystem/scoped-feature.js";
 import { validateTestGenerationIntents } from "../domain/test-generation.js";
 import { isPolyglotTestFile } from "../domain/test-rules.js";
-import { getTestExtension } from "../domain/toolchain.js";
+import {
+  getFormatCommand,
+  getLintCommand,
+  getTestExtension,
+} from "../domain/toolchain.js";
 import { WorkflowRuntime } from "../plugins/workflow-runtime.js";
 import type { AgentTaskRequest } from "../ports/agent-port.js";
 import { dryRun as dryRunFmt } from "../utils/format.js";
@@ -27,10 +31,11 @@ import {
   generateDeterministicGates,
   generateFilesystemGates,
   generateRunner,
+  syncPhaseTestTargetsFromGapMatrix,
 } from "../utils/gate-gen.js";
 import { commitPaths } from "../utils/git.js";
 import { readRefsContent } from "../utils/read-refs.js";
-import { loadTaskState } from "../utils/state.js";
+import { loadTaskState, saveTaskState } from "../utils/state.js";
 import {
   type DefineRunConfig,
   DefineStage,
@@ -419,6 +424,11 @@ export class DefineOrchestrator extends EventEmitter {
       const prompt =
         input || `Generate tests for feature ${this.config.featureId}`;
       const effectiveInput = refs ? `${refs}\n\n${prompt}` : prompt;
+      const validationContext = {
+        fileExists: (relPath: string) =>
+          fs.existsSync(path.join(this.config.cwd, relPath)),
+        requirePhaseContracts: true,
+      };
 
       const result = await this.runtime.executeWorkflow(
         "gwrk-define-tests",
@@ -438,6 +448,7 @@ export class DefineOrchestrator extends EventEmitter {
               intents,
               this.config.featureId,
               getTestExtension(profile),
+              validationContext,
             );
             assertArtifactTargets(this.config.cwd, paths);
           },
@@ -448,12 +459,79 @@ export class DefineOrchestrator extends EventEmitter {
         result.intents,
         this.config.featureId,
         getTestExtension(profile),
+        validationContext,
       );
       for (const artifact of this.testArtifactPaths) {
         if (!fs.existsSync(path.join(this.config.cwd, artifact))) {
           throw new Error(
             "Test generation did not apply its required artifacts.",
           );
+        }
+      }
+
+      const matrixPath = `specs/${this.config.featureId}/gap-matrix.md`;
+      const testFiles = this.testArtifactPaths.filter(
+        (artifact) => artifact !== matrixPath,
+      );
+      const hasProfileSignals = Boolean(
+        profile.toolchain?.formatter ||
+          profile.toolchain?.primary ||
+          profile.stack?.language ||
+          profile.stack?.languages?.length,
+      );
+
+      if (testFiles.length > 0 && hasProfileSignals) {
+        const execOpts = {
+          cwd: this.config.cwd,
+          stdio: ["ignore", "pipe", "pipe"] as ["ignore", "pipe", "pipe"],
+          timeout: 60_000,
+          env: {
+            ...process.env,
+            GIT_EDITOR: "true",
+            EDITOR: "true",
+            PAGER: "cat",
+            CI: "true",
+          },
+        };
+
+        const formatCmd = getFormatCommand(profile, testFiles);
+        if (formatCmd) {
+          try {
+            execSync(formatCmd, execOpts);
+          } catch (err: unknown) {
+            const e = err as {
+              stdout?: Buffer | string;
+              stderr?: Buffer | string;
+              message?: string;
+            };
+            const output =
+              `${e.stderr?.toString() ?? ""}\n${e.stdout?.toString() ?? ""}`.trim() ||
+              e.message ||
+              String(err);
+            const msg = `Generated test formatting failed (${formatCmd}) for ${testFiles.join(", ")}: ${output}`;
+            logCliError(msg);
+            return { success: false, exitCode: 1, error: msg };
+          }
+        }
+
+        const lintCmd = getLintCommand(profile, testFiles);
+        if (lintCmd) {
+          try {
+            execSync(lintCmd, execOpts);
+          } catch (err: unknown) {
+            const e = err as {
+              stdout?: Buffer | string;
+              stderr?: Buffer | string;
+              message?: string;
+            };
+            const output =
+              `${e.stderr?.toString() ?? ""}\n${e.stdout?.toString() ?? ""}`.trim() ||
+              e.message ||
+              String(err);
+            const msg = `Generated test lint verification failed (${lintCmd}) for ${testFiles.join(", ")}: ${output}`;
+            logCliError(msg);
+            return { success: false, exitCode: 1, error: msg };
+          }
         }
       }
 
@@ -545,6 +623,9 @@ export class DefineOrchestrator extends EventEmitter {
             state.phases,
             profile,
           );
+          if (syncPhaseTestTargetsFromGapMatrix(gapMatrixPath, state.phases)) {
+            saveTaskState(featureDir, state);
+          }
         } else {
           logCliOutput(
             "  ▸ generating vitest gates from filesystem convention",
@@ -556,12 +637,22 @@ export class DefineOrchestrator extends EventEmitter {
         if (fs.existsSync(gatesDir)) generateRunner(gatesDir);
 
         logCliOutput(
-          `  ✓ gates: ${gateResult.generated} generated, ${gateResult.skipped} skipped`,
+          `  ✓ gates: ${gateResult.generated} generated, ${gateResult.inline} inline, ${gateResult.preserved} preserved, ${gateResult.unmapped} unmapped, ${gateResult.skipped} skipped`,
         );
         if (gateResult.invalidGateIds.length > 0) {
           warnCli(
             `  ⚠ gap-matrix Gate values matching no task id (no gate written): ${gateResult.invalidGateIds.join(", ")}`,
           );
+        }
+        if (gateResult.unmapped > 0) {
+          const detail = gateResult.unmappedRows.join("; ");
+          const msg = `Unmapped behavioral row(s) in gap-matrix.md (${gateResult.unmapped}): ${detail}. Align gap-matrix.md requirement IDs, Phase values, or plan.md tasks.`;
+          logCliError(`  ✗ ${msg}`);
+          return {
+            success: false,
+            exitCode: 1,
+            error: msg,
+          };
         }
       } catch (gateError) {
         // Deliberately fatal. A mis-authored or mis-parsed gap matrix generates

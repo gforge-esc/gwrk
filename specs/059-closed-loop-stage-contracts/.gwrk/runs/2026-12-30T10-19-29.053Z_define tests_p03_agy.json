@@ -1,0 +1,21 @@
+{
+  "runId": "2026-12-30T10:19:29.053Z_define_p03",
+  "feature": "059-closed-loop-stage-contracts",
+  "phase": "p03",
+  "command": "define tests",
+  "agent": "agy",
+  "model": "unknown",
+  "startedAt": "2026-12-30T10:19:29.053Z",
+  "finishedAt": "2026-12-30T10:24:33.981Z",
+  "durationS": 305,
+  "exitCode": 0,
+  "attempt": 1,
+  "filesChanged": 3,
+  "linesAdded": 883,
+  "linesDeleted": 16,
+  "gitCommit": "6b08683477ed13e237df53efa0dbb9c96b19a9a3",
+  "gitBranch": "feat/059-define",
+  "digest": [],
+  "requestedModel": "unknown",
+  "observedModel": "unknown"
+}

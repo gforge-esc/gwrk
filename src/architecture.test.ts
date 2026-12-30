@@ -2,6 +2,10 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+/**
+ * @phase 5
+ */
+
 import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
@@ -1047,5 +1051,176 @@ describe("FR-012 / TR-012: Feature 058 deep-link and Slack formatter domain puri
         "requiredAccessForSlackCommand",
       ]),
     );
+  });
+});
+
+describe("FR-014 / TR-012: Feature 059 closed-loop stage contracts domain purity and barrel boundaries", () => {
+  it("TR-012 / US-008: keeps gap-matrix.ts, test-generation.ts, toolchain.ts, and ship-types.ts pure under ADR-011 and rejects ambient or adapter injections", () => {
+    const guardedDomainModules = [
+      "domain/gap-matrix.ts",
+      "domain/test-generation.ts",
+      "domain/toolchain.ts",
+      "domain/ship-types.ts",
+    ] as const;
+
+    for (const rel of guardedDomainModules) {
+      const absPath = path.resolve("src", rel);
+      expect(fs.existsSync(absPath), `src/${rel} must exist`).toBe(true);
+      const source = fs.readFileSync(absPath, "utf-8");
+
+      expect(architectureViolations(rel, source)).toEqual([]);
+      expect(architectureViolations(rel, `${source}\nDate.now();`)).toContain(
+        `${rel} -> ambient:Date.now`,
+      );
+      expect(
+        architectureViolations(rel, `${source}\nconst env = process.env;`),
+      ).toContain(`${rel} -> ambient:process.env`);
+      expect(
+        architectureViolations(rel, `${source}\nimport fs from "node:fs";`),
+      ).toContain(`${rel} -> package:node:fs`);
+      expect(
+        architectureViolations(
+          rel,
+          `${source}\nimport { execSync } from "node:child_process";`,
+        ),
+      ).toContain(`${rel} -> package:node:child_process`);
+      expect(
+        architectureViolations(
+          rel,
+          `${source}\nimport fastify from "fastify";`,
+        ),
+      ).toContain(`${rel} -> package:fastify`);
+      expect(
+        architectureViolations(
+          rel,
+          `${source}\nimport Database from "better-sqlite3";`,
+        ),
+      ).toContain(`${rel} -> package:better-sqlite3`);
+
+      const { imports } = inspectArchitectureSource(rel, source);
+      for (const entry of imports) {
+        if (!entry.specifier?.startsWith(".")) continue;
+        const resolved = path.posix.normalize(
+          path.posix.join(path.posix.dirname(rel), entry.specifier),
+        );
+        expect(
+          resolved.startsWith("domain/"),
+          `${rel} must import only inside domain/, found: ${resolved}`,
+        ).toBe(true);
+      }
+    }
+  });
+
+  it("TR-012 / US-008: exports gap-matrix helpers through src/domain/index.ts and toolchain formatters through domain and utils", async () => {
+    const domainIndexImports = inspectFileImports("src/domain/index.ts");
+    expect(domainIndexImports).toContainEqual({
+      kind: "re-export",
+      specifier: "./gap-matrix.js",
+      typeOnly: false,
+    });
+
+    const domain = (await import("./domain/index.js")) as Record<
+      string,
+      unknown
+    >;
+    for (const symbol of [
+      "GapMatrixHeaderError",
+      "normalizePhaseId",
+      "normalizeTestType",
+      "parseGapMatrixMarkdown",
+      "extractRequirementIds",
+      "resolveGapMatrixRowTask",
+      "collectPhaseTestTargets",
+    ]) {
+      expect(
+        typeof domain[symbol],
+        `src/domain/index.ts must export ${symbol}`,
+      ).toBe("function");
+    }
+
+    const shipPolicySource = fs.readFileSync(
+      path.resolve("src/adapters/git/ship-policy.ts"),
+      "utf-8",
+    );
+    expect(
+      architectureViolations("adapters/git/ship-policy.ts", shipPolicySource),
+    ).toEqual([]);
+
+    const testGeneration = (await import(
+      "./domain/test-generation.js"
+    )) as Record<string, unknown>;
+    expect(Array.isArray(testGeneration.GAP_MATRIX_COLUMNS)).toBe(true);
+    expect(typeof testGeneration.testGenerationContext).toBe("function");
+    expect(typeof testGeneration.validateTestGenerationIntents).toBe(
+      "function",
+    );
+
+    const toolchain = (await import("./domain/toolchain.js")) as Record<
+      string,
+      unknown
+    >;
+    const toolchainMapper = (await import(
+      "./utils/toolchain-mapper.js"
+    )) as Record<string, unknown>;
+    for (const symbol of [
+      "getFormatCommand",
+      "getLintCommand",
+      "getTestCommand",
+      "getTestExtension",
+      "getSourceExtension",
+    ]) {
+      expect(
+        typeof toolchain[symbol],
+        `src/domain/toolchain.ts must export ${symbol}`,
+      ).toBe("function");
+      expect(
+        typeof toolchainMapper[symbol],
+        `src/utils/toolchain-mapper.ts must re-export ${symbol}`,
+      ).toBe("function");
+    }
+
+    const gateGenSource = fs.readFileSync(
+      path.resolve("src/utils/gate-gen.ts"),
+      "utf-8",
+    );
+    expect(architectureViolations("utils/gate-gen.ts", gateGenSource)).toEqual(
+      [],
+    );
+    const gateGenImports = inspectArchitectureSource(
+      "utils/gate-gen.ts",
+      gateGenSource,
+    ).imports;
+    expect(
+      gateGenImports.some(
+        (entry) =>
+          entry.specifier === "../domain/gap-matrix.js" ||
+          entry.specifier === "../domain/index.js",
+      ),
+    ).toBe(true);
+  });
+
+  it("TR-012 / US-008: preserves Decided ADR-001 through ADR-012 and ADR-014, Proposed ADR-013 and ADR-015, and synchronized decision index", async () => {
+    const corpus = await parseCorpus(path.resolve("docs/decisions"));
+    for (let num = 1; num <= 12; num++) {
+      const id = `ADR-${String(num).padStart(3, "0")}`;
+      const entry = corpus.find((record) => record.id === id);
+      expect(entry?.header.status, `${id} must remain Decided`).toBe("Decided");
+    }
+    expect(
+      corpus.find((record) => record.id === "ADR-014")?.header.status,
+    ).toBe("Decided");
+    expect(
+      corpus.find((record) => record.id === "ADR-013")?.header.status,
+    ).toBe("Proposed");
+    expect(
+      corpus.find((record) => record.id === "ADR-015")?.header.status,
+    ).toBe("Proposed");
+
+    const indexCheck = await checkIndex(process.cwd(), corpus);
+    expect(indexCheck).toEqual({
+      ok: true,
+      divergent: [],
+      message: null,
+    });
   });
 });
