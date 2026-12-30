@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.6.0-beta.28](https://github.com/gforge-esc/gwrk/compare/cli-v1.6.0-beta.27...cli-v1.6.0-beta.28) (2026-12-30)
+
+
+### Bug Fixes
+
+* scope feature-branch harvest phase discovery to shipped diff ([#362](https://github.com/gforge-esc/gwrk/issues/362)) ([a39fb86](https://github.com/gforge-esc/gwrk/commit/a39fb8607bf6dc8fcc12638d209bbd07502add35))
+
 ## [1.6.0-beta.27](https://github.com/gforge-esc/gwrk/compare/cli-v1.6.0-beta.26...cli-v1.6.0-beta.27) (2026-12-30)
 
 
