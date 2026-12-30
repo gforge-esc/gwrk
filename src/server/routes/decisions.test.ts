@@ -22,7 +22,6 @@ import { openDatabase } from "../../db/index.js";
 import { DecisionsResponseSchema } from "../../domain/plan-api.js";
 import { writeIndex } from "../../engine/adr-index.js";
 import { parseCorpus } from "../../engine/adr-parser.js";
-import { decisionsRoutes } from "./decisions.js";
 
 const tempDirs: string[] = [];
 
@@ -114,6 +113,8 @@ async function writeAdrFixture(repoRoot: string): Promise<string> {
 
 describe.skip("FR-006 / US-005 / TR-006: GET /api/decisions route", () => {
   it("FR-006: returns filtered ADR rows and citation summary", async () => {
+    const decisionsModule = "./decisions.js";
+    const { decisionsRoutes } = await import(decisionsModule);
     const tmp = mkdtempSync(join(tmpdir(), "gwrk-decisions-route-"));
     tempDirs.push(tmp);
     const alphaRoot = initGitRepo(join(tmp, "alpha"), "org/alpha");
@@ -202,6 +203,8 @@ describe.skip("FR-006 / US-005 / TR-006: GET /api/decisions route", () => {
   });
 
   it("FR-006: enforces RBAC and degrades cleanly when decisions are absent", async () => {
+    const decisionsModule = "./decisions.js";
+    const { decisionsRoutes } = await import(decisionsModule);
     const tmp = mkdtempSync(join(tmpdir(), "gwrk-decisions-empty-"));
     tempDirs.push(tmp);
     const alphaRoot = initGitRepo(join(tmp, "alpha"), "org/alpha");

@@ -29,7 +29,6 @@ import {
   PlanWavesResponseSchema,
 } from "../../domain/plan-api.js";
 import { PlanStore } from "../../engine/plan-store.js";
-import { planRoutes } from "./plan.js";
 
 const tempDirs: string[] = [];
 
@@ -125,6 +124,8 @@ function writeInitiativeFixture(repoRoot: string): void {
 
 describe.skip("FR-005 / US-004 / TR-005: /api/plan/* read and sync routes", () => {
   it("FR-005: returns filtered features and ontology-aligned initiative detail", async () => {
+    const planModule = "./plan.js";
+    const { planRoutes } = await import(planModule);
     const tmp = mkdtempSync(join(tmpdir(), "gwrk-plan-routes-detail-"));
     tempDirs.push(tmp);
     const alphaRoot = initGitRepo(join(tmp, "alpha"), "org/alpha");
@@ -259,6 +260,8 @@ describe.skip("FR-005 / US-004 / TR-005: /api/plan/* read and sync routes", () =
   });
 
   it("FR-005: serves waves, critical, verify, and operator-gated sync", async () => {
+    const planModule = "./plan.js";
+    const { planRoutes } = await import(planModule);
     const tmp = mkdtempSync(join(tmpdir(), "gwrk-plan-routes-solver-"));
     tempDirs.push(tmp);
     const alphaRoot = initGitRepo(join(tmp, "alpha"), "org/alpha");
@@ -384,6 +387,8 @@ describe.skip("FR-005 / US-004 / TR-005: /api/plan/* read and sync routes", () =
   });
 
   it("FR-005: enforces 403 cross-project RBAC and 404 unknown feature", async () => {
+    const planModule = "./plan.js";
+    const { planRoutes } = await import(planModule);
     const tmp = mkdtempSync(join(tmpdir(), "gwrk-plan-routes-rbac-"));
     tempDirs.push(tmp);
     const alphaRoot = initGitRepo(join(tmp, "alpha"), "org/alpha");

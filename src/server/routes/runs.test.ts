@@ -18,20 +18,13 @@ import { repositoryGitEnv } from "../../adapters/git/process-env.js";
 import { resolveProjectId } from "../../adapters/git/project-id.js";
 import { createSqliteProjectRegistryAdapter } from "../../adapters/sqlite/index.js";
 import { openDatabase } from "../../db/index.js";
-import {
-  findOpenPr,
-  getProjectRunById,
-  listOpenPrs,
-  listProjectRuns,
-  recordRun,
-} from "../../db/runs.js";
+import { findOpenPr, listOpenPrs, recordRun } from "../../db/runs.js";
 import {
   PostRunResponseSchema,
   RUN_LOG_SNIPPET_MAX_CHARS,
   RunDetailResponseSchema,
   RunsListResponseSchema,
 } from "../../domain/plan-api.js";
-import { runsRoutes } from "./runs.js";
 
 const tempDirs: string[] = [];
 
@@ -64,6 +57,10 @@ function initGitRepo(dir: string, repoSlug: string): string {
 
 describe.skip("FR-007 / US-006 / TR-007: GET and POST /api/runs routes", () => {
   it("FR-007: ingests remote runs and serves bounded redacted run detail", async () => {
+    const runsModule = "./runs.js";
+    const { runsRoutes } = await import(runsModule);
+    const dbRunsModule = "../../db/runs.js";
+    const { getProjectRunById, listProjectRuns } = await import(dbRunsModule);
     const tmp = mkdtempSync(join(tmpdir(), "gwrk-runs-route-"));
     tempDirs.push(tmp);
     const alphaRoot = initGitRepo(join(tmp, "alpha"), "org/alpha");
@@ -240,6 +237,8 @@ describe.skip("FR-007 / US-006 / TR-007: GET and POST /api/runs routes", () => {
   });
 
   it("FR-007: enforces operate RBAC on POST and prevents cross-project run access", async () => {
+    const runsModule = "./runs.js";
+    const { runsRoutes } = await import(runsModule);
     const tmp = mkdtempSync(join(tmpdir(), "gwrk-runs-rbac-"));
     tempDirs.push(tmp);
     const alphaRoot = initGitRepo(join(tmp, "alpha"), "org/alpha");

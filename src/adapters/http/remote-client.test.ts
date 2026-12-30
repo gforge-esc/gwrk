@@ -4,11 +4,6 @@
 
 import { describe, expect, it, vi } from "vitest";
 import type { HttpClientCredentialPort } from "../../ports/auth-port.js";
-import {
-  RemoteClientError,
-  RemoteServerClient,
-  resolveRemoteServerConfig,
-} from "./remote-client.js";
 
 const ORIGIN = "https://gwrk.gforge.ai";
 const CANARY_TOKEN =
@@ -42,7 +37,9 @@ function makeCredPort(boundOrigin: string = ORIGIN): HttpClientCredentialPort {
 }
 
 describe.skip("FR-009: enforces HTTPS origin binding, redirect error, timeout, and error redaction", () => {
-  it("TR-009 US-007 resolves remote server config with flags > env > config precedence and null fallback", () => {
+  it("TR-009 US-007 resolves remote server config with flags > env > config precedence and null fallback", async () => {
+    const remoteClientModule = "./remote-client.js";
+    const { resolveRemoteServerConfig } = await import(remoteClientModule);
     expect(resolveRemoteServerConfig({})).toBeNull();
 
     expect(
@@ -89,6 +86,8 @@ describe.skip("FR-009: enforces HTTPS origin binding, redirect error, timeout, a
   });
 
   it("TR-009 US-007 rejects http:// targets and mismatched origins before any fetch call", async () => {
+    const remoteClientModule = "./remote-client.js";
+    const { RemoteServerClient } = await import(remoteClientModule);
     const fetchMock = vi.fn();
 
     const httpClient = new RemoteServerClient({
@@ -117,6 +116,8 @@ describe.skip("FR-009: enforces HTTPS origin binding, redirect error, timeout, a
   });
 
   it("TR-009 US-007 passes redirect: error, maps redirect denial, and aborts on bounded timeout", async () => {
+    const remoteClientModule = "./remote-client.js";
+    const { RemoteServerClient } = await import(remoteClientModule);
     const redirectFetch = vi.fn(async (_url, init?: RequestInit) => {
       expect(init?.redirect).toBe("error");
       const err = new TypeError("redirect mode is set to error");
@@ -157,6 +158,10 @@ describe.skip("FR-009: enforces HTTPS origin binding, redirect error, timeout, a
   }, 5_000);
 
   it("TR-009 US-007 redacts bearer tokens in HTTP/network errors and validates Zod responses", async () => {
+    const remoteClientModule = "./remote-client.js";
+    const { RemoteClientError, RemoteServerClient } = await import(
+      remoteClientModule
+    );
     const errorFetch = vi.fn(async () => {
       return new Response(
         JSON.stringify({
@@ -182,7 +187,7 @@ describe.skip("FR-009: enforces HTTPS origin binding, redirect error, timeout, a
       throw new Error("Expected RemoteClientError");
     } catch (err) {
       expect(err).toBeInstanceOf(RemoteClientError);
-      const rErr = err as RemoteClientError;
+      const rErr = err as InstanceType<typeof RemoteClientError>;
       expect(rErr.code).toBe("HTTP_ERROR");
       expect(rErr.statusCode).toBe(403);
       expect(rErr.message).not.toContain(CANARY_TOKEN);

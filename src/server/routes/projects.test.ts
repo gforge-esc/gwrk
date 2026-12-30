@@ -21,7 +21,6 @@ import { openDatabase } from "../../db/index.js";
 import { recordRun } from "../../db/runs.js";
 import { ProjectsResponseSchema } from "../../domain/plan-api.js";
 import { PlanStore } from "../../engine/plan-store.js";
-import { countProposedAdrsFromCheckout, projectsRoutes } from "./projects.js";
 
 const tempDirs: string[] = [];
 
@@ -71,6 +70,8 @@ function writeDecisionIndex(repoRoot: string, rows: string[]): void {
 
 describe.skip("FR-004 / US-003 / TR-004: GET /api/projects portfolio route", () => {
   it("FR-004: returns authorized portfolio summaries with zero cross-project leaks", async () => {
+    const projectsModule = "./projects.js";
+    const { projectsRoutes } = await import(projectsModule);
     const tmp = mkdtempSync(join(tmpdir(), "gwrk-projects-route-"));
     tempDirs.push(tmp);
 
@@ -229,6 +230,8 @@ describe.skip("FR-004 / US-003 / TR-004: GET /api/projects portfolio route", () 
   });
 
   it("FR-004: rejects unauthenticated hosted portfolio request with 401", async () => {
+    const projectsModule = "./projects.js";
+    const { projectsRoutes } = await import(projectsModule);
     const tmp = mkdtempSync(join(tmpdir(), "gwrk-projects-unauth-"));
     tempDirs.push(tmp);
     const db = openDatabase({ dbPath: join(tmp, "gwrk.db") });
@@ -257,6 +260,8 @@ describe.skip("FR-004 / US-003 / TR-004: GET /api/projects portfolio route", () 
   });
 
   it("FR-004: degrades proposedAdrCount and driftCount cleanly when checkout or index is absent", async () => {
+    const projectsModule = "./projects.js";
+    const { countProposedAdrsFromCheckout } = await import(projectsModule);
     const tmp = mkdtempSync(join(tmpdir(), "gwrk-projects-degrade-"));
     tempDirs.push(tmp);
     const cleanRoot = initGitRepo(join(tmp, "clean"), "org/clean");

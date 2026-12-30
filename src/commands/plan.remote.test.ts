@@ -6,7 +6,6 @@ import { Command } from "commander";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { runWithOutputScope } from "../adapters/cli/output-scope.js";
 import { createConfiguredRemoteClient } from "../adapters/http/index.js";
-import { RemoteClientError } from "../adapters/http/remote-client.js";
 import { PlanStore } from "../engine/plan-store.js";
 import { createPlanCommand } from "./plan.js";
 
@@ -254,6 +253,8 @@ describe.skip("FR-011: uses RemoteServerClient when configured and falls back to
   });
 
   it("TR-010 US-008 fails fast with exit 1 and actionable stderr hint on remote error without falling back to local SQLite", async () => {
+    const remoteClientModule = "../adapters/http/remote-client.js";
+    const { RemoteClientError } = await import(remoteClientModule);
     const remote = makeRemoteMock();
     remote.getPlanFeatures.mockRejectedValue(
       new RemoteClientError(
