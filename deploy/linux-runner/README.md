@@ -128,22 +128,22 @@ As the service account, verify a push dry run with `GIT_CONFIG_COUNT` and `GIT_C
 
 ## Bun runtime and swap
 
-Hosted repositories that declare `"buildSystem": "bun"` need Bun on the runner `PATH` for post-merge harvest gates. Small hosts such as `t3a.small` also need swap headroom during `bun install` and Vitest gate runs.
+Hosted repositories that declare `"buildSystem": "bun"` need Bun on the runner `PATH` for post-merge harvest gates. Small hosts such as `t3a.small` also need swap headroom during `bun install` and Vitest gate runs. Run these commands from a root shell.
 
 1. Add a persistent 2 GB swap file if the host has no swap.
 
-   ```bash
-   sudo fallocate -l 2G /swapfile
-   sudo chmod 600 /swapfile
-   sudo mkswap /swapfile
-   sudo swapon /swapfile
-   echo '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab > /dev/null
+   ```sh
+   fallocate -l 2G /swapfile
+   chmod 600 /swapfile
+   mkswap /swapfile
+   swapon /swapfile
+   echo '/swapfile none swap sw 0 0' >> /etc/fstab
    free -m
    ```
 
 2. Install the Bun version matching the enrolled repository's `packageManager` field. Verify the SHA256 digest before installing into `/usr/local/bin`.
 
-   ```bash
+   ```sh
    BUN_VERSION=1.4.5
    BASE="https://github.com/oven-sh/bun/releases/download/bun-v${BUN_VERSION}"
    TMPDIR=$(mktemp -d)
@@ -151,16 +151,16 @@ Hosted repositories that declare `"buildSystem": "bun"` need Bun on the runner `
    curl -fsSL "$BASE/SHASUMS256.txt" -o "$TMPDIR/SHASUMS256.txt"
    (cd "$TMPDIR" && grep ' bun-linux-x64.zip$' SHASUMS256.txt | sha256sum -c -)
    unzip -q "$TMPDIR/bun-linux-x64.zip" -d "$TMPDIR"
-   sudo install -o root -g root -m 0755 "$TMPDIR/bun-linux-x64/bun" /usr/local/bin/bun
-   sudo ln -sf /usr/local/bin/bun /usr/local/bin/bunx
+   install -o root -g root -m 0755 "$TMPDIR/bun-linux-x64/bun" /usr/local/bin/bun
+   ln -sf /usr/local/bin/bun /usr/local/bin/bunx
    rm -rf "$TMPDIR"
-   sudo -u gwrk env HOME=/var/lib/gwrk bun --version
+   runuser -u gwrk -- env HOME=/var/lib/gwrk bun --version
    ```
 
 3. Warm dependencies once as the `gwrk` service account so harvest gates reuse the cached packages.
 
-   ```bash
-   sudo -u gwrk env HOME=/var/lib/gwrk bash -c 'cd /var/lib/gwrk/repos/<slug> && bun install --frozen-lockfile'
+   ```sh
+   runuser -u gwrk -- env HOME=/var/lib/gwrk sh -c 'cd /var/lib/gwrk/repos/<slug> && bun install --frozen-lockfile'
    ```
 
 ## Automatic retention
