@@ -1,9 +1,9 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-12-30T08:24:20.005Z",
+  "generatedAt": "2026-12-30T08:50:46.000Z",
   "featureId": "058-portfolio-portal-ui-and-slack-deep-links",
   "verdict": "GO",
-  "gateSummary": "3/3 phases passed",
+  "gateSummary": "4/4 phases passed",
   "notableFindings": [
     "MODIFY src/server/slack-commands.ts. Wire `portalOrigin` plus `/gwrk plan features` plus plan-backed `status` plus `adr list` summaries and `logs` deep links for FR-004 through FR-",
     "MODIFY scripts/build-portal.py. Update `validate_portal_links` plus add query router plus Level 0 and Level 1 views for FR-008 and FR-009",
@@ -90,13 +90,14 @@
     "challenged": []
   },
   "executionLedger": {
-    "totalCommits": 25,
+    "totalCommits": 29,
     "phasesCompleted": [
       "phase-01",
       "phase-02",
-      "phase-03"
+      "phase-03",
+      "phase-04"
     ],
-    "approximateDuration": "28m"
+    "approximateDuration": "14m"
   },
   "deepLinks": {
     "repoUrl": "https://github.com/gforge-esc/gwrk",
