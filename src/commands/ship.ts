@@ -22,6 +22,8 @@ import {
   writeScopedStdout,
 } from "../adapters/cli/output-scope.js";
 import { resolveCheckoutShipPolicy } from "../adapters/git/ship-policy.js";
+import { createConfiguredRemoteClient } from "../adapters/http/index.js";
+import type { RemoteServerClient } from "../adapters/http/remote-client.js";
 import { stripTestGateFailure } from "../application/ship/index.js";
 import { getDb, getDbPath } from "../db/index.js";
 import { createProjectRegistry } from "../db/project-registry.js";
@@ -33,6 +35,8 @@ import {
   getFeatureRunTelemetry,
   resolveCheckoutProjectId,
 } from "../db/runs.js";
+import { redactAuthText } from "../domain/auth-policy.js";
+import type { PostRunRequest } from "../domain/plan-api.js";
 import type { EnrolledProject } from "../domain/project-registry.js";
 import { evaluateMultiPhaseContinuation } from "../domain/ship-budget.js";
 import {
@@ -138,6 +142,19 @@ function recordHistory(...args: Parameters<typeof dbRecordHistory>): void {
   }
 }
 
+async function reportShipRunBestEffort(
+  remoteClient: Pick<RemoteServerClient, "reportRun"> | undefined,
+  body: PostRunRequest,
+): Promise<void> {
+  if (!remoteClient) return;
+  try {
+    await remoteClient.reportRun(body);
+  } catch (error: unknown) {
+    const msg = error instanceof Error ? error.message : String(error);
+    warnCli(redactAuthText(`Warning: remote ship run report failed: ${msg}`));
+  }
+}
+
 function shipModel(
   route: SelectedAgentRoute,
   legacy: boolean,
@@ -172,6 +189,8 @@ async function shipPhase(
     selectedEffort?: string;
     reviewModel?: string;
     reviewEffort?: string;
+    remoteClient?: Pick<RemoteServerClient, "reportRun" | "notify">;
+    remoteProject?: string;
   },
   selectedModel?: string,
 ): Promise<number> {
@@ -298,6 +317,7 @@ async function shipPhase(
   const startTime = Date.now();
   let exitCode = 0;
   let orchestrator: ShipOrchestrator | undefined;
+  let bridge: ShipBridge | undefined;
 
   try {
     if (opts.legacy) {
@@ -364,8 +384,15 @@ async function shipPhase(
         existingState,
       );
 
-      // Wire events to bridge for Slack notifications
-      new ShipBridge(orchestrator, cwd);
+      // Wire events to bridge for Slack notifications or remote phone-home
+      bridge = new ShipBridge(orchestrator, cwd, {
+        ...(overrides.remoteClient
+          ? { remoteClient: overrides.remoteClient }
+          : {}),
+        projectId: overrides.remoteProject ?? overrides.projectId,
+        ...(runDevice?.id ? { deviceId: runDevice.id } : {}),
+        ...(runDevice?.hostname ? { hostname: runDevice.hostname } : {}),
+      });
 
       if (overrides.ledger) {
         const planStore = new PlanStore(overrides.projectId, overrides.ledger);
@@ -403,6 +430,53 @@ async function shipPhase(
         lines_added: stats.linesAdded,
         lines_deleted: stats.linesDeleted,
       });
+      await bridge?.flush?.();
+      await reportShipRunBestEffort(overrides.remoteClient, {
+        ...(overrides.remoteProject
+          ? { project: overrides.remoteProject }
+          : { projectId: overrides.projectId }),
+        featureId: feature,
+        phaseId,
+        command: "ship",
+        agentBackend: backend,
+        ...(selectedModel ? { model: selectedModel } : {}),
+        workflow: "work-until-done",
+        startedAt,
+        finishedAt: new Date().toISOString(),
+        exitCode: 0,
+        durationS: Math.max(0, durationS),
+        status: "shipped",
+        ...(typeof result.prNumber === "number" && result.prNumber > 0
+          ? { prNumber: result.prNumber }
+          : {}),
+        ...(typeof result.prUrl === "string" &&
+        (result.prUrl.startsWith("https://") ||
+          result.prUrl.startsWith("http://"))
+          ? { prUrl: result.prUrl }
+          : {}),
+        ...(result.gateResult !== undefined
+          ? { gateResult: result.gateResult }
+          : {}),
+        ...(result.reviewVerdict !== undefined
+          ? { reviewVerdict: result.reviewVerdict }
+          : {}),
+        ...(result.usage?.inputTokens !== undefined &&
+        result.usage.inputTokens >= 0
+          ? { tokensIn: result.usage.inputTokens }
+          : {}),
+        ...(result.usage?.outputTokens !== undefined &&
+        result.usage.outputTokens >= 0
+          ? { tokensOut: result.usage.outputTokens }
+          : {}),
+        ...(result.usage?.costUsd !== undefined && result.usage.costUsd >= 0
+          ? { costUsd: result.usage.costUsd }
+          : {}),
+        filesChanged: Math.max(0, stats.filesChanged),
+        linesAdded: Math.max(0, stats.linesAdded),
+        linesDeleted: Math.max(0, stats.linesDeleted),
+        ...(runDevice?.id ? { deviceId: runDevice.id } : {}),
+        ...(runDevice?.hostname ? { hostname: runDevice.hostname } : {}),
+      });
       success("ship", durationS, runId);
     }
 
@@ -417,6 +491,27 @@ async function shipPhase(
         files_changed: stats.filesChanged,
         lines_added: stats.linesAdded,
         lines_deleted: stats.linesDeleted,
+      });
+      await reportShipRunBestEffort(overrides.remoteClient, {
+        ...(overrides.remoteProject
+          ? { project: overrides.remoteProject }
+          : { projectId: overrides.projectId }),
+        featureId: feature,
+        phaseId,
+        command: "ship",
+        agentBackend: backend,
+        ...(selectedModel ? { model: selectedModel } : {}),
+        workflow: "work-until-done",
+        startedAt,
+        finishedAt: new Date().toISOString(),
+        exitCode: 0,
+        durationS: Math.max(0, durationS),
+        status: "shipped",
+        filesChanged: Math.max(0, stats.filesChanged),
+        linesAdded: Math.max(0, stats.linesAdded),
+        linesDeleted: Math.max(0, stats.linesDeleted),
+        ...(runDevice?.id ? { deviceId: runDevice.id } : {}),
+        ...(runDevice?.hostname ? { hostname: runDevice.hostname } : {}),
       });
       success("ship", durationS, runId);
     }
@@ -445,6 +540,38 @@ async function shipPhase(
       files_changed: stats.filesChanged,
       lines_added: stats.linesAdded,
       lines_deleted: stats.linesDeleted,
+    });
+    await bridge?.flush?.();
+    await reportShipRunBestEffort(overrides.remoteClient, {
+      ...(overrides.remoteProject
+        ? { project: overrides.remoteProject }
+        : { projectId: overrides.projectId }),
+      featureId: feature,
+      phaseId,
+      command: "ship",
+      agentBackend: backend,
+      ...(selectedModel ? { model: selectedModel } : {}),
+      workflow: "work-until-done",
+      startedAt,
+      finishedAt: new Date().toISOString(),
+      exitCode: Math.max(0, Math.min(255, exitCode)),
+      durationS: Math.max(0, durationS),
+      status: "failed",
+      ...(failedUsage?.inputTokens !== undefined && failedUsage.inputTokens >= 0
+        ? { tokensIn: failedUsage.inputTokens }
+        : {}),
+      ...(failedUsage?.outputTokens !== undefined &&
+      failedUsage.outputTokens >= 0
+        ? { tokensOut: failedUsage.outputTokens }
+        : {}),
+      ...(failedUsage?.costUsd !== undefined && failedUsage.costUsd >= 0
+        ? { costUsd: failedUsage.costUsd }
+        : {}),
+      filesChanged: Math.max(0, stats.filesChanged),
+      linesAdded: Math.max(0, stats.linesAdded),
+      linesDeleted: Math.max(0, stats.linesDeleted),
+      ...(runDevice?.id ? { deviceId: runDevice.id } : {}),
+      ...(runDevice?.hostname ? { hostname: runDevice.hostname } : {}),
     });
     logCliError(
       `\n  Error: ${err instanceof Error ? err.message : String(err)}`,
@@ -667,6 +794,13 @@ Examples:
       "--worktree",
       "Ship in an isolated git worktree (enables running features in parallel without collision)",
     )
+    .option("--server-url <url>", "Hosted gwrk server base URL")
+    .option("--credential-file <path>", "Path to private API credential file")
+    .option(
+      "--credential-origin <origin>",
+      "Bound HTTPS origin for client credential",
+    )
+    .option("--project <selector>", "Project slug, ID, repository, or alias")
     .action(
       async (
         featureArg: string,
@@ -676,6 +810,24 @@ Examples:
         await withSignal("ship", async () => {
           const cwd = process.cwd();
           const config = loadConfig(cwd);
+          const remoteConfigured = createConfiguredRemoteClient({
+            flags: {
+              serverUrl:
+                typeof opts.serverUrl === "string" ? opts.serverUrl : undefined,
+              credentialFile:
+                typeof opts.credentialFile === "string"
+                  ? opts.credentialFile
+                  : undefined,
+              credentialOrigin:
+                typeof opts.credentialOrigin === "string"
+                  ? opts.credentialOrigin
+                  : undefined,
+              project:
+                typeof opts.project === "string" ? opts.project : undefined,
+            },
+            env: process.env,
+            config,
+          });
 
           // Resolve webhook for cloud fallback (Phase 3 / T012)
           const webhookUrl =
@@ -1114,6 +1266,8 @@ Examples:
                   reviewEffort: review
                     ? review.effort
                     : implementation.reviewEffort,
+                  remoteClient: remoteConfigured?.client,
+                  remoteProject: remoteConfigured?.config.projectSelector,
                 },
                 selectedModel,
               );

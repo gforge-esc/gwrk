@@ -936,4 +936,43 @@ describe("FR-012 / TR-012: Plan API and notification redaction domain purity", (
       ]),
     );
   });
+
+  it("TR-012 TC-004 enforces inward-only imports for src/adapters/http/remote-client.ts", async () => {
+    const remoteClientPath = path.resolve("src/adapters/http/remote-client.ts");
+    expect(fs.existsSync(remoteClientPath)).toBe(true);
+    const source = fs.readFileSync(remoteClientPath, "utf-8");
+
+    expect(
+      architectureViolations("adapters/http/remote-client.ts", source),
+    ).toEqual([]);
+
+    const { imports } = inspectArchitectureSource(
+      "adapters/http/remote-client.ts",
+      source,
+    );
+    expect(imports.length).toBeGreaterThan(0);
+    for (const entry of imports) {
+      expect(entry.specifier).not.toBeNull();
+      const spec = entry.specifier ?? "";
+      const allowed =
+        spec.startsWith("../../domain/") || spec.startsWith("../../ports/");
+      expect(
+        allowed,
+        `remote-client.ts must import only domain/ or ports/, found: ${spec}`,
+      ).toBe(true);
+    }
+
+    const httpIndexPath = path.resolve("src/adapters/http/index.ts");
+    expect(fs.existsSync(httpIndexPath)).toBe(true);
+    expect(
+      architectureViolations(
+        "adapters/http/index.ts",
+        fs.readFileSync(httpIndexPath, "utf-8"),
+      ),
+    ).toEqual([]);
+
+    const httpAdapter = await import("./adapters/http/index.js");
+    expect(typeof httpAdapter.createConfiguredRemoteClient).toBe("function");
+    expect(typeof httpAdapter.RemoteServerClient).toBe("function");
+  });
 });

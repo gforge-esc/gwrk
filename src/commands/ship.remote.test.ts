@@ -9,9 +9,32 @@ import { Command } from "commander";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { runWithOutputScope } from "../adapters/cli/output-scope.js";
 import { createConfiguredRemoteClient } from "../adapters/http/index.js";
+import { getDb, getTestDb } from "../db/index.js";
 import { ShipOrchestrator } from "../engine/ship-orchestrator.js";
 import { ShipBridge } from "../server/ship-bridge.js";
 import { createShipCommand } from "./ship.js";
+
+vi.mock("../adapters/agents/index.js", () => ({
+  createAgentPortAdapter: vi.fn().mockReturnValue({
+    execute: vi.fn(),
+    selectRoute: vi.fn().mockResolvedValue({
+      backend: "agy",
+      model: "gemini-2.5-pro",
+      effectiveModel: "gemini-2.5-pro",
+      adapterModel: "gemini-2.5-pro",
+      useAdapterModelDefaults: false,
+      effort: "medium",
+      reason: "test route",
+      fallbackUsed: false,
+      modelFailoverUsed: false,
+    }),
+  }),
+}));
+
+vi.mock("../db/index.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../db/index.js")>();
+  return { ...actual, getDb: vi.fn() };
+});
 
 vi.mock("../adapters/http/index.js", () => ({
   createConfiguredRemoteClient: vi.fn(),
@@ -147,20 +170,27 @@ function createFeatureWorkspace(): string {
 }
 
 describe("FR-011: uses RemoteServerClient when configured and falls back to local SQLite", () => {
+  let testDb: ReturnType<typeof getTestDb>;
+  let cwdSpy: ReturnType<typeof vi.spyOn> | undefined;
+
   beforeEach(() => {
     vi.clearAllMocks();
+    testDb = getTestDb();
+    vi.mocked(getDb).mockReturnValue(testDb);
   });
 
   afterEach(() => {
+    cwdSpy?.mockRestore();
+    cwdSpy = undefined;
+    testDb.close();
     for (const dir of tempDirs.splice(0)) {
       rmSync(dir, { recursive: true, force: true });
     }
-    vi.restoreAllMocks();
   });
 
   it("TR-010 US-008 passes configured RemoteServerClient into ShipBridge and reports run best-effort", async () => {
     const cwd = createFeatureWorkspace();
-    vi.spyOn(process, "cwd").mockReturnValue(cwd);
+    cwdSpy = vi.spyOn(process, "cwd").mockReturnValue(cwd);
 
     const remoteClient = {
       reportRun: vi.fn().mockResolvedValue({
@@ -229,7 +259,7 @@ describe("FR-011: uses RemoteServerClient when configured and falls back to loca
 
   it("TR-010 US-008 succeeds locally with redacted warning when remote reportRun fails, and falls back when unconfigured", async () => {
     const cwd = createFeatureWorkspace();
-    vi.spyOn(process, "cwd").mockReturnValue(cwd);
+    cwdSpy = vi.spyOn(process, "cwd").mockReturnValue(cwd);
 
     const secret =
       "gwrk_v1.cred_ship_01.ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmno_0";

@@ -291,4 +291,54 @@ describe("FR-011: uses RemoteServerClient when configured and falls back to loca
     expect(syncOut.exitCode).toBe(0);
     expect(localInitFromSpecs).toHaveBeenCalled();
   });
+
+  it("TR-010 FR-009 FR-011 supports --format json, redacts auth tokens in remote errors, and composes createConfiguredRemoteClient", async () => {
+    const remoteClientModule = "../adapters/http/remote-client.js";
+    const { RemoteClientError } = await import(remoteClientModule);
+    const remote = makeRemoteMock();
+    vi.mocked(createConfiguredRemoteClient).mockReturnValue({
+      config: { serverUrl: "https://gwrk.gforge.ai", projectSelector: "alpha" },
+      client: remote as never,
+    });
+
+    const formatted = await runPlan(["status", "--format", "json"]);
+    expect(formatted.exitCode).toBe(0);
+    expect(formatted.stdout).toContain("057-remote");
+
+    const canary =
+      "gwrk_v1.cred_plan_01.ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmno_0";
+    remote.getPlanFeatures.mockRejectedValueOnce(
+      new RemoteClientError(
+        "ORIGIN_MISMATCH",
+        `Origin mismatch Bearer ${canary}`,
+        "https://gwrk.gforge.ai/api/plan/features",
+      ),
+    );
+    const errRes = await runPlan([
+      "status",
+      "--server-url",
+      "https://gwrk.gforge.ai",
+    ]);
+    expect(errRes.exitCode).toBe(1);
+    expect(errRes.stderr).toContain("--credential-origin");
+    expect(errRes.stderr).not.toContain(canary);
+    expect(PlanStore).not.toHaveBeenCalled();
+
+    const actualHttp = await vi.importActual<
+      typeof import("../adapters/http/index.js")
+    >("../adapters/http/index.js");
+    expect(actualHttp.createConfiguredRemoteClient({ env: {} })).toBeNull();
+    const configured = actualHttp.createConfiguredRemoteClient({
+      flags: {
+        serverUrl: "https://gwrk.gforge.ai",
+        credentialOrigin: "https://gwrk.gforge.ai",
+        project: "alpha",
+      },
+      env: {},
+    });
+    expect(configured).not.toBeNull();
+    expect(configured?.config.serverUrl).toBe("https://gwrk.gforge.ai");
+    expect(configured?.config.projectSelector).toBe("alpha");
+    expect(configured?.client).toBeInstanceOf(actualHttp.RemoteServerClient);
+  });
 });
