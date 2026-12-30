@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { inspect } from "node:util";
 import { describe, expect, it, vi } from "vitest";
 import type { HttpClientCredentialPort } from "../../ports/auth-port.js";
 
@@ -430,6 +431,112 @@ describe("FR-009: enforces HTTPS origin binding, redirect error, timeout, and er
       const rErr = err as InstanceType<typeof RemoteClientError>;
       expect(rErr.code).toBe("NETWORK_ERROR");
       expect(rErr.message).not.toContain(CANARY_TOKEN);
+      expect(rErr.cause).toBeUndefined();
+      expect(inspect(rErr)).not.toContain(CANARY_TOKEN);
+    }
+
+    const abortErrClient = new RemoteServerClient({
+      baseUrl: ORIGIN,
+      boundOrigin: ORIGIN,
+      credentials: makeCredPort(ORIGIN),
+      fetchImpl: vi.fn(async () => {
+        const abortErr = new Error(
+          `Request aborted with Bearer ${CANARY_TOKEN}`,
+        );
+        abortErr.name = "AbortError";
+        throw abortErr;
+      }) as unknown as typeof fetch,
+    });
+    try {
+      await abortErrClient.getProjects();
+      throw new Error("Expected RemoteClientError");
+    } catch (err) {
+      expect(err).toBeInstanceOf(RemoteClientError);
+      const rErr = err as InstanceType<typeof RemoteClientError>;
+      expect(rErr.code).toBe("TIMEOUT");
+      expect(rErr.message).not.toContain(CANARY_TOKEN);
+      expect(rErr.cause).toBeUndefined();
+      expect(inspect(rErr)).not.toContain(CANARY_TOKEN);
+    }
+
+    const redirectErrClient = new RemoteServerClient({
+      baseUrl: ORIGIN,
+      boundOrigin: ORIGIN,
+      credentials: makeCredPort(ORIGIN),
+      fetchImpl: vi.fn(async () => {
+        throw new TypeError(
+          `redirect mode is set to error for Bearer ${CANARY_TOKEN}`,
+        );
+      }) as unknown as typeof fetch,
+    });
+    try {
+      await redirectErrClient.getProjects();
+      throw new Error("Expected RemoteClientError");
+    } catch (err) {
+      expect(err).toBeInstanceOf(RemoteClientError);
+      const rErr = err as InstanceType<typeof RemoteClientError>;
+      expect(rErr.code).toBe("REDIRECT_DENIED");
+      expect(rErr.message).not.toContain(CANARY_TOKEN);
+      expect(rErr.cause).toBeUndefined();
+      expect(inspect(rErr)).not.toContain(CANARY_TOKEN);
+    }
+
+    const invalidJsonErrClient = new RemoteServerClient({
+      baseUrl: ORIGIN,
+      boundOrigin: ORIGIN,
+      credentials: makeCredPort(ORIGIN),
+      fetchImpl: vi.fn(async () => {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => {
+            throw new SyntaxError(
+              `Invalid JSON containing Bearer ${CANARY_TOKEN}`,
+            );
+          },
+        } as unknown as Response;
+      }) as unknown as typeof fetch,
+    });
+    try {
+      await invalidJsonErrClient.getProjects();
+      throw new Error("Expected RemoteClientError");
+    } catch (err) {
+      expect(err).toBeInstanceOf(RemoteClientError);
+      const rErr = err as InstanceType<typeof RemoteClientError>;
+      expect(rErr.code).toBe("INVALID_RESPONSE");
+      expect(rErr.message).not.toContain(CANARY_TOKEN);
+      expect(rErr.cause).toBeUndefined();
+      expect(inspect(rErr)).not.toContain(CANARY_TOKEN);
+    }
+
+    const bodyTimeoutErrClient = new RemoteServerClient({
+      baseUrl: ORIGIN,
+      boundOrigin: ORIGIN,
+      credentials: makeCredPort(ORIGIN),
+      fetchImpl: vi.fn(async () => {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => {
+            const abortErr = new Error(
+              `Body read aborted with Bearer ${CANARY_TOKEN}`,
+            );
+            abortErr.name = "AbortError";
+            throw abortErr;
+          },
+        } as unknown as Response;
+      }) as unknown as typeof fetch,
+    });
+    try {
+      await bodyTimeoutErrClient.getProjects();
+      throw new Error("Expected RemoteClientError");
+    } catch (err) {
+      expect(err).toBeInstanceOf(RemoteClientError);
+      const rErr = err as InstanceType<typeof RemoteClientError>;
+      expect(rErr.code).toBe("TIMEOUT");
+      expect(rErr.message).not.toContain(CANARY_TOKEN);
+      expect(rErr.cause).toBeUndefined();
+      expect(inspect(rErr)).not.toContain(CANARY_TOKEN);
     }
   });
 });

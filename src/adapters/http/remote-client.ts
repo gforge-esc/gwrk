@@ -63,9 +63,8 @@ export class RemoteClientError extends Error {
     message: string,
     safeUrl: string,
     statusCode?: number,
-    options?: { cause?: unknown },
   ) {
-    super(redactAuthText(message), options);
+    super(redactAuthText(message));
     this.name = "RemoteClientError";
     this.code = code;
     this.safeUrl = redactAuthUrl(safeUrl);
@@ -369,8 +368,6 @@ export class RemoteServerClient {
           "TIMEOUT",
           `Remote request timed out after ${this.timeoutMs}ms`,
           safeUrl,
-          undefined,
-          { cause: error },
         );
       }
       if (isRedirectError(error)) {
@@ -378,16 +375,12 @@ export class RemoteServerClient {
           "REDIRECT_DENIED",
           "Remote server redirect denied by security policy",
           safeUrl,
-          undefined,
-          { cause: error },
         );
       }
       throw new RemoteClientError(
         "NETWORK_ERROR",
         `Remote request failed: ${error instanceof Error ? error.message : String(error)}`,
         safeUrl,
-        undefined,
-        { cause: error },
       );
     }
 
@@ -432,7 +425,6 @@ export class RemoteServerClient {
             `Remote response timed out after ${this.timeoutMs}ms`,
             safeUrl,
             response.status,
-            { cause: error },
           );
         }
         throw new RemoteClientError(
@@ -440,7 +432,6 @@ export class RemoteServerClient {
           "Remote server returned invalid JSON",
           safeUrl,
           response.status,
-          { cause: error },
         );
       }
 
