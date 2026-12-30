@@ -238,4 +238,198 @@ describe("FR-009: enforces HTTPS origin binding, redirect error, timeout, and er
     });
     expect(posted).toEqual({ ok: true, runId: 99, projectId: "proj-alpha" });
   });
+
+  it("TR-009 US-007 routes plan, decisions, runs, and notify endpoints and redacts network errors", async () => {
+    const { RemoteClientError, RemoteServerClient } = await import(
+      "./remote-client.js"
+    );
+
+    const calls: Array<{ url: string; method: string; body?: string }> = [];
+    const responses: Record<string, unknown> = {
+      "GET /api/plan/features?project=alpha&stage=open&q=remote": {
+        projectId: "proj-alpha",
+        features: [],
+        lifecycleCounts: {
+          SHIPPED: 0,
+          IN_PROGRESS: 0,
+          DEFINED: 0,
+          SPECIFIED: 0,
+          PLANNED: 0,
+          CLOSED: 0,
+          total: 0,
+        },
+      },
+      "GET /api/plan/features/057-remote?project=alpha": {
+        projectId: "proj-alpha",
+        feature: {
+          id: "057-remote",
+          name: "Remote",
+          status: "IN_PROGRESS",
+          spTotal: 4,
+          phases: [],
+        },
+        phases: [],
+        commitments: [],
+        openPrs: [],
+        recentRuns: [],
+      },
+      "GET /api/plan/waves?project=alpha&all=true": {
+        projectId: "proj-alpha",
+        all: true,
+        waves: [],
+      },
+      "GET /api/plan/critical?project=alpha": {
+        projectId: "proj-alpha",
+        path: [],
+        warnings: [],
+      },
+      "GET /api/plan/verify?project=alpha": {
+        projectId: "proj-alpha",
+        results: [],
+        inversions: [],
+        driftCount: 0,
+      },
+      "POST /api/plan/sync": {
+        ok: true,
+        projectId: "proj-alpha",
+        sync: {
+          added: [],
+          skipped: [],
+          phasesInserted: 0,
+          pruned: [],
+          reconciled: [],
+        },
+      },
+      "GET /api/decisions?project=alpha&status=Decided": {
+        projectId: "proj-alpha",
+        rows: [],
+        hash: null,
+        indexCheck: { ok: true, divergent: [], message: null },
+        citationSummary: { ok: true, findingCount: 0, findings: [] },
+      },
+      "GET /api/runs?project=alpha&feature=057-remote&limit=10": {
+        projectId: "proj-alpha",
+        runs: [],
+      },
+      "GET /api/runs?runId=42&project=alpha": {
+        projectId: "proj-alpha",
+        run: {
+          id: 42,
+          projectId: "proj-alpha",
+          featureId: "057-remote",
+          phaseId: "phase-04",
+          command: "ship",
+          agentBackend: "agy",
+          model: null,
+          workflow: null,
+          attempt: 1,
+          startedAt: null,
+          finishedAt: null,
+          exitCode: 0,
+          durationS: 12,
+          gateResult: "PASS",
+          reviewVerdict: "GO",
+          retryReason: null,
+          filesChanged: null,
+          linesAdded: null,
+          linesDeleted: null,
+          prNumber: null,
+          prUrl: null,
+          status: "completed",
+          mergeCommitSha: null,
+          deviceId: null,
+          hostname: null,
+          tokensIn: null,
+          tokensOut: null,
+          costUsd: null,
+          logSnippet: null,
+        },
+      },
+      "POST /api/notify": { ok: true },
+    };
+
+    const routeFetch = vi.fn(
+      async (url: string | URL | Request, init?: RequestInit) => {
+        const parsed = new URL(String(url));
+        const key = `${init?.method ?? "GET"} ${parsed.pathname}${parsed.search}`;
+        calls.push({
+          url: String(url),
+          method: init?.method ?? "GET",
+          body: typeof init?.body === "string" ? init.body : undefined,
+        });
+        const payload = responses[key];
+        if (!payload) {
+          return new Response(JSON.stringify({ error: `Unexpected ${key}` }), {
+            status: 404,
+            headers: { "content-type": "application/json" },
+          });
+        }
+        return new Response(JSON.stringify(payload), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      },
+    );
+
+    const client = new RemoteServerClient({
+      baseUrl: `${ORIGIN}/`,
+      boundOrigin: ORIGIN,
+      credentials: makeCredPort(ORIGIN),
+      fetchImpl: routeFetch as unknown as typeof fetch,
+    });
+
+    await expect(
+      client.getPlanFeatures({ project: "alpha", stage: "open", q: "remote" }),
+    ).resolves.toMatchObject({ projectId: "proj-alpha" });
+    await expect(
+      client.getPlanFeatureDetail("057-remote", { project: "alpha" }),
+    ).resolves.toMatchObject({ feature: { id: "057-remote" } });
+    await expect(
+      client.getPlanWaves({ project: "alpha", all: true }),
+    ).resolves.toMatchObject({ all: true });
+    await expect(
+      client.getPlanCritical({ project: "alpha" }),
+    ).resolves.toMatchObject({ path: [] });
+    await expect(
+      client.getPlanVerify({ project: "alpha" }),
+    ).resolves.toMatchObject({ driftCount: 0 });
+    await expect(client.syncPlan({ project: "alpha" })).resolves.toMatchObject({
+      ok: true,
+    });
+    await expect(
+      client.getDecisions({ project: "alpha", status: "Decided" }),
+    ).resolves.toMatchObject({ projectId: "proj-alpha" });
+    await expect(
+      client.listRuns({ project: "alpha", feature: "057-remote", limit: 10 }),
+    ).resolves.toMatchObject({ runs: [] });
+    await expect(
+      client.getRunDetail(42, { project: "alpha" }),
+    ).resolves.toMatchObject({ run: { id: 42 } });
+    await expect(
+      client.notify({
+        type: "review_ready",
+        projectId: "proj-alpha",
+        feature: "057-remote",
+      }),
+    ).resolves.toEqual({ ok: true });
+    expect(calls).toHaveLength(10);
+
+    const networkErrClient = new RemoteServerClient({
+      baseUrl: ORIGIN,
+      boundOrigin: ORIGIN,
+      credentials: makeCredPort(ORIGIN),
+      fetchImpl: vi.fn(async () => {
+        throw new Error(`Socket reset with Bearer ${CANARY_TOKEN}`);
+      }) as unknown as typeof fetch,
+    });
+    try {
+      await networkErrClient.getProjects();
+      throw new Error("Expected RemoteClientError");
+    } catch (err) {
+      expect(err).toBeInstanceOf(RemoteClientError);
+      const rErr = err as InstanceType<typeof RemoteClientError>;
+      expect(rErr.code).toBe("NETWORK_ERROR");
+      expect(rErr.message).not.toContain(CANARY_TOKEN);
+    }
+  });
 });

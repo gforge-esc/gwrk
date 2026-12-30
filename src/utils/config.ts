@@ -138,6 +138,9 @@ export const GwrkConfigSchema = z.object({
     .object({
       port: z.number().int().min(0).max(65535),
       host: z.string().min(1),
+      remoteUrl: z.string().min(1).optional(),
+      credentialFile: z.string().min(1).optional(),
+      credentialOrigin: z.string().min(1).optional(),
       githubWebhookSecret: z.string().optional(),
       auth: HostedAuthConfigInputSchema.optional(),
       heartbeatIntervalMs: z.number().int().min(100).default(30000),
