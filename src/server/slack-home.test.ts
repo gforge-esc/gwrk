@@ -15,7 +15,13 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { App } from "@slack/bolt";
-import type { HeaderBlock, SectionBlock } from "@slack/types";
+import type {
+  ActionsBlock,
+  Button,
+  HeaderBlock,
+  SectionBlock,
+} from "@slack/types";
+import type Database from "better-sqlite3";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import {
   SYNTHETIC_PROJECT_ALPHA,
@@ -26,6 +32,7 @@ import {
   createSyntheticRegistry,
 } from "../../tests/helpers/synthetic-slack.js";
 import { resolveProjectId } from "../adapters/git/project-id.js";
+import { PlanStore } from "../engine/plan-store.js";
 import { generatePulseReport } from "../engine/pulse.js";
 import type { GwrkConfig } from "../utils/config.js";
 import { getStatusData } from "./routes/status.js";
@@ -660,7 +667,7 @@ describe("slack-home", () => {
       expect.soft(blocks).not.toContain("Plan DAG Status");
       expect.soft(blocks).toContain("Pulse Summary");
       expect.soft(blocks).toContain("*alpha*:");
-      expect(blocks).not.toContain("*beta*:");
+      expect.soft(blocks).not.toContain("*beta*:");
     });
 
     it("returns no projects and omits startup sections when userId or workspaceId is missing", async () => {
@@ -1319,5 +1326,270 @@ describe("slack-home", () => {
     expect(blocks).not.toContain("BETA-REVOKED-DURING-LOAD");
     expect(blocks).not.toContain("Active Agents");
     expect(blocks).not.toContain("Dispatch Queue");
+  });
+
+  describe("FR-007 / US-004 / TR-007: Open-first Slack App Home with portal link button", () => {
+    type HomeTabOptionsWithPortal = NonNullable<
+      Parameters<typeof buildHomeTab>[3]
+    > & {
+      db?: Database.Database;
+      portalOrigin?: string;
+    };
+
+    function findOpenPortalButton(
+      blocks: ActionsBlock[] | unknown[],
+    ): Button | undefined {
+      for (const block of blocks as Array<ActionsBlock | SectionBlock>) {
+        if (block.type !== "actions") continue;
+        for (const el of block.elements) {
+          if (
+            el.type === "button" &&
+            (el as Button).text?.text === "Open Portal"
+          ) {
+            return el as Button;
+          }
+        }
+      }
+      return undefined;
+    }
+
+    it("FR-007: shows open Initiatives first with recent-shipped fallback and portal button", async () => {
+      const { alpha, beta } = createHomeCheckouts();
+      const fakeDb = { name: "fake-sqlite-db" } as unknown as Database.Database;
+
+      // 1. 15 features: 001..012 SHIPPED, 013..015 open across PLANNED/SPECIFIED/IN_PROGRESS
+      const mixedFeatures = [
+        ...Array.from({ length: 12 }, (_, idx) => ({
+          id: `${String(idx + 1).padStart(3, "0")}-shipped-feature`,
+          status: "SHIPPED",
+          phases: [{ id: "phase-01", status: "SHIPPED" }],
+        })),
+        {
+          id: "013-open-planned",
+          status: "PLANNED",
+          phases: [{ id: "phase-01", status: "PLANNED" }],
+        },
+        {
+          id: "014-open-specified",
+          status: "SPECIFIED",
+          phases: [{ id: "phase-01", status: "PLANNED" }],
+        },
+        {
+          id: "015-open-active",
+          status: "IN_PROGRESS",
+          phases: [{ id: "phase-01", status: "IN_PROGRESS" }],
+        },
+      ];
+      vi.mocked(PlanStore).mockClear();
+      mockGetPlanStatus.mockReturnValueOnce({
+        features: mixedFeatures,
+        edges: [],
+      });
+
+      const openOpts: HomeTabOptionsWithPortal = {
+        userId: SYNTHETIC_USER_VIEWER,
+        workspaceId: SYNTHETIC_WORKSPACE_ID,
+        registry: homeRegistry(alpha, beta),
+        queueProjectId: alpha.projectId,
+        db: fakeDb,
+        portalOrigin: "https://gwrk.gforge.ai",
+      };
+      const openView = await buildHomeTab(
+        mockStatus,
+        mockConfig,
+        alpha.localRoot,
+        openOpts as Parameters<typeof buildHomeTab>[3],
+      );
+
+      expect(PlanStore).toHaveBeenCalledWith(alpha.projectId, fakeDb);
+      const openText = JSON.stringify(openView.blocks);
+      expect(openText).toContain("015-open-active");
+      expect(openText).toContain("014-open-specified");
+      expect(openText).toContain("013-open-planned");
+      expect(openText.indexOf("015-open-active")).toBeLessThan(
+        openText.indexOf("014-open-specified"),
+      );
+      expect(openText.indexOf("014-open-specified")).toBeLessThan(
+        openText.indexOf("013-open-planned"),
+      );
+      // Must NOT slice 001..010 shipped features when open features exist
+      expect(openText).not.toContain("001-shipped-feature");
+      expect(openText).not.toContain("010-shipped-feature");
+      expect(openText).not.toContain("012-shipped-feature");
+
+      const openBtn = findOpenPortalButton(openView.blocks);
+      expect(openBtn).toBeDefined();
+      expect(openBtn?.url).toBe(
+        `https://gwrk.gforge.ai/?project=${alpha.slug}&view=overview`,
+      );
+
+      // 2. All-shipped fixture (001..012 SHIPPED) falls back to 3 most recently shipped descending
+      const allShippedFeatures = Array.from({ length: 12 }, (_, idx) => ({
+        id: `${String(idx + 1).padStart(3, "0")}-shipped-only`,
+        status: "SHIPPED",
+        phases: [{ id: "phase-01", status: "SHIPPED" }],
+      }));
+      mockGetPlanStatus.mockReturnValueOnce({
+        features: allShippedFeatures,
+        edges: [],
+      });
+      const shippedView = await buildHomeTab(
+        mockStatus,
+        mockConfig,
+        alpha.localRoot,
+        openOpts as Parameters<typeof buildHomeTab>[3],
+      );
+      const shippedText = JSON.stringify(shippedView.blocks);
+      expect(shippedText).toContain("012-shipped-only");
+      expect(shippedText).toContain("011-shipped-only");
+      expect(shippedText).toContain("010-shipped-only");
+      expect(shippedText).not.toContain("009-shipped-only");
+      expect(shippedText).not.toContain("001-shipped-only");
+      expect(shippedText.indexOf("012-shipped-only")).toBeLessThan(
+        shippedText.indexOf("011-shipped-only"),
+      );
+      expect(shippedText.indexOf("011-shipped-only")).toBeLessThan(
+        shippedText.indexOf("010-shipped-only"),
+      );
+    });
+
+    it("FR-007: enforces 10-row open cap, metadata-only counts redaction, portfolio button fallback, invalid origin rejection, and handler forwarding", async () => {
+      const { alpha, beta } = createHomeCheckouts();
+      const fakeDb = { name: "handler-db" } as unknown as Database.Database;
+
+      // 1. >10 open features capped at 10 with explicit remainder line
+      const twelveOpen = Array.from({ length: 12 }, (_, idx) => ({
+        id: `${String(idx + 1).padStart(3, "0")}-open-item`,
+        status: "DEFINED",
+        phases: [{ id: "phase-01", status: "PLANNED" }],
+      }));
+      mockGetPlanStatus.mockReturnValueOnce({
+        features: twelveOpen,
+        edges: [],
+      });
+      const cappedOpts: HomeTabOptionsWithPortal = {
+        userId: SYNTHETIC_USER_VIEWER,
+        workspaceId: SYNTHETIC_WORKSPACE_ID,
+        registry: homeRegistry(alpha, beta),
+        queueProjectId: alpha.projectId,
+        portalOrigin: "https://gwrk.gforge.ai",
+      };
+      const cappedView = await buildHomeTab(
+        mockStatus,
+        mockConfig,
+        alpha.localRoot,
+        cappedOpts as Parameters<typeof buildHomeTab>[3],
+      );
+      const cappedText = JSON.stringify(cappedView.blocks);
+      // Descending numeric ID within DEFINED: 012..003 shown, 002 & 001 omitted
+      expect(cappedText).toContain("012-open-item");
+      expect(cappedText).toContain("003-open-item");
+      expect(cappedText).not.toContain("002-open-item");
+      expect(cappedText).not.toContain("001-open-item");
+      expect(cappedText).toMatch(/and 2 more/i);
+
+      // 2. metadata-only emits aggregate lifecycle counts only without feature IDs or titles
+      const privateAlpha = {
+        ...alpha,
+        notificationPolicy: "metadata-only" as const,
+      };
+      mockGetPlanStatus.mockReturnValueOnce({
+        features: [
+          {
+            id: "058-canary-private-initiative",
+            name: "Canary Private Initiative Title",
+            status: "IN_PROGRESS",
+            phases: [{ id: "phase-01", status: "IN_PROGRESS" }],
+          },
+          {
+            id: "001-canary-shipped",
+            name: "Canary Shipped Title",
+            status: "SHIPPED",
+            phases: [{ id: "phase-01", status: "SHIPPED" }],
+          },
+        ],
+        edges: [],
+      });
+      const redactedView = await buildHomeTab(
+        mockStatus,
+        mockConfig,
+        privateAlpha.localRoot,
+        {
+          ...cappedOpts,
+          registry: homeRegistry(privateAlpha, beta),
+        } as Parameters<typeof buildHomeTab>[3],
+      );
+      const redactedText = JSON.stringify(redactedView.blocks);
+      expect(redactedText).not.toContain("058-canary-private-initiative");
+      expect(redactedText).not.toContain("Canary Private Initiative Title");
+      expect(redactedText).not.toContain("001-canary-shipped");
+      expect(redactedText).toMatch(/IN_PROGRESS|SHIPPED/);
+
+      // 3. No active project falls back to portfolio URL button
+      const unboundView = await buildHomeTab(
+        mockStatus,
+        mockConfig,
+        alpha.localRoot,
+        {
+          userId: "U_STRANGER",
+          workspaceId: SYNTHETIC_WORKSPACE_ID,
+          registry: homeRegistry(alpha, beta),
+          portalOrigin: "https://gwrk.gforge.ai",
+        } as Parameters<typeof buildHomeTab>[3],
+      );
+      const portfolioBtn = findOpenPortalButton(unboundView.blocks);
+      expect(portfolioBtn).toBeDefined();
+      expect(portfolioBtn?.url).toBe("https://gwrk.gforge.ai/?view=portfolio");
+
+      // 4. Invalid portalOrigin omits Open Portal button cleanly
+      const badOriginView = await buildHomeTab(
+        mockStatus,
+        mockConfig,
+        alpha.localRoot,
+        {
+          ...cappedOpts,
+          portalOrigin: "http://remote.example.com",
+        } as Parameters<typeof buildHomeTab>[3],
+      );
+      expect(findOpenPortalButton(badOriginView.blocks)).toBeUndefined();
+
+      // 5. registerSlackHomeHandler forwards db and portalOrigin on app_home_opened
+      const event = vi.fn();
+      const publish = vi.fn();
+      vi.mocked(PlanStore).mockClear();
+      vi.mocked(getStatusData).mockResolvedValue({
+        ...mockStatus,
+        projectId: alpha.projectId,
+      });
+      await registerSlackHomeHandler(
+        { event } as unknown as App,
+        {
+          config: mockConfig,
+          projectRoot: alpha.localRoot,
+          registry: homeRegistry(alpha, beta),
+          queueProjectId: alpha.projectId,
+          db: fakeDb,
+          portalOrigin: "https://gwrk.gforge.ai",
+        } as unknown as Parameters<typeof registerSlackHomeHandler>[1],
+      );
+      await event.mock.calls[0][1]({
+        event: {
+          type: "app_home_opened",
+          tab: "home",
+          user: SYNTHETIC_USER_VIEWER,
+        },
+        body: { team_id: SYNTHETIC_WORKSPACE_ID },
+        context: {},
+        client: { views: { publish } },
+        logger: { error: vi.fn() },
+      });
+      expect(PlanStore).toHaveBeenCalledWith(alpha.projectId, fakeDb);
+      const publishedBtn = findOpenPortalButton(
+        publish.mock.calls[0][0].view.blocks,
+      );
+      expect(publishedBtn?.url).toBe(
+        `https://gwrk.gforge.ai/?project=${alpha.slug}&view=overview`,
+      );
+    });
   });
 });
