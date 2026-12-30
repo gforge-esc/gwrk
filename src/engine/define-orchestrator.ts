@@ -31,10 +31,11 @@ import {
   generateDeterministicGates,
   generateFilesystemGates,
   generateRunner,
+  syncPhaseTestTargetsFromGapMatrix,
 } from "../utils/gate-gen.js";
 import { commitPaths } from "../utils/git.js";
 import { readRefsContent } from "../utils/read-refs.js";
-import { loadTaskState } from "../utils/state.js";
+import { loadTaskState, saveTaskState } from "../utils/state.js";
 import {
   type DefineRunConfig,
   DefineStage,
@@ -622,6 +623,9 @@ export class DefineOrchestrator extends EventEmitter {
             state.phases,
             profile,
           );
+          if (syncPhaseTestTargetsFromGapMatrix(gapMatrixPath, state.phases)) {
+            saveTaskState(featureDir, state);
+          }
         } else {
           logCliOutput(
             "  ▸ generating vitest gates from filesystem convention",
@@ -633,12 +637,22 @@ export class DefineOrchestrator extends EventEmitter {
         if (fs.existsSync(gatesDir)) generateRunner(gatesDir);
 
         logCliOutput(
-          `  ✓ gates: ${gateResult.generated} generated, ${gateResult.skipped} skipped`,
+          `  ✓ gates: ${gateResult.generated} generated, ${gateResult.inline} inline, ${gateResult.preserved} preserved, ${gateResult.unmapped} unmapped, ${gateResult.skipped} skipped`,
         );
         if (gateResult.invalidGateIds.length > 0) {
           warnCli(
             `  ⚠ gap-matrix Gate values matching no task id (no gate written): ${gateResult.invalidGateIds.join(", ")}`,
           );
+        }
+        if (gateResult.unmapped > 0) {
+          const detail = gateResult.unmappedRows.join("; ");
+          const msg = `Unmapped behavioral row(s) in gap-matrix.md (${gateResult.unmapped}): ${detail}. Align gap-matrix.md requirement IDs, Phase values, or plan.md tasks.`;
+          logCliError(`  ✗ ${msg}`);
+          return {
+            success: false,
+            exitCode: 1,
+            error: msg,
+          };
         }
       } catch (gateError) {
         // Deliberately fatal. A mis-authored or mis-parsed gap matrix generates
