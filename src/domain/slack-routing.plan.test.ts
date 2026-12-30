@@ -11,6 +11,7 @@ import {
   evaluateSlackRoute,
   requiredAccessForSlackCommand,
 } from "./slack-routing.js";
+import { SlackPlanSubcommandSchema } from "./slack-status.js";
 
 const PROJECT: EnrolledProject = {
   projectId: "proj-plan-rbac",
@@ -110,5 +111,58 @@ describe("FR-010 / US-007 / TR-010: Slack RBAC permissions for /gwrk plan", () =
       ok: false,
       code: "INSUFFICIENT_ROLE",
     });
+  });
+});
+
+describe("FR-002 / US-002 / TR-002: Slack RBAC and schema for /gwrk plan features", () => {
+  it("FR-002: authorizes plan features as read access", () => {
+    expect(SlackPlanSubcommandSchema.safeParse("features").success).toBe(true);
+    expect(SlackPlanSubcommandSchema.safeParse("bogus").success).toBe(false);
+
+    expect(requiredAccessForSlackCommand("plan", "features")).toBe("read");
+    expect(requiredAccessForSlackCommand("plan", "sync")).toBe("operate");
+    expect(requiredAccessForSlackCommand("plan", "bogus")).toBe("maintain");
+
+    const viewerFeatures = evaluateSlackRoute([PROJECT], ROLES, {
+      workspaceId: "T_PLAN",
+      channelId: "C_PLAN",
+      isDirectMessage: false,
+      actorUserId: "U_VIEWER",
+      requiredAccess: requiredAccessForSlackCommand("plan", "features"),
+    });
+    expect(viewerFeatures).toMatchObject({ ok: true, role: "viewer" });
+
+    const viewerSync = evaluateSlackRoute([PROJECT], ROLES, {
+      workspaceId: "T_PLAN",
+      channelId: "C_PLAN",
+      isDirectMessage: false,
+      actorUserId: "U_VIEWER",
+      requiredAccess: requiredAccessForSlackCommand("plan", "sync"),
+    });
+    expect(viewerSync).toMatchObject({
+      ok: false,
+      code: "INSUFFICIENT_ROLE",
+    });
+
+    const operatorBogus = evaluateSlackRoute([PROJECT], ROLES, {
+      workspaceId: "T_PLAN",
+      channelId: "C_PLAN",
+      isDirectMessage: false,
+      actorUserId: "U_OPERATOR",
+      requiredAccess: requiredAccessForSlackCommand("plan", "bogus"),
+    });
+    expect(operatorBogus).toMatchObject({
+      ok: false,
+      code: "INSUFFICIENT_ROLE",
+    });
+
+    const maintainerBogus = evaluateSlackRoute([PROJECT], ROLES, {
+      workspaceId: "T_PLAN",
+      channelId: "C_PLAN",
+      isDirectMessage: false,
+      actorUserId: "U_MAINTAINER",
+      requiredAccess: requiredAccessForSlackCommand("plan", "bogus"),
+    });
+    expect(maintainerBogus).toMatchObject({ ok: true, role: "maintainer" });
   });
 });
