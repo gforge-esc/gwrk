@@ -556,7 +556,7 @@ describe("FR-005: formats generated test files via ProjectProfile and rejects un
   });
 });
 
-describe.skip("FR-007: syncs tasks.json phase testTargets directly from gap-matrix.md", () => {
+describe("FR-007: syncs tasks.json phase testTargets directly from gap-matrix.md", () => {
   const featureId = "059-testtargets-sync";
   let repoDir: string;
   let featureDir: string;
@@ -679,7 +679,7 @@ describe.skip("FR-007: syncs tasks.json phase testTargets directly from gap-matr
   });
 });
 
-describe.skip("FR-008: reports generated, inline, preserved, and unmapped counts separately and fails loudly on unmapped behavioral rows", () => {
+describe("FR-008: reports generated, inline, preserved, and unmapped counts separately and fails loudly on unmapped behavioral rows", () => {
   const featureId = "059-gate-counts";
   let repoDir: string;
   let featureDir: string;

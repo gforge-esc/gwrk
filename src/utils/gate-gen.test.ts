@@ -1040,7 +1040,7 @@ const GateGenResultSchema = z.object({
   invalidGateIds: z.array(z.string()),
 });
 
-describe.skip("FR-006: resolves gap-matrix rows to tasks by phase and requirement ID", () => {
+describe("FR-006: resolves gap-matrix rows to tasks by phase and requirement ID", () => {
   let tempDir: string;
   let featureDir: string;
 
@@ -1261,7 +1261,7 @@ describe.skip("FR-006: resolves gap-matrix rows to tasks by phase and requiremen
   });
 });
 
-describe.skip("FR-007: syncPhaseTestTargetsFromGapMatrix merges gap-matrix test files into phase.testTargets", () => {
+describe("FR-007: syncPhaseTestTargetsFromGapMatrix merges gap-matrix test files into phase.testTargets", () => {
   let tempDir: string;
 
   beforeEach(() => {
@@ -1381,7 +1381,7 @@ describe.skip("FR-007: syncPhaseTestTargetsFromGapMatrix merges gap-matrix test 
   });
 });
 
-describe.skip("FR-008: reports generated, inline, preserved, and unmapped counts separately and fails loudly on unmapped behavioral rows", () => {
+describe("FR-008: reports generated, inline, preserved, and unmapped counts separately and fails loudly on unmapped behavioral rows", () => {
   let tempDir: string;
   let featureDir: string;
 

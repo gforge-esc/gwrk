@@ -81,7 +81,7 @@ async function loadGapMatrixModule(): Promise<GapMatrixDomainModule> {
   return mod as GapMatrixDomainModule;
 }
 
-describe.skip("FR-006: pure gap-matrix parsing, phase normalization, and task resolution (TR-006)", () => {
+describe("FR-006: pure gap-matrix parsing, phase normalization, and task resolution (TR-006)", () => {
   it("TR-006 / US-004: normalizes Phase cell variants to canonical phase-NN and returns null for empty or invalid values", async () => {
     const { normalizePhaseId } = await loadGapMatrixModule();
 
@@ -411,7 +411,7 @@ describe.skip("FR-006: pure gap-matrix parsing, phase normalization, and task re
   });
 });
 
-describe.skip("FR-007: pure phase testTargets collection from gap-matrix rows (TR-006, TR-007)", () => {
+describe("FR-007: pure phase testTargets collection from gap-matrix rows (TR-006, TR-007)", () => {
   it("TR-007 / US-004: maps behavioral testFiles by row.phase or resolved task phase without duplicates", async () => {
     const { collectPhaseTestTargets } = await loadGapMatrixModule();
 
@@ -548,7 +548,7 @@ describe.skip("FR-007: pure phase testTargets collection from gap-matrix rows (T
   });
 });
 
-describe.skip("FR-014: domain barrel re-exports pure gap-matrix helpers", () => {
+describe("FR-014: domain barrel re-exports pure gap-matrix helpers", () => {
   it("FR-014 / TR-006: re-exports all gap-matrix pure helpers from src/domain/index.ts", async () => {
     const domain = (await import("./index.js")) as Record<string, unknown>;
 
