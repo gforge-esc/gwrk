@@ -57,7 +57,7 @@ describe("FR-012 / TR-012: Hexagonal boundaries for Feature 057 domain and remot
     }
   });
 
-  it.skip("TR-012 TC-004 restricts src/adapters/http/remote-client.ts to domain and ports imports only", () => {
+  it("TR-012 TC-004 restricts src/adapters/http/remote-client.ts to domain and ports imports only", () => {
     const filePath = path.resolve("src/adapters/http/remote-client.ts");
     expect(
       fs.existsSync(filePath),
@@ -85,7 +85,7 @@ describe("FR-012 / TR-012: Hexagonal boundaries for Feature 057 domain and remot
     }
   });
 
-  it.skip("TR-012 FR-009 extends GwrkConfigSchema.server with optional remote client fields", () => {
+  it("TR-012 FR-009 extends GwrkConfigSchema.server with optional remote client fields", () => {
     const parsed = GwrkConfigSchema.parse({
       project: { name: "remote-test" },
       server: {

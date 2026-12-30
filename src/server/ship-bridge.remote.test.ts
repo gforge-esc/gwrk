@@ -16,7 +16,7 @@ vi.mock("./slack-notify.js", () => ({
 const CANARY_TOKEN =
   "gwrk_v1.cred_bridge_01.ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmno_0";
 
-describe.skip("FR-010: routes remote run reports and notifications through RemoteServerClient", () => {
+describe("FR-010: routes remote run reports and notifications through RemoteServerClient", () => {
   beforeEach(() => {
     vi.clearAllMocks();
   });

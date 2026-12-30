@@ -36,7 +36,7 @@ function makeCredPort(boundOrigin: string = ORIGIN): HttpClientCredentialPort {
   };
 }
 
-describe.skip("FR-009: enforces HTTPS origin binding, redirect error, timeout, and error redaction", () => {
+describe("FR-009: enforces HTTPS origin binding, redirect error, timeout, and error redaction", () => {
   it("TR-009 US-007 resolves remote server config with flags > env > config precedence and null fallback", async () => {
     const remoteClientModule = "./remote-client.js";
     const { resolveRemoteServerConfig } = await import(remoteClientModule);
