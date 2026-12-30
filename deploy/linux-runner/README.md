@@ -163,6 +163,14 @@ Hosted repositories that declare `"buildSystem": "bun"` need Bun on the runner `
    runuser -u gwrk -- env HOME=/var/lib/gwrk sh -c 'cd /var/lib/gwrk/repos/<slug> && bun install --frozen-lockfile'
    ```
 
+4. Install `make` and `ripgrep` if enrolled repository gate scripts call them.
+
+   ```sh
+   apt-get update && apt-get install -y make ripgrep
+   runuser -u gwrk -- make --version
+   runuser -u gwrk -- rg --version
+   ```
+
 ## Automatic retention
 
 The installer runs retention and a disk preflight before extraction, dependency installation or activation. It holds the same lock as rollback throughout installation.

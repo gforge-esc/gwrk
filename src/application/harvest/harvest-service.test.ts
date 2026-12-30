@@ -1960,4 +1960,133 @@ describe("FR-003: post-harvest PlanStore sync via HarvestExecutionPort", () => {
     expect(harness.notify).toHaveBeenCalledTimes(1);
     expect(harness.vcs.deleteRemoteBranchAtTip).toHaveBeenCalledTimes(1);
   });
+
+  it("discoverPhasesAtCheckout scopes multi-phase feature commits to ship manifests", async () => {
+    const repoDir = alphaProject.localRoot!;
+    execFileSync("git", ["config", "user.email", "test@example.com"], {
+      cwd: repoDir,
+    });
+    execFileSync("git", ["config", "user.name", "Test User"], { cwd: repoDir });
+    execFileSync("git", ["checkout", "-q", "-b", "main"], { cwd: repoDir });
+
+    const featureDir = join(repoDir, "specs", "060-scoped");
+    const runsDir = join(featureDir, ".gwrk", "runs");
+    mkdirSync(runsDir, { recursive: true });
+    writeFileSync(
+      join(featureDir, "plan.md"),
+      "# Plan\n\n### Phase 1: One\n\n**Story Points**: 1 SP\n\n### Phase 2: Two\n\n**Story Points**: 2 SP\n\n### Phase 3: Three\n\n**Story Points**: 3 SP\n",
+    );
+    execFileSync("git", ["add", "."], { cwd: repoDir });
+    execFileSync("git", ["commit", "-q", "-m", "chore: initial plan"], {
+      cwd: repoDir,
+    });
+
+    const adapter = createHarvestExecutionAdapter({ db });
+    // Initial commit has no HEAD^1, so it falls back to all plan phases.
+    expect(
+      await adapter.discoverPhasesAtCheckout(repoDir, "060-scoped"),
+    ).toEqual(["phase-01", "phase-02", "phase-03"]);
+
+    // Follow-up commit adding a ship manifest for phase-2 scopes to ["phase-02"].
+    writeFileSync(
+      join(runsDir, "2026-12-30T19-00-00.000Z_ship_phase-02_claude.json"),
+      JSON.stringify({ command: "ship", phase: "phase-2" }),
+    );
+    execFileSync("git", ["add", "."], { cwd: repoDir });
+    execFileSync("git", ["commit", "-q", "-m", "feat: ship phase 2"], {
+      cwd: repoDir,
+    });
+    expect(
+      await adapter.discoverPhasesAtCheckout(repoDir, "060-scoped"),
+    ).toEqual(["phase-02"]);
+  });
+
+  it("discoverPhasesAtCheckout falls back to tasks.json completed transitions and then all phases", async () => {
+    const repoDir = alphaProject.localRoot!;
+    execFileSync("git", ["config", "user.email", "test@example.com"], {
+      cwd: repoDir,
+    });
+    execFileSync("git", ["config", "user.name", "Test User"], { cwd: repoDir });
+    execFileSync("git", ["checkout", "-q", "-b", "main"], { cwd: repoDir });
+
+    const featureDir = join(repoDir, "specs", "060-tasks");
+    mkdirSync(join(featureDir, ".gwrk"), { recursive: true });
+    writeFileSync(
+      join(featureDir, "plan.md"),
+      "# Plan\n\n### Phase 1: One\n\n**Story Points**: 1 SP\n\n### Phase 2: Two\n\n**Story Points**: 2 SP\n\n### Phase 3: Three\n\n**Story Points**: 3 SP\n",
+    );
+    writeFileSync(
+      join(featureDir, ".gwrk", "tasks.json"),
+      JSON.stringify({
+        featureId: "060-tasks",
+        createdAt: time,
+        phases: [
+          {
+            id: "phase-01",
+            title: "One",
+            tasks: [{ id: "T001", title: "A", status: "completed" }],
+          },
+          {
+            id: "phase-02",
+            title: "Two",
+            tasks: [{ id: "T002", title: "B", status: "open" }],
+          },
+          {
+            id: "phase-03",
+            title: "Three",
+            tasks: [{ id: "T003", title: "C", status: "open" }],
+          },
+        ],
+      }),
+    );
+    execFileSync("git", ["add", "."], { cwd: repoDir });
+    execFileSync("git", ["commit", "-q", "-m", "chore: initial tasks"], {
+      cwd: repoDir,
+    });
+
+    const adapter = createHarvestExecutionAdapter({ db });
+
+    // Unrelated commit with no ship manifests or task completions falls back to all phases.
+    writeFileSync(join(repoDir, "README.md"), "notes\n");
+    execFileSync("git", ["add", "."], { cwd: repoDir });
+    execFileSync("git", ["commit", "-q", "-m", "docs: readme"], {
+      cwd: repoDir,
+    });
+    expect(
+      await adapter.discoverPhasesAtCheckout(repoDir, "060-tasks"),
+    ).toEqual(["phase-01", "phase-02", "phase-03"]);
+
+    // Commit transitioning only phase-03 T003 from open to completed scopes to ["phase-03"].
+    writeFileSync(
+      join(featureDir, ".gwrk", "tasks.json"),
+      JSON.stringify({
+        featureId: "060-tasks",
+        createdAt: time,
+        phases: [
+          {
+            id: "phase-01",
+            title: "One",
+            tasks: [{ id: "T001", title: "A", status: "completed" }],
+          },
+          {
+            id: "phase-02",
+            title: "Two",
+            tasks: [{ id: "T002", title: "B", status: "open" }],
+          },
+          {
+            id: "phase-03",
+            title: "Three",
+            tasks: [{ id: "T003", title: "C", status: "completed" }],
+          },
+        ],
+      }),
+    );
+    execFileSync("git", ["add", "."], { cwd: repoDir });
+    execFileSync("git", ["commit", "-q", "-m", "feat: complete phase 3"], {
+      cwd: repoDir,
+    });
+    expect(
+      await adapter.discoverPhasesAtCheckout(repoDir, "060-tasks"),
+    ).toEqual(["phase-03"]);
+  });
 });
