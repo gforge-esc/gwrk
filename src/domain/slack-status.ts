@@ -3,6 +3,11 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { z } from "zod";
+import {
+  buildInitiativeDetailUrl,
+  buildInitiativesUrl,
+  buildProjectOverviewUrl,
+} from "./deep-links.js";
 
 export const SLACK_MRKDWN_HARD_LIMIT = 3000;
 export const SLACK_MRKDWN_TARGET_LIMIT = 2900;
@@ -14,9 +19,16 @@ const OPEN_PRS_STATUS_CAP = 5;
 const PROPOSALS_STATUS_CAP = 5;
 const ACTIVE_DISPATCHES_STATUS_CAP = 5;
 const PROPOSAL_DETAIL_MAX_CHARS = 80;
+const PLAN_FEATURES_CAP = 10;
+const FEATURE_PHASES_CAP = 6;
+const STATUS_OPEN_INITIATIVES_CAP = 5;
+const STATUS_RECENT_SHIPPED_CAP = 3;
+const INITIATIVE_NAME_MAX_CHARS = 80;
+const PHASE_NAME_MAX_CHARS = 80;
 
 export const SlackPlanSubcommandSchema = z.enum([
   "status",
+  "features",
   "next",
   "waves",
   "critical",
@@ -105,6 +117,66 @@ export interface SlackActiveDispatchItem {
   status: string;
 }
 
+export interface SlackInitiativeSummaryItem {
+  id: string;
+  name: string;
+  status: string;
+  spTotal: number;
+  shippedPhases: number;
+  totalPhases: number;
+}
+
+export interface SlackStatusInitiativesPreview {
+  openInitiatives: readonly SlackInitiativeSummaryItem[];
+  recentShippedIds: readonly string[];
+}
+
+export interface SlackPlanFeaturesInput {
+  stage: "open" | "all";
+  features: readonly SlackInitiativeSummaryItem[];
+  lifecycleCounts: PlanLifecycleCounts;
+}
+
+export interface SlackFeaturePhaseItem {
+  id: string;
+  name: string;
+  status: string;
+  spEstimate: number;
+}
+
+export interface SlackFeatureRunItem {
+  id?: number;
+  phaseId: string | null;
+  agentBackend: string | null;
+  exitCode: number | null;
+  durationS: number | null;
+  gateResult: string | null;
+  reviewVerdict: string | null;
+}
+
+export interface SlackFeatureStatusInput {
+  resources: {
+    cpuPercent: number;
+    memPercent: number;
+  };
+  projectSlug?: string;
+  feature: {
+    id: string;
+    name: string;
+    status: string;
+    spTotal: number;
+  };
+  phases: readonly SlackFeaturePhaseItem[];
+  openPrs: readonly SlackOpenPrItem[];
+  recentRuns: readonly SlackFeatureRunItem[];
+  activeDispatch?: {
+    phaseId: string;
+    status: string;
+  } | null;
+  diskRunCount?: number;
+  latestDiskRunFile?: string | null;
+}
+
 export interface SlackStatusSnapshot {
   resources: {
     cpuPercent: number;
@@ -121,6 +193,7 @@ export interface SlackStatusSnapshot {
     unresolvedGateFailures: number | null;
   };
   plan: PlanStatusSummary | null;
+  initiativesPreview?: SlackStatusInitiativesPreview;
   agentAndSignals: {
     activeDispatches: SlackActiveDispatchItem[];
     queuedCount: number;
@@ -142,6 +215,8 @@ export interface SlackDriftItem {
 export interface SlackFormatOptions {
   metadataOnly: boolean;
   maxBlockChars?: number;
+  portalOrigin?: string;
+  projectSlug?: string;
 }
 
 function sectionBlock(text: string): SlackMrkdwnSectionBlock {
@@ -168,6 +243,10 @@ function truncateText(text: string, maxChars: number): string {
   return `${text.slice(0, maxChars - 3)}...`;
 }
 
+function formatOneDecimal(value: number): string {
+  return (Math.round((value + Number.EPSILON) * 10) / 10).toFixed(1);
+}
+
 function formatLifecycleRollup(counts: PlanLifecycleCounts): string {
   const parts = [
     `SHIPPED ${counts.SHIPPED}`,
@@ -184,6 +263,48 @@ function formatLifecycleRollup(counts: PlanLifecycleCounts): string {
 
 function formatPhaseBullet(phase: PlanPhaseSummary): string {
   return `  - \`${phase.id}\`: ${phase.name} (${phase.spEstimate} SP)`;
+}
+
+function extractNumericPrefix(id: string): number | null {
+  const match = /^(\d+)/.exec(id);
+  return match ? Number.parseInt(match[1], 10) : null;
+}
+
+function compareFeatureIdsDesc(a: string, b: string): number {
+  const numA = extractNumericPrefix(a);
+  const numB = extractNumericPrefix(b);
+  if (numA !== null && numB !== null && numA !== numB) {
+    return numB - numA;
+  }
+  return b.localeCompare(a);
+}
+
+function clampMrkdwnLinesWithFooter(
+  header: string,
+  bodyLines: readonly string[],
+  footerLines: readonly string[],
+  maxChars: number = SLACK_MRKDWN_TARGET_LIMIT,
+): string {
+  if (footerLines.length === 0) {
+    return clampMrkdwnLines(header, bodyLines, maxChars);
+  }
+  const effectiveCap = Math.min(
+    Math.max(1, Math.floor(maxChars)),
+    SLACK_MRKDWN_HARD_LIMIT - 1,
+  );
+  const allLines = [...bodyLines, ...footerLines];
+  const full = [header, ...allLines].join("\n");
+  if (full.length <= effectiveCap) {
+    return full;
+  }
+  const footerText = footerLines.join("\n");
+  const reserved = footerText.length + 1;
+  if (header.length + reserved < effectiveCap) {
+    const bodyCap = effectiveCap - reserved;
+    const clampedBody = clampMrkdwnLines(header, bodyLines, bodyCap);
+    return truncateText(`${clampedBody}\n${footerText}`, effectiveCap);
+  }
+  return clampMrkdwnLines(header, allLines, effectiveCap);
 }
 
 export function clampMrkdwnLines(
@@ -315,6 +436,9 @@ export function formatSlackStatusBlocks(
 
   // Section 3: Initiatives & Phases
   const planLines: string[] = [];
+  const planFooterLines: string[] = [];
+  const effectiveProjectSlug = options.projectSlug ?? snapshot.project.slug;
+
   if (!snapshot.plan) {
     planLines.push(
       "• Build Plan is empty (not initialized). Run `/gwrk plan sync` to hydrate from specs.",
@@ -382,8 +506,76 @@ export function formatSlackStatusBlocks(
       }
     }
   }
+
+  if (snapshot.initiativesPreview) {
+    const { openInitiatives, recentShippedIds } = snapshot.initiativesPreview;
+    const hasOpen = openInitiatives.length > 0;
+
+    if (metadataOnly) {
+      planLines.push(`• Open initiatives: ${openInitiatives.length}`);
+    } else if (hasOpen) {
+      planLines.push(`• Open initiatives (${openInitiatives.length}):`);
+      for (const item of openInitiatives.slice(
+        0,
+        STATUS_OPEN_INITIATIVES_CAP,
+      )) {
+        planLines.push(
+          `  - \`${item.id}\` [${item.status}] (${item.shippedPhases}/${item.totalPhases} phases, ${item.spTotal} SP)`,
+        );
+      }
+      if (openInitiatives.length > STATUS_OPEN_INITIATIVES_CAP) {
+        planLines.push(
+          `  - ... and ${openInitiatives.length - STATUS_OPEN_INITIATIVES_CAP} more`,
+        );
+      }
+      planFooterLines.push(
+        `• Inspect: \`/gwrk status ${openInitiatives[0].id}\``,
+      );
+    } else {
+      const topShipped = [...recentShippedIds]
+        .sort(compareFeatureIdsDesc)
+        .slice(0, STATUS_RECENT_SHIPPED_CAP);
+      if (topShipped.length > 0) {
+        planLines.push(
+          `• Recently shipped (${topShipped.length}): ${topShipped.map((id) => `\`${id}\``).join(", ")}`,
+        );
+        planFooterLines.push(`• Inspect: \`/gwrk status ${topShipped[0]}\``);
+      } else {
+        planLines.push("• Open initiatives: none");
+      }
+    }
+
+    const catalogUrl = effectiveProjectSlug
+      ? buildInitiativesUrl(options.portalOrigin, effectiveProjectSlug, {
+          stage: hasOpen ? "open" : "all",
+        })
+      : null;
+    if (catalogUrl) {
+      planFooterLines.push(`• <${catalogUrl}|Open Initiatives in Portal>`);
+    }
+  } else if (snapshot.plan && effectiveProjectSlug) {
+    const openCount =
+      snapshot.plan.lifecycleCounts.IN_PROGRESS +
+      snapshot.plan.lifecycleCounts.DEFINED +
+      snapshot.plan.lifecycleCounts.SPECIFIED +
+      snapshot.plan.lifecycleCounts.PLANNED;
+    const catalogUrl = buildInitiativesUrl(
+      options.portalOrigin,
+      effectiveProjectSlug,
+      { stage: openCount > 0 ? "open" : "all" },
+    );
+    if (catalogUrl) {
+      planFooterLines.push(`• <${catalogUrl}|Open Initiatives in Portal>`);
+    }
+  }
+
   const initiativesBlock = sectionBlock(
-    clampMrkdwnLines("*Initiatives & Phases*", planLines, maxChars),
+    clampMrkdwnLinesWithFooter(
+      "*Initiatives & Phases*",
+      planLines,
+      planFooterLines,
+      maxChars,
+    ),
   );
 
   // Section 4: Agent & Signals
@@ -667,5 +859,239 @@ export function formatSlackPlanSyncBlocks(
 
   return [
     sectionBlock(clampMrkdwnLines("*Build Plan: Sync*", lines, maxChars)),
+  ];
+}
+
+export function formatSlackPlanFeaturesBlocks(
+  input: SlackPlanFeaturesInput,
+  options: SlackFormatOptions,
+): SlackMrkdwnSectionBlock[] {
+  const maxChars = resolveMaxChars(options);
+  const stageLabel = input.stage === "all" ? "All" : "Open";
+  const header = `*Build Plan: Initiatives (${stageLabel})*`;
+  const lines: string[] = [formatLifecycleRollup(input.lifecycleCounts)];
+  const footerLines: string[] = [];
+
+  const linkStage: "open" | "all" =
+    input.stage === "open" && input.features.length === 0 ? "all" : input.stage;
+  const catalogUrl = options.projectSlug
+    ? buildInitiativesUrl(options.portalOrigin, options.projectSlug, {
+        stage: linkStage,
+      })
+    : null;
+
+  if (options.metadataOnly) {
+    lines.push(
+      `• Matching initiatives (${input.stage}): ${input.features.length}`,
+    );
+  } else if (input.features.length === 0) {
+    lines.push(
+      input.stage === "open"
+        ? "• No open initiatives right now. View all initiatives in the portal or run `/gwrk plan features all`."
+        : "• No initiatives found in the build plan.",
+    );
+  } else {
+    const visible = input.features.slice(0, PLAN_FEATURES_CAP);
+    for (const item of visible) {
+      const name = truncateText(item.name, INITIATIVE_NAME_MAX_CHARS);
+      lines.push(
+        `• \`${item.id}\` [${item.status}]: ${name} (${item.shippedPhases}/${item.totalPhases} phases, ${item.spTotal} SP)`,
+      );
+    }
+    if (input.features.length > PLAN_FEATURES_CAP) {
+      lines.push(`... and ${input.features.length - PLAN_FEATURES_CAP} more`);
+    }
+    footerLines.push(`• Inspect: \`/gwrk status ${visible[0].id}\``);
+  }
+
+  if (catalogUrl) {
+    footerLines.push(`• <${catalogUrl}|Open Initiatives in Portal>`);
+  }
+
+  return [
+    sectionBlock(
+      clampMrkdwnLinesWithFooter(header, lines, footerLines, maxChars),
+    ),
+  ];
+}
+
+export function formatSlackFeatureStatusBlocks(
+  input: SlackFeatureStatusInput,
+  options: SlackFormatOptions,
+): SlackMrkdwnSectionBlock[] {
+  const maxChars = resolveMaxChars(options);
+  const projectSlug = options.projectSlug ?? input.projectSlug;
+  const resourcesHeader = `*System Resources:* CPU ${formatOneDecimal(input.resources.cpuPercent)}%, MEM ${formatOneDecimal(input.resources.memPercent)}%`;
+
+  if (options.metadataOnly) {
+    const headerLines: string[] = [];
+    if (projectSlug) {
+      headerLines.push(`*Project:* ${projectSlug}`);
+    }
+    headerLines.push(
+      `*Initiative Status:* ${input.feature.status} · ${input.feature.spTotal} SP`,
+    );
+
+    const detailLines: string[] = [
+      `• Phases: ${input.phases.length}`,
+      `• Open PRs: ${input.openPrs.length}`,
+      `• Recent runs: ${input.recentRuns.length}`,
+    ];
+
+    if (input.recentRuns.length > 0) {
+      const latest = input.recentRuns[0];
+      const verdictParts: string[] = [];
+      if (latest.exitCode !== null) {
+        verdictParts.push(`exit ${latest.exitCode}`);
+      }
+      if (latest.gateResult) {
+        verdictParts.push(`gate ${latest.gateResult}`);
+      }
+      if (latest.reviewVerdict) {
+        verdictParts.push(`review ${latest.reviewVerdict}`);
+      }
+      if (verdictParts.length > 0) {
+        detailLines.push(`• Latest run verdict: ${verdictParts.join(" · ")}`);
+      }
+    }
+
+    if (input.activeDispatch) {
+      detailLines.push(`• Active dispatch: ${input.activeDispatch.status}`);
+    }
+
+    if (typeof input.diskRunCount === "number") {
+      detailLines.push(`• Disk run manifests: ${input.diskRunCount}`);
+    }
+
+    const footerLines: string[] = [];
+    const overviewUrl = projectSlug
+      ? buildProjectOverviewUrl(options.portalOrigin, projectSlug)
+      : null;
+    if (overviewUrl) {
+      footerLines.push(`• <${overviewUrl}|Open Project Overview in Portal>`);
+    }
+
+    return [
+      sectionBlock(clampMrkdwnLines(resourcesHeader, headerLines, maxChars)),
+      sectionBlock(
+        clampMrkdwnLinesWithFooter(
+          "*Initiative Summary*",
+          detailLines,
+          footerLines,
+          maxChars,
+        ),
+      ),
+    ];
+  }
+
+  const headerLines: string[] = [];
+  if (projectSlug) {
+    headerLines.push(`*Project:* ${projectSlug}`);
+  }
+  headerLines.push(
+    `*Initiative:* \`${input.feature.id}\`: ${truncateText(input.feature.name, INITIATIVE_NAME_MAX_CHARS)} (${input.feature.status} · ${input.feature.spTotal} SP)`,
+  );
+
+  const detailLines: string[] = [];
+  if (input.phases.length === 0) {
+    detailLines.push("• Phases: none");
+  } else {
+    detailLines.push(`• Phases (${input.phases.length}):`);
+    for (const phase of input.phases.slice(0, FEATURE_PHASES_CAP)) {
+      const phaseName = truncateText(phase.name, PHASE_NAME_MAX_CHARS);
+      detailLines.push(
+        `  - \`${phase.id}\` [${phase.status}]: ${phaseName} (${phase.spEstimate} SP)`,
+      );
+    }
+    if (input.phases.length > FEATURE_PHASES_CAP) {
+      detailLines.push(
+        `  - ... and ${input.phases.length - FEATURE_PHASES_CAP} more`,
+      );
+    }
+  }
+
+  if (input.openPrs.length === 0) {
+    detailLines.push("• Open PRs: none");
+  } else {
+    detailLines.push(`• Open PRs (${input.openPrs.length}):`);
+    for (const pr of input.openPrs.slice(0, OPEN_PRS_STATUS_CAP)) {
+      const prLabel = pr.prUrl
+        ? `<${pr.prUrl}|#${pr.prNumber}>`
+        : `#${pr.prNumber}`;
+      const phasePart = pr.phaseId ? ` (${pr.phaseId})` : "";
+      detailLines.push(`  - ${prLabel}${phasePart}`);
+    }
+    if (input.openPrs.length > OPEN_PRS_STATUS_CAP) {
+      detailLines.push(
+        `  - ... and ${input.openPrs.length - OPEN_PRS_STATUS_CAP} more`,
+      );
+    }
+  }
+
+  if (input.recentRuns.length === 0) {
+    detailLines.push("• Latest run: none");
+  } else {
+    const latest = input.recentRuns[0];
+    const runParts: string[] = [];
+    if (latest.phaseId) {
+      runParts.push(`\`${latest.phaseId}\``);
+    }
+    if (latest.agentBackend) {
+      runParts.push(latest.agentBackend);
+    }
+    if (latest.exitCode !== null) {
+      runParts.push(`exit ${latest.exitCode}`);
+    }
+    if (latest.durationS !== null) {
+      runParts.push(`${latest.durationS}s`);
+    }
+    if (latest.gateResult) {
+      runParts.push(`gate ${latest.gateResult}`);
+    }
+    if (latest.reviewVerdict) {
+      runParts.push(`review ${latest.reviewVerdict}`);
+    }
+    detailLines.push(
+      `• Latest run: ${runParts.length > 0 ? runParts.join(" · ") : "recorded"}`,
+    );
+  }
+
+  if (input.activeDispatch) {
+    detailLines.push(
+      `• Active dispatch: \`${input.activeDispatch.phaseId}\` (${input.activeDispatch.status})`,
+    );
+  }
+
+  if (typeof input.diskRunCount === "number" && input.diskRunCount > 0) {
+    const latestFilePart = input.latestDiskRunFile
+      ? ` (latest \`${input.latestDiskRunFile}\`)`
+      : "";
+    detailLines.push(
+      `• Disk run manifests: ${input.diskRunCount}${latestFilePart}`,
+    );
+  }
+
+  const footerLines: string[] = [];
+  const detailUrl = projectSlug
+    ? buildInitiativeDetailUrl(
+        options.portalOrigin,
+        projectSlug,
+        input.feature.id,
+      )
+    : null;
+  if (detailUrl) {
+    footerLines.push(`• <${detailUrl}|Open Initiative in Portal>`);
+  }
+
+  return [
+    sectionBlock(clampMrkdwnLines(resourcesHeader, headerLines, maxChars)),
+    sectionBlock(
+      clampMrkdwnLinesWithFooter(
+        "*Phases & Signals*",
+        detailLines,
+        footerLines,
+        maxChars,
+      ),
+    ),
   ];
 }
