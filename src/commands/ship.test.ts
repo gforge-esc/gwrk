@@ -137,22 +137,26 @@ vi.mock("../utils/format.js", () => ({
   },
 }));
 
-vi.mock("../utils/state.js", () => ({
-  loadTaskState: vi.fn().mockReturnValue({
-    phases: [
-      {
-        id: "phase-01",
-        tasks: [{ id: "T001", title: "Task 1", status: "open" }],
-      },
-      {
-        id: "phase-02",
-        tasks: [{ id: "T002", title: "Task 2", status: "open" }],
-      },
-    ],
-  }),
-  markTaskComplete: vi.fn(),
-  saveTaskState: vi.fn(),
-}));
+vi.mock("../utils/state.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../utils/state.js")>();
+  return {
+    ...actual,
+    loadTaskState: vi.fn().mockReturnValue({
+      phases: [
+        {
+          id: "phase-01",
+          tasks: [{ id: "T001", title: "Task 1", status: "open" }],
+        },
+        {
+          id: "phase-02",
+          tasks: [{ id: "T002", title: "Task 2", status: "open" }],
+        },
+      ],
+    }),
+    markTaskComplete: vi.fn(),
+    saveTaskState: vi.fn(),
+  };
+});
 
 vi.mock("../utils/manifest.js", () => ({
   writeManifest: vi.fn(),

@@ -6,7 +6,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { execSync } from "node:child_process";
+import { execFileSync, execSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import Database from "better-sqlite3";
@@ -68,6 +68,7 @@ import {
 import { getCurrentCommit, getDiffStats } from "../utils/git.js";
 import {
   type TaskState,
+  TaskStateSchema,
   loadTaskState,
   saveTaskState,
 } from "../utils/state.js";
@@ -142,6 +143,168 @@ async function reportShipRunBestEffort(
     const msg = error instanceof Error ? error.message : String(error);
     warnCli(redactAuthText(`Warning: remote ship run report failed: ${msg}`));
   }
+}
+
+function readEnrolledProject(cwd: string): EnrolledProject | null {
+  try {
+    if (fs.existsSync(getDbPath())) {
+      const connection = new Database(getDbPath(), {
+        readonly: true,
+        fileMustExist: true,
+      });
+      try {
+        return createProjectRegistry(connection, () => {}).getProject(
+          resolveCheckoutProjectId(cwd, connection),
+        );
+      } finally {
+        connection.close();
+      }
+    }
+  } catch (error) {
+    warnCli(`Ship enrollment unavailable: ${error}`);
+  }
+  return null;
+}
+
+function gitShowFromRef(
+  cwd: string,
+  ref: string,
+  relPath: string,
+): string | null {
+  try {
+    return execFileSync("git", ["show", `${ref}:${relPath}`], {
+      cwd,
+      env: { ...process.env, GIT_CONFIG_COUNT: undefined },
+      encoding: "utf-8",
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+  } catch {
+    return null;
+  }
+}
+
+function listSpecFeaturesFromRef(cwd: string, ref: string): string[] {
+  try {
+    const out = execFileSync("git", ["ls-tree", "--name-only", ref, "specs/"], {
+      cwd,
+      env: { ...process.env, GIT_CONFIG_COUNT: undefined },
+      encoding: "utf-8",
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    return out
+      .split("\n")
+      .map((line) => line.trim().replace(/^specs\//, ""))
+      .filter(Boolean);
+  } catch {
+    return [];
+  }
+}
+
+function matchFeatureInEntries(
+  featureInput: string,
+  entries: string[],
+): string | null {
+  if (entries.includes(featureInput)) return featureInput;
+  const isNumericInput = /^\d+$/.test(featureInput);
+  const matches = entries.filter((entry) => {
+    if (entry.startsWith(`${featureInput}-`) || entry === featureInput) {
+      return true;
+    }
+    if (isNumericInput) {
+      const entryNumeric = entry.match(/^(\d+)/);
+      if (entryNumeric?.[1].startsWith(featureInput)) {
+        return true;
+      }
+    }
+    return false;
+  });
+  return matches.length === 1 ? matches[0] : null;
+}
+
+function listPrefixBranchRefs(
+  cwd: string,
+  branchPrefix: string,
+  featureInput: string,
+): string[] {
+  try {
+    const out = execFileSync(
+      "git",
+      [
+        "for-each-ref",
+        "--format=%(refname)",
+        `refs/heads/${branchPrefix}${featureInput}*`,
+      ],
+      {
+        cwd,
+        env: { ...process.env, GIT_CONFIG_COUNT: undefined },
+        encoding: "utf-8",
+        stdio: ["ignore", "pipe", "pipe"],
+      },
+    );
+    return out
+      .split("\n")
+      .map((line) => line.trim())
+      .filter(Boolean);
+  } catch {
+    return [];
+  }
+}
+
+function resolveFeatureFromTargetRef(
+  cwd: string,
+  featureInput: string,
+  candidateRefs: string[],
+): { feature: string; ref: string } | null {
+  for (const ref of new Set(candidateRefs.filter(Boolean))) {
+    if (gitShowFromRef(cwd, ref, `specs/${featureInput}/spec.md`) !== null) {
+      return { feature: featureInput, ref };
+    }
+    const entries = listSpecFeaturesFromRef(cwd, ref);
+    const matched = matchFeatureInEntries(featureInput, entries);
+    if (
+      matched &&
+      gitShowFromRef(cwd, ref, `specs/${matched}/spec.md`) !== null
+    ) {
+      return { feature: matched, ref };
+    }
+  }
+  return null;
+}
+
+function loadTaskStateFromGitRef(
+  cwd: string,
+  feature: string,
+  ref: string,
+): TaskState | null {
+  const rawContent = gitShowFromRef(
+    cwd,
+    ref,
+    `specs/${feature}/.gwrk/tasks.json`,
+  );
+  if (rawContent === null) return null;
+  let parsedJson: unknown;
+  try {
+    parsedJson = JSON.parse(rawContent);
+  } catch {
+    logCliError(
+      `Task state error in ${ref}:specs/${feature}/.gwrk/tasks.json: invalid JSON`,
+    );
+    throw new CommandError(
+      `Task state error in ${ref}:specs/${feature}/.gwrk/tasks.json: invalid JSON`,
+      1,
+    );
+  }
+  const validated = TaskStateSchema.safeParse(parsedJson);
+  if (!validated.success) {
+    logCliError(
+      `Task state error in ${ref}:specs/${feature}/.gwrk/tasks.json: ${validated.error.message}`,
+    );
+    throw new CommandError(
+      `Task state error in ${ref}:specs/${feature}/.gwrk/tasks.json: ${validated.error.message}`,
+      1,
+    );
+  }
+  return validated.data;
 }
 
 function shipModel(
@@ -793,11 +956,54 @@ Examples:
             // Webhook configured, will be used by ShipBridge via notifySlack
           }
 
-          // Resolve prefix (e.g. "011" → "011-harvest")
-          let feature: string;
+          const conventions = config.project.conventions;
+          let enrolledLoaded = false;
+          let enrolled: EnrolledProject | null = null;
+          const getEnrolled = (): EnrolledProject | null => {
+            if (!enrolledLoaded) {
+              enrolledLoaded = true;
+              enrolled = readEnrolledProject(cwd);
+            }
+            return enrolled;
+          };
+          const configuredBranchPrefix = (): string =>
+            (getEnrolled() as { branchPrefix?: string } | null)?.branchPrefix ??
+            (typeof conventions === "object"
+              ? conventions.branchPrefix
+              : undefined) ??
+            "feat/";
+
+          // Resolve prefix (e.g. "011" → "011-harvest"), falling back to target
+          // branch git refs when --worktree ships from a checkout without specs/.
+          let feature: string | undefined;
+          let targetSpecRef: string | undefined;
           try {
             feature = resolveFeature(featureArg, cwd);
           } catch {
+            if (opts.worktree) {
+              const branchPrefix = configuredBranchPrefix();
+              const candidates = [
+                ...(typeof opts.baseRef === "string" && opts.baseRef.trim()
+                  ? [opts.baseRef.trim()]
+                  : []),
+                `refs/heads/${branchPrefix}${featureArg}`,
+                ...(/^\d+$/.test(featureArg)
+                  ? listPrefixBranchRefs(cwd, branchPrefix, featureArg)
+                  : []),
+              ];
+              const resolved = resolveFeatureFromTargetRef(
+                cwd,
+                featureArg,
+                candidates,
+              );
+              if (resolved) {
+                feature = resolved.feature;
+                targetSpecRef = resolved.ref;
+              }
+            }
+          }
+
+          if (!feature) {
             logCliError(`Feature not found: specs/${featureArg}`);
             throw new CommandError(
               `Feature not found: specs/${featureArg}. Run 'gwrk project specs' to list available features.`,
@@ -807,10 +1013,27 @@ Examples:
 
           // Validate feature exists before any work
           const featureSpecDir = path.join(cwd, "specs", feature);
-          if (
-            !fs.existsSync(featureSpecDir) ||
-            !fs.existsSync(path.join(featureSpecDir, "spec.md"))
-          ) {
+          const hasLocalSpec =
+            fs.existsSync(featureSpecDir) &&
+            fs.existsSync(path.join(featureSpecDir, "spec.md"));
+          if (!hasLocalSpec && !targetSpecRef && opts.worktree) {
+            const branchPrefix = configuredBranchPrefix();
+            const candidates = [
+              ...(typeof opts.baseRef === "string" && opts.baseRef.trim()
+                ? [opts.baseRef.trim()]
+                : []),
+              `refs/heads/${branchPrefix}${feature}`,
+            ];
+            const resolved = resolveFeatureFromTargetRef(
+              cwd,
+              feature,
+              candidates,
+            );
+            if (resolved) {
+              targetSpecRef = resolved.ref;
+            }
+          }
+          if (!hasLocalSpec && !targetSpecRef) {
             logCliError(`Feature not found: specs/${feature}`);
             throw new CommandError(
               `Feature not found: specs/${feature}. Run 'gwrk project specs' to list available features.`,
@@ -829,7 +1052,32 @@ Examples:
           // Determine which phases to ship
           let phases: string[];
           const specDir = path.join(cwd, "specs", feature);
-          const taskState = loadTaskState(specDir);
+          const localTasksPath = path.join(specDir, ".gwrk", "tasks.json");
+          let taskState: TaskState;
+          let tasksLoadedFromRef = false;
+          if (!fs.existsSync(localTasksPath) && opts.worktree) {
+            const branchPrefix = configuredBranchPrefix();
+            const refCandidates = [
+              ...(targetSpecRef ? [targetSpecRef] : []),
+              ...(typeof opts.baseRef === "string" && opts.baseRef.trim()
+                ? [opts.baseRef.trim()]
+                : []),
+              `refs/heads/${branchPrefix}${feature}`,
+            ];
+            let refState: TaskState | null = null;
+            for (const ref of new Set(refCandidates)) {
+              refState = loadTaskStateFromGitRef(cwd, feature, ref);
+              if (refState) break;
+            }
+            if (refState) {
+              taskState = refState;
+              tasksLoadedFromRef = true;
+            } else {
+              taskState = loadTaskState(specDir);
+            }
+          } else {
+            taskState = loadTaskState(specDir);
+          }
 
           if (phase) {
             const phaseNumber = phase.replace(/^phase-/, "");
@@ -860,16 +1108,18 @@ Examples:
               for (const t of phaseData.tasks) {
                 t.status = "open";
               }
-              saveTaskState(specDir, taskState);
-              // Commit the reset so the orchestrator sees a clean working tree
-              execSync(
-                `git add ${specDir}/.gwrk/tasks.json && git commit --author="$(git config user.name) <$(git config user.email)>" -m "chore(${feature}): reset phase ${phase} tasks for re-ship"`,
-                {
-                  cwd,
-                  env: { ...process.env, GWRK_SHIP: "1" },
-                  stdio: "pipe",
-                },
-              );
+              if (!tasksLoadedFromRef) {
+                saveTaskState(specDir, taskState);
+                // Commit the reset so the orchestrator sees a clean working tree
+                execSync(
+                  `git add ${specDir}/.gwrk/tasks.json && git commit --author="$(git config user.name) <$(git config user.email)>" -m "chore(${feature}): reset phase ${phase} tasks for re-ship"`,
+                  {
+                    cwd,
+                    env: { ...process.env, GWRK_SHIP: "1" },
+                    stdio: "pipe",
+                  },
+                );
+              }
               logCliOutput(
                 `${YELLOW}⚠${RESET} Force mode: resetting Phase ${phase} tasks to open`,
               );
@@ -898,16 +1148,18 @@ Examples:
                   for (const t of phaseData.tasks) {
                     t.status = "open";
                   }
-                  saveTaskState(specDir, taskState);
-                  // Commit the reset so the orchestrator sees a clean working tree
-                  execSync(
-                    `git add ${specDir}/.gwrk/tasks.json && git commit --author="$(git config user.name) <$(git config user.email)>" -m "chore(${feature}): reset phase ${phaseNum} tasks for re-ship"`,
-                    {
-                      cwd,
-                      env: { ...process.env, GWRK_SHIP: "1" },
-                      stdio: "pipe",
-                    },
-                  );
+                  if (!tasksLoadedFromRef) {
+                    saveTaskState(specDir, taskState);
+                    // Commit the reset so the orchestrator sees a clean working tree
+                    execSync(
+                      `git add ${specDir}/.gwrk/tasks.json && git commit --author="$(git config user.name) <$(git config user.email)>" -m "chore(${feature}): reset phase ${phaseNum} tasks for re-ship"`,
+                      {
+                        cwd,
+                        env: { ...process.env, GWRK_SHIP: "1" },
+                        stdio: "pipe",
+                      },
+                    );
+                  }
                   logCliOutput(
                     `${YELLOW}⚠${RESET} Force mode: resetting Phase ${phaseNum} tasks to open`,
                   );
@@ -933,37 +1185,20 @@ Examples:
             );
           }
 
-          let enrolled: EnrolledProject | null = null;
-          try {
-            if (fs.existsSync(getDbPath())) {
-              const connection = new Database(getDbPath(), {
-                readonly: true,
-                fileMustExist: true,
-              });
-              try {
-                enrolled = createProjectRegistry(
-                  connection,
-                  () => {},
-                ).getProject(resolveCheckoutProjectId(cwd, connection));
-              } finally {
-                connection.close();
-              }
-            }
-          } catch (error) {
-            warnCli(`Ship enrollment unavailable: ${error}`);
-          }
-          const conventions = config.project.conventions;
+          const enrolledProject = getEnrolled();
           const branchPolicy = resolveCheckoutShipPolicy({
             cwd,
             feature,
-            trunkBranch: enrolled?.trunkBranch,
+            trunkBranch: enrolledProject?.trunkBranch,
             branchPrefix:
-              (enrolled as { branchPrefix?: string } | null)?.branchPrefix ??
+              (enrolledProject as { branchPrefix?: string } | null)
+                ?.branchPrefix ??
               (typeof conventions === "object"
                 ? conventions.branchPrefix
                 : undefined),
             baseRef: opts.baseRef as string | undefined,
             preserveActiveBranch: !opts.worktree && !opts.dryRun,
+            worktree: Boolean(opts.worktree),
           });
           if (
             opts.legacy &&

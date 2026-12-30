@@ -294,7 +294,18 @@ export class SandboxManager {
         worktreeListOutput = "";
       }
 
+      const canonicalizePath = (targetPath: string): string => {
+        const resolved = path.resolve(targetPath);
+        try {
+          return fs.realpathSync(resolved);
+        } catch {
+          return resolved;
+        }
+      };
+
       const targetRef = `refs/heads/${branchName}`;
+      const canonicalProjectRoot = canonicalizePath(projectRoot);
+      let checkedOutInMainRoot = false;
       for (const block of worktreeListOutput.split("\n\n")) {
         const lines = block.trim().split("\n");
         let wtPath = "";
@@ -304,14 +315,21 @@ export class SandboxManager {
           if (line.startsWith("branch ")) wtBranch = line.slice(7).trim();
         }
         if (wtPath && wtBranch === targetRef) {
-          throw new Error(
-            `Failed to create git worktree: branch '${branchName}' is already checked out at '${wtPath}'. Run 'git worktree remove ${wtPath}' or switch branches in that checkout.`,
-          );
+          if (canonicalizePath(wtPath) === canonicalProjectRoot) {
+            checkedOutInMainRoot = true;
+          } else {
+            throw new Error(
+              `Failed to create git worktree: branch '${branchName}' is already checked out at '${wtPath}'. Run 'git worktree remove ${wtPath}' or switch branches in that checkout.`,
+            );
+          }
         }
       }
 
       try {
-        this.runWorktree(["add", workDir, branchName], projectRoot);
+        const addArgs = checkedOutInMainRoot
+          ? ["add", "--detach", workDir, branchName]
+          : ["add", workDir, branchName];
+        this.runWorktree(addArgs, projectRoot);
       } catch (e: unknown) {
         const err = e instanceof Error ? e : new Error(String(e));
         throw new Error(`Failed to create git worktree: ${err.message}`);
