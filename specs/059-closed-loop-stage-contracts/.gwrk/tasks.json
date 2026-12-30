@@ -76,33 +76,37 @@
           "id": "T006",
           "title": "Create gap-matrix.ts",
           "description": "NEW src/domain/gap-matrix.ts. Pure `parseGapMatrixMarkdown` plus `normalizePhaseId` plus `resolveGapMatrixRowTask` plus `collectPhaseTestTargets` for FR-006 and FR-007 and FR-008 and FR-014. Tests: src/domain/gap-matrix.test.ts",
-          "status": "open",
+          "status": "completed",
           "gateScript": "pnpm build\npnpm exec vitest run src/domain/gap-matrix.test.ts src/utils/gate-gen.test.ts src/engine/define-orchestrator.test.ts src/utils/node-test-gates.test.ts src/architecture.test.ts",
-          "sp": 2
+          "sp": 2,
+          "completedAt": "2026-12-30T11:22:21.772Z"
         },
         {
           "id": "T007",
           "title": "Modify index.ts",
           "description": "MODIFY src/domain/index.ts. Re-export `src/domain/gap-matrix.ts` from the domain barrel for FR-014",
-          "status": "open",
+          "status": "completed",
           "gateScript": "pnpm build\npnpm exec vitest run src/domain/gap-matrix.test.ts src/utils/gate-gen.test.ts src/engine/define-orchestrator.test.ts src/utils/node-test-gates.test.ts src/architecture.test.ts",
-          "sp": 1
+          "sp": 1,
+          "completedAt": "2026-12-30T11:22:21.772Z"
         },
         {
           "id": "T008",
           "title": "Modify gate-gen.ts",
           "description": "MODIFY src/utils/gate-gen.ts. Resolve empty gates by phase and ID plus sync `testTargets` plus split `GateGenResult` counts for FR-006 and FR-007 and FR-008. Tests: src/utils/gate-gen.test.ts",
-          "status": "open",
+          "status": "completed",
           "gateScript": "pnpm build\npnpm exec vitest run src/domain/gap-matrix.test.ts src/utils/gate-gen.test.ts src/engine/define-orchestrator.test.ts src/utils/node-test-gates.test.ts src/architecture.test.ts",
-          "sp": 1
+          "sp": 1,
+          "completedAt": "2026-12-30T11:22:21.772Z"
         },
         {
           "id": "T009",
           "title": "Modify define-orchestrator.ts",
           "description": "MODIFY src/engine/define-orchestrator.ts. Sync `tasks.json` phase `testTargets` from `gap-matrix.md` and print separate counts and fail exit 1 on unmapped rows for FR-007 and FR-008. Tests: src/engine/define-orchestrator.test.ts",
-          "status": "open",
+          "status": "completed",
           "gateScript": "pnpm build\npnpm exec vitest run src/domain/gap-matrix.test.ts src/utils/gate-gen.test.ts src/engine/define-orchestrator.test.ts src/utils/node-test-gates.test.ts src/architecture.test.ts",
-          "sp": 1
+          "sp": 1,
+          "completedAt": "2026-12-30T11:22:21.772Z"
         }
       ],
       "sp_estimate": 5,

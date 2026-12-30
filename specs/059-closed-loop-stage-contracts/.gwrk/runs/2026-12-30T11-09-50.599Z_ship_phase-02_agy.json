@@ -1,0 +1,30 @@
+{
+  "runId": "2026-12-30T11:09:50.599Z_ship_p02",
+  "feature": "059-closed-loop-stage-contracts",
+  "phase": "phase-02",
+  "command": "ship",
+  "agent": "agy",
+  "model": "default",
+  "deviceId": "1fe12b55-5096-40d7-bf54-efae5553c267",
+  "hostname": "mbp.local",
+  "usage": {
+    "inputTokens": 478468,
+    "outputTokens": 61384,
+    "totalTokens": 539852
+  },
+  "startedAt": "2026-12-30T11:09:50.599Z",
+  "finishedAt": "2026-12-30T11:24:18.494Z",
+  "durationS": 868,
+  "exitCode": 0,
+  "attempt": 1,
+  "gateResult": "PASS",
+  "reviewVerdict": "GO",
+  "filesChanged": 5,
+  "linesAdded": 635,
+  "linesDeleted": 229,
+  "gitCommit": "56068d34a102e16990989bde0aab87faa00fb91e",
+  "gitBranch": "feat/059-closed-loop-stage-contracts",
+  "digest": [],
+  "requestedModel": "default",
+  "observedModel": "unknown"
+}
