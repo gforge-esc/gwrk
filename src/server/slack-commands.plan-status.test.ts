@@ -33,6 +33,19 @@ import {
   createSqliteProjectRegistryAdapter,
 } from "../adapters/sqlite/index.js";
 import { createProjectRoutingService } from "../application/project-routing/index.js";
+
+vi.mock("../utils/git.js", async () => {
+  const actual =
+    await vi.importActual<typeof import("../utils/git.js")>("../utils/git.js");
+  return {
+    ...actual,
+    syncTrunkForHarvestAsync: vi.fn().mockResolvedValue({
+      status: "already_current",
+      commit: "0000000000000000000000000000000000000000",
+      syncedAt: "2026-12-31T19:00:00.000Z",
+    }),
+  };
+});
 import { openDatabase } from "../db/index.js";
 import { recordRun } from "../db/runs.js";
 import { PlanStore } from "../engine/plan-store.js";

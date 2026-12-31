@@ -9,8 +9,41 @@ import { promisify } from "node:util";
 import { logCliError, warnCli } from "../adapters/cli/output-scope.js";
 import { redactAuthText } from "../domain/auth-policy.js";
 
-const execFileAsync = promisify(execFile);
 const COMMIT_SHA_RE = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i;
+let cachedExecFileAsync:
+  | ((
+      file: string,
+      args: readonly string[],
+      options: {
+        cwd?: string;
+        env?: NodeJS.ProcessEnv;
+        encoding?: "utf-8";
+        timeout?: number;
+        maxBuffer?: number;
+      },
+    ) => Promise<{ stdout: string; stderr: string }>)
+  | null = null;
+function execFileAsync(
+  file: string,
+  args: readonly string[],
+  options: {
+    cwd?: string;
+    env?: NodeJS.ProcessEnv;
+    encoding?: "utf-8";
+    timeout?: number;
+    maxBuffer?: number;
+  },
+): Promise<{ stdout: string; stderr: string }> {
+  if (!cachedExecFileAsync) {
+    cachedExecFileAsync = promisify(
+      execFile,
+    ) as unknown as typeof cachedExecFileAsync;
+  }
+  return cachedExecFileAsync?.(file, args, options) as Promise<{
+    stdout: string;
+    stderr: string;
+  }>;
+}
 const lastSuccessfulFetchByRepo = new Map<string, string>();
 
 export type TrunkSyncFailureReason =

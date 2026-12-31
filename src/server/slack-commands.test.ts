@@ -84,6 +84,19 @@ vi.mock("node:child_process", async (importOriginal) => {
   };
 });
 
+vi.mock("../utils/git.js", async () => {
+  const actual =
+    await vi.importActual<typeof import("../utils/git.js")>("../utils/git.js");
+  return {
+    ...actual,
+    syncTrunkForHarvestAsync: vi.fn().mockResolvedValue({
+      status: "already_current",
+      commit: "0000000000000000000000000000000000000000",
+      syncedAt: "2026-12-31T19:00:00.000Z",
+    }),
+  };
+});
+
 function initCheckout(
   project: typeof SYNTHETIC_PROJECT_ALPHA,
   root: string,
