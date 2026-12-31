@@ -122,6 +122,11 @@ vi.mock("../utils/git.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../utils/git.js")>()),
   deleteRemoteBranch: vi.fn(),
   syncTrunkForHarvest: vi.fn(),
+  syncTrunkForHarvestAsync: vi.fn().mockResolvedValue({
+    status: "already_current",
+    commit: "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef",
+    syncedAt: "2026-12-31T00:00:00.000Z",
+  }),
 }));
 
 function readIfPresent(path: string): string | undefined {

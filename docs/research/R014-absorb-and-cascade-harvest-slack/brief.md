@@ -4,7 +4,7 @@ prefix: R014
 methodology: jtbd
 status: open
 created: 2026-12-25
-updated: 2026-12-26
+updated: 2026-12-31
 ---
 
 # Absorb and Cascade for Harvest and Slack
@@ -41,8 +41,8 @@ Four operational fixes shipped before this research cascades into feature specs.
 | Slack workspace | `gforge-esc` on Slack mobile and work laptop |
 | Slack accounts | `gonzodbg@gmail.com` and invited work account `dgonzalez@wisecode.ai` |
 | GitHub mobile | GitHub iOS app installed for Universal Link deep links |
-| Personal runner host | Personal AWS (`gforge-dev`) in a dedicated VPC for `gwrk` and personal repos only |
-| Work runner host | Separate WiseCode sandbox for `daybook` and WiseCode repos only |
+| Hosted runner host | Single-operator AWS host (`gwrk.gforge.ai`, `gwrk-vpc`) for `gwrk`, personal repos, and `wisecodeai/daybook` using fail-closed per-org GitHub tokens |
+| Work laptop | Runs local `gwrk ship` for heavy Daybook runs and phones home to `gwrk.gforge.ai` |
 | Primary AI accounts | Gemini on Google Ultra (highest quota for refinement) and Claude (work validation) |
 
 ## Research questions

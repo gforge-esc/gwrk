@@ -21,8 +21,10 @@ import type {
   OperationsStorePort,
 } from "../../ports/operations-port.js";
 import type { ProjectRegistryPort } from "../../ports/store-port.js";
+import { getLastSuccessfulFetchAt } from "../../utils/git.js";
 import type { LifecycleMonitor } from "../lifecycle.js";
 import type { NetworkMonitor } from "../network.js";
+import { readShortTrunkSha } from "../plan-sync.js";
 import type { SandboxManager } from "../sandbox.js";
 import { isSlackConnected } from "../slack.js";
 import { getTelegramStatus } from "../telegram.js";
@@ -191,6 +193,12 @@ function evaluateProjectReadiness(
     trunkBranch: project.trunkBranch,
     checkoutPath,
     checkoutReady,
+    checkoutCommit: verifiedCheckout
+      ? (readShortTrunkSha(verifiedCheckout) ?? null)
+      : null,
+    lastFetchAt: verifiedCheckout
+      ? getLastSuccessfulFetchAt(verifiedCheckout)
+      : null,
     runnerAllowed,
     slackBound,
     status,

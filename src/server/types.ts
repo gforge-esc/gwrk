@@ -77,6 +77,8 @@ export interface ProjectReadinessReport {
   trunkBranch: string;
   checkoutPath: string | null;
   checkoutReady: boolean;
+  checkoutCommit?: string | null;
+  lastFetchAt?: string | null;
   runnerAllowed: boolean;
   slackBound: boolean;
   status: "ready" | "degraded" | "misconfigured";

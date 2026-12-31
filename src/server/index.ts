@@ -145,7 +145,7 @@ export interface ServerStartOptions {
   pid?: ServerPidScope;
   ledger?: DispatchLedgerScope;
   sandbox?: SandboxManager;
-  gitEnv?: () => NodeJS.ProcessEnv;
+  gitEnv?: (repoPath?: string) => NodeJS.ProcessEnv;
   registry?: ProjectRegistryPort;
   operationsStore?: OperationsStorePort;
   routingService?: ProjectRoutingService;
@@ -193,23 +193,25 @@ export function isLoopbackListenHost(host: string): boolean {
 
 export class ScopedSandboxManager extends SandboxManager {
   private readonly root: string;
-  private readonly gitEnv: () => NodeJS.ProcessEnv;
+  private readonly gitEnv: (repoPath?: string) => NodeJS.ProcessEnv;
   private readonly childManagers = new Map<string, ScopedSandboxManager>();
   private readonly workDirRoots = new Map<string, string>();
 
   constructor(
     root: string,
-    private readonly scopedGitEnv?: () => NodeJS.ProcessEnv,
+    private readonly scopedGitEnv?: (repoPath?: string) => NodeJS.ProcessEnv,
     private readonly registry?: ProjectRegistryPort,
   ) {
     const normalizedRoot = resolve(root);
     super(normalizedRoot);
     this.root = normalizedRoot;
-    this.gitEnv = scopedGitEnv ?? (() => repositoryGitEnv(normalizedRoot));
+    this.gitEnv =
+      scopedGitEnv ??
+      ((targetRoot?: string) => repositoryGitEnv(targetRoot ?? normalizedRoot));
   }
 
   protected override gitOptions() {
-    return { env: this.gitEnv() };
+    return { env: this.gitEnv(this.root) };
   }
 
   private managerForRoot(targetRoot: string): ScopedSandboxManager {
@@ -437,7 +439,7 @@ async function startLockedServer(
   const gitEnv =
     options.gitEnv ??
     (options.projectRoot !== undefined || options.ledger
-      ? () => repositoryGitEnv(projectRoot)
+      ? (targetRoot?: string) => repositoryGitEnv(targetRoot ?? projectRoot)
       : undefined);
   const pid =
     options.pid ??

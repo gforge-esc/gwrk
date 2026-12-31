@@ -16,6 +16,7 @@ import {
 
 // Mock child_process
 vi.mock("node:child_process", () => ({
+  execFile: vi.fn(),
   execFileSync: vi.fn(),
 }));
 

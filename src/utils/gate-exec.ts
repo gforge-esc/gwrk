@@ -2,9 +2,10 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { execSync } from "node:child_process";
+import { execFile, execSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { promisify } from "node:util";
 import {
   hasRecognizedTestSummary,
   isIntegrationTestCommand,
@@ -149,7 +150,145 @@ export async function runTaskGate(
       gatePath: label,
     };
   }
-  return runInlineGate(gateScript, cwd, timeoutMs, label, env, maxBuffer);
+  return runInlineGateAsync(gateScript, cwd, timeoutMs, label, env, maxBuffer);
+}
+
+const execFileAsync = promisify(execFile);
+
+/**
+ * Execute an inline gate script asynchronously under `bash -e` so the Node
+ * event loop stays responsive during long-running post-merge gates (#379).
+ */
+export async function runInlineGateAsync(
+  script: string,
+  cwd: string,
+  timeoutMs: number = gateTimeoutMs(cwd),
+  label?: string,
+  env?: NodeJS.ProcessEnv,
+  maxBuffer: number = GATE_MAX_BUFFER_BYTES,
+): Promise<TaskGateResult> {
+  const { sleptMs, ...first } = await runInlineGateOnceAsync(
+    script,
+    cwd,
+    timeoutMs,
+    label,
+    env,
+    maxBuffer,
+  );
+  if (!sleptMs) return first;
+  logSleepRerun(sleptMs);
+  const { sleptMs: _again, ...second } = await runInlineGateOnceAsync(
+    script,
+    cwd,
+    timeoutMs,
+    label,
+    env,
+    maxBuffer,
+  );
+  return second;
+}
+
+async function runInlineGateOnceAsync(
+  script: string,
+  cwd: string,
+  timeoutMs: number,
+  label: string | undefined,
+  env: NodeJS.ProcessEnv | undefined,
+  maxBuffer: number,
+): Promise<TaskGateResult & { sleptMs?: number }> {
+  const gatePath = label ?? `(inline) ${script.substring(0, 60)}`;
+  const started = Date.now();
+  try {
+    const result = await execFileAsync(
+      "/bin/bash",
+      ["-c", `set -e\nexec 2>&1\n${script}`],
+      {
+        cwd,
+        env,
+        timeout: timeoutMs,
+        maxBuffer,
+        encoding: "utf-8",
+        killSignal: "SIGKILL",
+      },
+    );
+    const output = String(result.stdout ?? "");
+    const invokesTest = script
+      .split("\n")
+      .some((l) => isIntegrationTestCommand(l));
+    if (
+      invokesTest &&
+      hasRecognizedTestSummary(output) &&
+      parseTestOutput(output).testsRun === 0
+    ) {
+      return {
+        passed: false,
+        exitCode: 1,
+        output,
+        strategy: "inline",
+        gatePath,
+        offendingLine:
+          "liveness: a test command ran but executed 0 tests (ADR-005 §10.2.1)",
+      };
+    }
+    return {
+      passed: true,
+      exitCode: 0,
+      output,
+      strategy: "inline",
+      gatePath,
+    };
+  } catch (err: unknown) {
+    const e = err as {
+      code?: number | string;
+      status?: number;
+      killed?: boolean;
+      signal?: NodeJS.Signals;
+      stdout?: Buffer | string;
+      stderr?: Buffer | string;
+      message?: string;
+    };
+    const rawOutput =
+      `${e.stdout?.toString() ?? ""}\n${e.stderr?.toString() ?? ""}`.trim();
+    if (
+      !isMaxBufferError(e) &&
+      (e.code === "ETIMEDOUT" || (e.killed && e.signal === "SIGKILL"))
+    ) {
+      const sleptMs = sleptSince(started);
+      return {
+        ...(sleptMs ? { sleptMs } : {}),
+        passed: false,
+        timedOut: true,
+        exitCode: GATE_TIMEOUT_EXIT_CODE,
+        output: [describeGateTimeout(timeoutMs, rawOutput, sleptMs), rawOutput]
+          .filter(Boolean)
+          .join("\n"),
+        strategy: "inline",
+        gatePath,
+      };
+    }
+    const exitCode =
+      typeof e.code === "number"
+        ? e.code
+        : typeof e.status === "number"
+          ? e.status
+          : 1;
+    const output = isMaxBufferError(e)
+      ? [
+          `Gate output exceeded maximum buffer limit (${maxBuffer} bytes)`,
+          rawOutput,
+        ]
+          .filter(Boolean)
+          .join("\n")
+      : rawOutput;
+    return {
+      passed: false,
+      exitCode,
+      output,
+      strategy: "inline",
+      gatePath,
+      offendingLine: firstMeaningfulLine(script),
+    };
+  }
 }
 
 /**

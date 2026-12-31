@@ -22,12 +22,18 @@ import { githubWebhookPlugin } from "./github.js";
 const {
   harvestFeatureMock,
   syncTrunkForHarvestMock,
+  syncTrunkForHarvestAsyncMock,
   upsertIssueMock,
   updateIssueMock,
   notifyIssueOpenedMock,
 } = vi.hoisted(() => ({
   harvestFeatureMock: vi.fn().mockResolvedValue(undefined),
   syncTrunkForHarvestMock: vi.fn(),
+  syncTrunkForHarvestAsyncMock: vi.fn().mockResolvedValue({
+    status: "already_current",
+    commit: "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef",
+    syncedAt: "2026-12-31T00:00:00.000Z",
+  }),
   upsertIssueMock: vi.fn(),
   updateIssueMock: vi.fn(),
   notifyIssueOpenedMock: vi.fn().mockResolvedValue(undefined),
@@ -43,6 +49,7 @@ vi.mock("../utils/git.js", async () => {
   return {
     ...actual,
     syncTrunkForHarvest: syncTrunkForHarvestMock,
+    syncTrunkForHarvestAsync: syncTrunkForHarvestAsyncMock,
   };
 });
 
@@ -470,7 +477,7 @@ describe("FR-H01/FR-H09/TC-H01: Webhook Handler", () => {
           expectedRepository: "github.com/org/custom-repo",
         },
       );
-      expect(syncTrunkForHarvestMock).toHaveBeenCalledWith(
+      expect(syncTrunkForHarvestAsyncMock).toHaveBeenCalledWith(
         canonicalCustomDir,
         "release",
         undefined,
@@ -644,7 +651,7 @@ describe("FR-H01/FR-H09/TC-H01: Webhook Handler", () => {
         reason: "unverified_checkout",
       });
       expect(vcs.resolvePullRequestUrl).not.toHaveBeenCalled();
-      expect(syncTrunkForHarvestMock).not.toHaveBeenCalled();
+      expect(syncTrunkForHarvestAsyncMock).not.toHaveBeenCalled();
       expect(harvestFeatureMock).not.toHaveBeenCalled();
 
       // Restore Alpha's real origin and verify expectedRepository carries github.com/ prefix
@@ -679,6 +686,110 @@ describe("FR-H01/FR-H09/TC-H01: Webhook Handler", () => {
           expectedRepository: "github.com/org/alpha",
         }),
       );
+      await server.close();
+    } finally {
+      fs.rmSync(tmpBase, { recursive: true, force: true });
+    }
+  });
+
+  it("reports trunk sync failure on push webhook instead of accepted and scopes gitEnv to checkoutPath (#378)", async () => {
+    const tmpBase = fs.mkdtempSync(path.join(os.tmpdir(), "gwrk-push-fail-"));
+    try {
+      const targetDir = path.join(tmpBase, "daybook");
+      fs.mkdirSync(path.join(targetDir, "specs"), { recursive: true });
+      execFileSync("git", ["init", "--quiet", "--initial-branch=develop"], {
+        cwd: targetDir,
+      });
+      execFileSync(
+        "git",
+        [
+          "remote",
+          "add",
+          "origin",
+          "https://github.com/wisecodeai/daybook.git",
+        ],
+        { cwd: targetDir },
+      );
+      const canonicalDir = fs.realpathSync(targetDir);
+      const project: EnrolledProject = {
+        ...enrolledProject,
+        projectId: computeProjectId({
+          projectRoot: targetDir,
+          remoteOriginUrl: "https://github.com/wisecodeai/daybook.git",
+        }),
+        slug: "daybook",
+        repoSlug: "wisecodeai/daybook",
+        trunkBranch: "develop",
+        localRoot: targetDir,
+        mirrorPath: null,
+      };
+      const registry = makeRegistry([project]);
+      const gitEnv = vi.fn((repoPath?: string) => ({
+        SCOPED_REPO: repoPath ?? "missing",
+      }));
+      syncTrunkForHarvestAsyncMock.mockResolvedValueOnce({
+        status: "failed",
+        reason: "fetch_failed",
+        message: "fatal: Authentication failed",
+        commit: "2620080989d8948e5b778ce4bb398eb603f0ac86",
+      });
+
+      const server = fastify();
+      await githubWebhookPlugin(server, {
+        config: mockConfig,
+        projectRoot: "/server/gwrk",
+        registry,
+        gitEnv,
+      });
+
+      const res = await postSignedWebhook(server, {
+        method: "POST",
+        url: "/webhook/github",
+        headers: { "x-github-event": "push" },
+        payload: {
+          ref: "refs/heads/develop",
+          after: "df2aeb251ca4bc3609bb77f78c21b62cb4e90f2b",
+          repository: { full_name: "wisecodeai/daybook" },
+        },
+      });
+
+      expect(res.statusCode).toBe(502);
+      expect(res.json()).toMatchObject({
+        status: "sync_failed",
+        reason: "fetch_failed",
+        branch: "develop",
+        commit: "2620080989d8948e5b778ce4bb398eb603f0ac86",
+      });
+      expect(gitEnv).toHaveBeenCalledWith(canonicalDir);
+      expect(syncTrunkForHarvestAsyncMock).toHaveBeenCalledWith(
+        canonicalDir,
+        "develop",
+        { SCOPED_REPO: canonicalDir },
+      );
+
+      syncTrunkForHarvestAsyncMock.mockResolvedValueOnce({
+        status: "already_current",
+        commit: "2620080989d8948e5b778ce4bb398eb603f0ac86",
+        syncedAt: "2026-12-31T19:00:00.000Z",
+      });
+      const mismatchRes = await postSignedWebhook(server, {
+        method: "POST",
+        url: "/webhook/github",
+        headers: { "x-github-event": "push" },
+        payload: {
+          ref: "refs/heads/develop",
+          after: "df2aeb251ca4bc3609bb77f78c21b62cb4e90f2b",
+          repository: { full_name: "wisecodeai/daybook" },
+        },
+      });
+      expect(mismatchRes.statusCode).toBe(409);
+      expect(mismatchRes.json()).toMatchObject({
+        status: "sync_failed",
+        reason: "head_mismatch",
+        expectedAfter: "df2aeb251ca4bc3609bb77f78c21b62cb4e90f2b",
+        commit: "2620080989d8948e5b778ce4bb398eb603f0ac86",
+      });
+
       await server.close();
     } finally {
       fs.rmSync(tmpBase, { recursive: true, force: true });

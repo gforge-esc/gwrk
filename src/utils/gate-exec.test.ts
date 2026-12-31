@@ -297,6 +297,74 @@ describe("child-process gate output capture behavioral regression", () => {
     });
   });
 
+  describe("runInlineGateAsync via runTaskGate (#379)", () => {
+    it("keeps the event loop responsive during an in-flight inline gate", async () => {
+      const featureDir = fs.mkdtempSync(
+        path.join(os.tmpdir(), "gwrk-async-gate-"),
+      );
+      try {
+        const ticks: number[] = [];
+        const started = Date.now();
+        const timer = setInterval(() => {
+          ticks.push(Date.now() - started);
+        }, 50);
+        try {
+          const result = await runTaskGate(
+            {
+              id: "T-ASYNC",
+              gateScript: "sleep 0.6 && node -e \"console.log('ok')\"",
+            },
+            { featureDir, cwd: CWD, timeoutMs: 5_000 },
+          );
+          expect(result.passed).toBe(true);
+          expect(result.strategy).toBe("inline");
+          expect(result.output.trim()).toBe("ok");
+          expect(ticks.length).toBeGreaterThanOrEqual(4);
+        } finally {
+          clearInterval(timer);
+        }
+      } finally {
+        fs.rmSync(featureDir, { recursive: true, force: true });
+      }
+    });
+
+    it("enforces exit code, maxBuffer, and timeout asynchronously", async () => {
+      const featureDir = fs.mkdtempSync(
+        path.join(os.tmpdir(), "gwrk-async-gate-err-"),
+      );
+      try {
+        const failed = await runTaskGate(
+          { id: "T-FAIL", gateScript: 'echo "boom"; exit 3' },
+          { featureDir, cwd: CWD, timeoutMs: 5_000 },
+        );
+        expect(failed.passed).toBe(false);
+        expect(failed.exitCode).toBe(3);
+        expect(failed.output).toContain("boom");
+
+        const timedOut = await runTaskGate(
+          { id: "T-TIMEOUT", gateScript: "sleep 5" },
+          { featureDir, cwd: CWD, timeoutMs: 250 },
+        );
+        expect(timedOut.passed).toBe(false);
+        expect(timedOut.timedOut).toBe(true);
+
+        const overflow = await runTaskGate(
+          {
+            id: "T-BUF",
+            gateScript: 'node -e "process.stdout.write(\'x\'.repeat(100000))"',
+          },
+          { featureDir, cwd: CWD, timeoutMs: 5_000, maxBuffer: 50_000 },
+        );
+        expect(overflow.passed).toBe(false);
+        expect(overflow.output).toMatch(
+          /^Gate output exceeded maximum buffer limit \(50000 bytes\)/,
+        );
+      } finally {
+        fs.rmSync(featureDir, { recursive: true, force: true });
+      }
+    });
+  });
+
   describe("runGate (actual child-process file execution)", () => {
     let tmpDir: string;
     let realRunGate: typeof import("./gate-runner.js").runGate;
