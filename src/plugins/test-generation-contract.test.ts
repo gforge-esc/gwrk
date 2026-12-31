@@ -327,6 +327,10 @@ describe("FR-003: prompt requires phase tags, future-phase skip wrappers, dynami
 
     expect(rendered.template).toMatch(/@phase\s+N/i);
     expect(rendered.template).toMatch(/describe\.skip|it\.skip/);
+    expect(rendered.template).toContain("test.skip");
+    expect(rendered.template).toContain("Phase 1 tests run active");
+    expect(rendered.template).toContain("<phase_contract>");
+    expect(rendered.template).toContain("gwrk ship");
     expect(rendered.template).toContain("@pytest.mark.skip");
     expect(rendered.template).toContain("#[ignore]");
     expect(rendered.template).toContain("t.Skip");
