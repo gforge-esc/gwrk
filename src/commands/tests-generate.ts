@@ -11,15 +11,8 @@ import { DefineOrchestrator } from "../engine/define-orchestrator.js";
 import { DefineStage } from "../engine/define-types.js";
 import { PlanStore } from "../engine/plan-store.js";
 import { banner, blocked, fail, success } from "../utils/format.js";
-import {
-  extractPhaseFiles,
-  extractPhaseRequirements,
-  extractPhaseSection,
-  extractSpecSections,
-} from "../utils/parser.js";
 import { resolveProjectId } from "../utils/project-id.js";
 import { resolveFeature } from "../utils/resolve-feature.js";
-import { loadTaskState } from "../utils/state.js";
 
 import { isPolyglotTestFile } from "../domain/test-rules.js";
 import { withParentFlags } from "../utils/command-flags.js";
@@ -136,10 +129,17 @@ Examples:
 
           // Format phase uniformly to p0X if it's just a number
           let paddedPhase: string | undefined = undefined;
+          let targetPhase: number | undefined = undefined;
           if (rawPhase) {
-            paddedPhase = rawPhase.match(/^\d+$/)
-              ? `p${rawPhase.padStart(2, "0")}`
-              : rawPhase;
+            const phaseMatch = rawPhase
+              .trim()
+              .match(/^(?:phase[\s_-]*|p)?0*([1-9]\d*)$/i);
+            if (phaseMatch) {
+              targetPhase = Number.parseInt(phaseMatch[1], 10);
+              paddedPhase = `p${String(targetPhase).padStart(2, "0")}`;
+            } else {
+              paddedPhase = rawPhase;
+            }
           }
 
           banner("define tests", {
@@ -177,6 +177,7 @@ Examples:
                 dryRun: options.dryRun,
                 quiet: true,
                 tolerant: true,
+                ...(targetPhase !== undefined ? { targetPhase } : {}),
               },
               {
                 stage: DefineStage.DEFINE_TESTS,

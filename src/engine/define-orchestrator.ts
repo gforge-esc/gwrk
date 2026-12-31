@@ -16,7 +16,13 @@ import {
   warnCli,
 } from "../adapters/cli/output-scope.js";
 import { assertArtifactTargets } from "../adapters/filesystem/scoped-feature.js";
-import { validateTestGenerationIntents } from "../domain/test-generation.js";
+import {
+  TestGenerationValidationError,
+  extractPlanTestFiles,
+  formatPhaseContractContext,
+  formatTestGenerationRepairPrompt,
+  validateTestGenerationIntents,
+} from "../domain/test-generation.js";
 import { isPolyglotTestFile } from "../domain/test-rules.js";
 import {
   getFormatCommand,
@@ -34,6 +40,7 @@ import {
   syncPhaseTestTargetsFromGapMatrix,
 } from "../utils/gate-gen.js";
 import { commitPaths } from "../utils/git.js";
+import { extractPhaseSection } from "../utils/parser.js";
 import { readRefsContent } from "../utils/read-refs.js";
 import { loadTaskState, saveTaskState } from "../utils/state.js";
 import {
@@ -420,45 +427,126 @@ export class DefineOrchestrator extends EventEmitter {
     logCliOutput("Stage: DEFINE_TESTS");
     try {
       const profile = await detectProfile(this.config.cwd);
+      const testExt = getTestExtension(profile);
       const refs = this.getRefsContext();
       const prompt =
         input || `Generate tests for feature ${this.config.featureId}`;
-      const effectiveInput = refs ? `${refs}\n\n${prompt}` : prompt;
+      const matrixPath = `specs/${this.config.featureId}/gap-matrix.md`;
+
+      let planTestFiles: string[] = [];
+      let phaseContract = "";
+      if (this.config.targetPhase !== undefined) {
+        const planPath = path.join(
+          this.config.cwd,
+          "specs",
+          this.config.featureId,
+          "plan.md",
+        );
+        const phaseSection =
+          extractPhaseSection(planPath, this.config.targetPhase) ?? undefined;
+        if (phaseSection) {
+          planTestFiles = extractPlanTestFiles(phaseSection, testExt);
+        }
+        phaseContract = formatPhaseContractContext({
+          featureId: this.config.featureId,
+          phaseNumber: this.config.targetPhase,
+          planTestFiles,
+          phaseSection,
+        });
+      }
+
+      const effectiveInput = [refs, prompt, phaseContract]
+        .filter(Boolean)
+        .join("\n\n");
       const validationContext = {
         fileExists: (relPath: string) =>
           fs.existsSync(path.join(this.config.cwd, relPath)),
         requirePhaseContracts: true,
+        ...(this.config.targetPhase !== undefined
+          ? { targetPhase: this.config.targetPhase }
+          : {}),
+        ...(planTestFiles.length > 0
+          ? { expectedTestFiles: planTestFiles }
+          : {}),
       };
 
-      const result = await this.runtime.executeWorkflow(
-        "gwrk-define-tests",
-        effectiveInput,
-        {
-          agent: this.config.backend,
-          model: this.config.model,
-          projectRoot: this.config.cwd,
-          profile,
-          effort: this.config.effort,
-          routeMode: this.config.routeMode,
-          quiet: this.config.quiet ?? true,
-          tolerant: false,
-          artifactMode: "intents",
-          validateIntents: (intents) => {
-            const paths = validateTestGenerationIntents(
-              intents,
-              this.config.featureId,
-              getTestExtension(profile),
-              validationContext,
+      const maxAttempts = 2;
+      let attemptInput = effectiveInput;
+      let lastValidationError: TestGenerationValidationError | undefined;
+      let result:
+        | Awaited<ReturnType<WorkflowRuntime["executeWorkflow"]>>
+        | undefined;
+
+      for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+        let rejectedFiles: string[] = [];
+        try {
+          result = await this.runtime.executeWorkflow(
+            "gwrk-define-tests",
+            attemptInput,
+            {
+              agent: this.config.backend,
+              model: this.config.model,
+              projectRoot: this.config.cwd,
+              profile,
+              effort: this.config.effort,
+              routeMode: this.config.routeMode,
+              quiet: this.config.quiet ?? true,
+              tolerant: false,
+              artifactMode: "intents",
+              validateIntents: (intents) => {
+                rejectedFiles = intents
+                  .map((intent) => intent.filePath)
+                  .filter(
+                    (filePath): filePath is string =>
+                      typeof filePath === "string" &&
+                      filePath.length > 0 &&
+                      filePath !== matrixPath,
+                  );
+                const paths = validateTestGenerationIntents(
+                  intents,
+                  this.config.featureId,
+                  testExt,
+                  validationContext,
+                );
+                assertArtifactTargets(this.config.cwd, paths);
+              },
+            },
+          );
+          break;
+        } catch (err: unknown) {
+          if (err instanceof TestGenerationValidationError) {
+            lastValidationError = err;
+            if (attempt < maxAttempts) {
+              warnCli(
+                `  ⚠ Test generation validation failed on attempt ${attempt}/${maxAttempts}; retrying with repair feedback (${err.errors.length} issue(s)).`,
+              );
+              attemptInput = formatTestGenerationRepairPrompt(
+                effectiveInput,
+                err.errors,
+                rejectedFiles,
+              );
+              continue;
+            }
+            throw err;
+          }
+          if (lastValidationError) {
+            const retryMsg = err instanceof Error ? err.message : String(err);
+            throw new Error(
+              `${lastValidationError.message} (repair retry failed: ${retryMsg})`,
             );
-            assertArtifactTargets(this.config.cwd, paths);
-          },
-        },
-      );
+          }
+          throw err;
+        }
+      }
+
+      if (!result) {
+        throw lastValidationError ?? new Error("Test generation failed.");
+      }
 
       this.testArtifactPaths = validateTestGenerationIntents(
         result.intents,
         this.config.featureId,
-        getTestExtension(profile),
+        testExt,
         validationContext,
       );
       for (const artifact of this.testArtifactPaths) {
@@ -469,7 +557,6 @@ export class DefineOrchestrator extends EventEmitter {
         }
       }
 
-      const matrixPath = `specs/${this.config.featureId}/gap-matrix.md`;
       const testFiles = this.testArtifactPaths.filter(
         (artifact) => artifact !== matrixPath,
       );

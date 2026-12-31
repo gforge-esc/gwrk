@@ -37,8 +37,9 @@ export function activatePhaseTests(
     if (!hasPhaseTag) continue;
 
     const before = content;
-    // Activate TS/JS: it.skip( → it( and describe.skip( → describe(
+    // Activate TS/JS: it.skip( → it(, test.skip( → test(, and describe.skip( → describe(
     content = content.replace(/\bit\.skip\(/g, "it(");
+    content = content.replace(/\btest\.skip\(/g, "test(");
     content = content.replace(/\bdescribe\.skip\(/g, "describe(");
     // Activate Python: @pytest.mark.skip(...) or @unittest.skip(...)
     content = content.replace(

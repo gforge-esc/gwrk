@@ -554,6 +554,136 @@ describe("FR-005: formats generated test files via ProjectProfile and rejects un
     ).toBe(false);
     expect(Number(git("rev-list", "--count", "HEAD"))).toBe(commitsBefore);
   });
+
+  it("Issue #363: retries once with repair feedback when attempt 1 omits the skip wrapper and succeeds on attempt 2", async () => {
+    const matrix = [
+      "| AC | Acceptance Criterion | Test Type | Test File | Test Exists | Gate | Phase |",
+      "|---|---|---|---|---|---|---|",
+      "| FR-055 | Deferred role rates | unit | src/role-rates.test.ts | yes | | phase-55 |",
+    ].join("\n");
+    const skipDescribe = ["describe", "skip"].join(".");
+
+    vi.mocked(agent.dispatchToAgent)
+      .mockResolvedValueOnce({
+        exitCode: 0,
+        stdout: JSON.stringify({
+          summary: "Attempt 1 missing skip wrapper",
+          intents: [
+            {
+              action: "WRITE_FILE",
+              filePath: "src/role-rates.test.ts",
+              content:
+                '/** @phase 55 */\nimport { describe, expect, it } from "vitest";\ndescribe("FR-055", () => {\n  it("runs unskipped", () => expect(1).toBe(2));\n});\n',
+            },
+            {
+              action: "WRITE_FILE",
+              filePath: `specs/${featureId}/gap-matrix.md`,
+              content: matrix,
+            },
+          ],
+        }),
+        stderr: "",
+        durationS: 1,
+      })
+      .mockResolvedValueOnce({
+        exitCode: 0,
+        stdout: JSON.stringify({
+          summary: "Attempt 2 with skip wrapper",
+          intents: [
+            {
+              action: "WRITE_FILE",
+              filePath: "src/role-rates.test.ts",
+              content: `/** @phase 55 */\nimport { describe, expect, it } from "vitest";\n${skipDescribe}("FR-055", () => {\n  it("waits for activation", () => expect(1).toBe(2));\n});\n`,
+            },
+            {
+              action: "WRITE_FILE",
+              filePath: `specs/${featureId}/gap-matrix.md`,
+              content: matrix,
+            },
+          ],
+        }),
+        stderr: "",
+        durationS: 1,
+      });
+
+    const commitsBefore = Number(git("rev-list", "--count", "HEAD"));
+    const exitCode = await new DefineOrchestrator(
+      { featureId, backend: "agy", cwd: repoDir, targetPhase: 55 },
+      {
+        stage: DefineStage.DEFINE_TESTS,
+        featureId,
+        startedAt: new Date().toISOString(),
+        runId: "define-tests-retry-pass",
+        backend: "agy",
+      },
+      new WorkflowRuntime(),
+    ).runLoop(undefined, { stopAfterOne: true });
+
+    expect(exitCode).toBe(0);
+    expect(agent.dispatchToAgent).toHaveBeenCalledTimes(2);
+    const secondCall = vi.mocked(agent.dispatchToAgent).mock.calls[1][0];
+    expect(secondCall.stdin).toContain("<validation_repair>");
+    expect(secondCall.stdin).toContain("skip wrapper");
+    expect(Number(git("rev-list", "--count", "HEAD"))).toBe(commitsBefore + 1);
+  });
+
+  it("Issue #363: fails closed after 2 invalid attempts without writing or committing", async () => {
+    const matrix = [
+      "| AC | Acceptance Criterion | Test Type | Test File | Test Exists | Gate | Phase |",
+      "|---|---|---|---|---|---|---|",
+      "| FR-055 | Deferred role rates | unit | src/role-rates.test.ts | yes | | phase-55 |",
+    ].join("\n");
+    const badPayload = JSON.stringify({
+      summary: "Still missing skip wrapper",
+      intents: [
+        {
+          action: "WRITE_FILE",
+          filePath: "src/role-rates.test.ts",
+          content:
+            '/** @phase 55 */\nimport { describe, expect, it } from "vitest";\ndescribe("FR-055", () => {\n  it("runs unskipped", () => expect(1).toBe(2));\n});\n',
+        },
+        {
+          action: "WRITE_FILE",
+          filePath: `specs/${featureId}/gap-matrix.md`,
+          content: matrix,
+        },
+      ],
+    });
+
+    vi.mocked(agent.dispatchToAgent)
+      .mockResolvedValueOnce({
+        exitCode: 0,
+        stdout: badPayload,
+        stderr: "",
+        durationS: 1,
+      })
+      .mockResolvedValueOnce({
+        exitCode: 0,
+        stdout: badPayload,
+        stderr: "",
+        durationS: 1,
+      });
+
+    const commitsBefore = Number(git("rev-list", "--count", "HEAD"));
+    const exitCode = await new DefineOrchestrator(
+      { featureId, backend: "agy", cwd: repoDir, targetPhase: 55 },
+      {
+        stage: DefineStage.DEFINE_TESTS,
+        featureId,
+        startedAt: new Date().toISOString(),
+        runId: "define-tests-retry-fail",
+        backend: "agy",
+      },
+      new WorkflowRuntime(),
+    ).runLoop(undefined, { stopAfterOne: true });
+
+    expect(exitCode).toBe(1);
+    expect(agent.dispatchToAgent).toHaveBeenCalledTimes(2);
+    expect(fs.existsSync(path.join(repoDir, "src/role-rates.test.ts"))).toBe(
+      false,
+    );
+    expect(Number(git("rev-list", "--count", "HEAD"))).toBe(commitsBefore);
+  });
 });
 
 describe("FR-007: syncs tasks.json phase testTargets directly from gap-matrix.md", () => {

@@ -223,4 +223,63 @@ describe("testsGenerateCommand", () => {
     expect(process.exitCode).toBe(1);
     expect(mockWriteManifest).not.toHaveBeenCalled();
   });
+
+  it("Issue #363: injects <phase_contract> with target phase, skip rule, and plan test files", async () => {
+    fs.writeFileSync(
+      path.join(featureDir, "plan.md"),
+      [
+        "# Plan",
+        "",
+        "### Phase 55: Role Rates",
+        "",
+        "#### Done When",
+        "```bash",
+        "pnpm vitest run packages/core/src/readings/weekly-multiplier.test.ts packages/core/src/readings/range.test.ts packages/core/src/readings/team-week.test.ts",
+        "```",
+      ].join("\n"),
+    );
+
+    const target = "packages/core/src/readings/team-week.test.ts";
+    const intents = [
+      {
+        action: "WRITE_FILE",
+        filePath: target,
+        content:
+          "/** @phase 55 */\nimport { describe, expect, it } from 'vitest';\ndescribe.skip('FR-055', () => { it('works', () => expect(1).toBe(2)); });\n",
+      },
+      {
+        action: "WRITE_FILE",
+        filePath: "specs/test-feature/gap-matrix.md",
+        content:
+          "| AC | Acceptance Criterion | Test Type | Test File | Test Exists | Gate | Phase |\n|---|---|---|---|---|---|---|\n| FR-055 | Role rate | unit | packages/core/src/readings/team-week.test.ts | yes | | phase-55 |",
+      },
+    ];
+    for (const intent of intents) {
+      const abs = path.join(tempDir, intent.filePath);
+      fs.mkdirSync(path.dirname(abs), { recursive: true });
+      fs.writeFileSync(abs, intent.content);
+    }
+
+    mockExecuteWorkflow.mockResolvedValueOnce({
+      summary: "Phase 55 tests",
+      intents,
+      summaries: [],
+    });
+
+    process.exitCode = 0;
+    await program.parseAsync(["node", "test", "tests", "test-feature", "55"]);
+
+    expect(process.exitCode).toBe(0);
+    expect(mockExecuteWorkflow).toHaveBeenCalledWith(
+      "gwrk-define-tests",
+      expect.stringContaining("<phase_contract>"),
+      expect.anything(),
+    );
+    const inputArg = mockExecuteWorkflow.mock.calls[0][1] as string;
+    expect(inputArg).toContain("Target phase: phase-55 (docblock tag: @phase 55)");
+    expect(inputArg).toContain("MANDATORY");
+    expect(inputArg).toContain("packages/core/src/readings/weekly-multiplier.test.ts");
+    expect(inputArg).toContain("packages/core/src/readings/range.test.ts");
+    expect(inputArg).toContain("packages/core/src/readings/team-week.test.ts");
+  });
 });

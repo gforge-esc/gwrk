@@ -25,6 +25,7 @@ import { DefineOrchestrator } from "./define-orchestrator.js";
 import { DefineStage } from "./define-types.js";
 import { ShipOrchestrator } from "./ship-orchestrator.js";
 import { ShipStage } from "./ship-types.js";
+import { activatePhaseTests } from "./test-activator.js";
 
 vi.mock("../utils/agent.js", async () => {
   const actual = await vi.importActual<typeof import("../utils/agent.js")>(
@@ -960,5 +961,184 @@ describe("FR-013: offline closed-loop pipeline handoff contract (TR-011)", () =>
     expect(prCiResult.exitCode).toBe(1);
     expect(fs.readFileSync(pushLogPath, "utf-8").trim()).toBe("");
     expect(git(["log", "--format=%s"])).not.toMatch(/record ship evidence/i);
+  });
+
+  it("Issue #363 E2E: rejects unlisted unskipped Phase 55 file, repairs into 3 declared plan files, syncs tasks.json, and activates tests", async () => {
+    const p55FeatureId = "002-core-domain";
+    const p55FeatureDir = path.join(repoDir, "specs", p55FeatureId);
+    fs.mkdirSync(p55FeatureDir, { recursive: true });
+
+    const readingsDir = path.join(repoDir, "packages/core/src/readings");
+    fs.mkdirSync(readingsDir, { recursive: true });
+    const declaredFiles = [
+      "packages/core/src/readings/weekly-multiplier.test.ts",
+      "packages/core/src/readings/range.test.ts",
+      "packages/core/src/readings/team-week.test.ts",
+    ];
+    for (const file of declaredFiles) {
+      fs.writeFileSync(
+        path.join(repoDir, file),
+        [
+          "/** @phase 12 */",
+          'import { describe, expect, it } from "vitest";',
+          'describe("existing baseline", () => {',
+          '  it("stays green", () => {',
+          "    expect(1).toBe(1);",
+          "  });",
+          "});",
+          "",
+        ].join("\n"),
+      );
+    }
+
+    fs.writeFileSync(
+      path.join(p55FeatureDir, "spec.md"),
+      "# Core Domain\n\nFR-055: Role rates adjust weekly multipliers, ranges, and team week totals.\n",
+    );
+    fs.writeFileSync(
+      path.join(p55FeatureDir, "plan.md"),
+      [
+        "# Plan",
+        "",
+        "### Phase 55: Role Rates",
+        "",
+        "#### Files",
+        "- `packages/core/src/readings/role-rates.ts` (MODIFY: apply role rates for FR-055)",
+        "",
+        "#### Done When",
+        "```bash",
+        `pnpm vitest run ${declaredFiles.join(" ")}`,
+        "```",
+        "",
+      ].join("\n"),
+    );
+
+    const unlistedFile = "packages/core/src/readings/role-rates.test.ts";
+    const badMatrix = [
+      "| AC | Acceptance Criterion | Test Type | Test File | Test Exists | Gate | Phase |",
+      "|---|---|---|---|---|---|---|",
+      `| FR-055 | Role rates | unit | ${unlistedFile} | yes | | phase-55 |`,
+    ].join("\n");
+    const goodMatrix = [
+      "| AC | Acceptance Criterion | Test Type | Test File | Test Exists | Gate | Phase |",
+      "|---|---|---|---|---|---|---|",
+      ...declaredFiles.map(
+        (file) =>
+          `| FR-055 | Role rates in ${path.basename(file)} | unit | ${file} | yes | | phase-55 |`,
+      ),
+    ].join("\n");
+
+    vi.mocked(agent.dispatchToAgent)
+      .mockResolvedValueOnce({
+        exitCode: 0,
+        stdout: JSON.stringify({
+          summary: "Attempt 1 wrote unlisted file without skip wrapper",
+          intents: [
+            {
+              action: "WRITE_FILE",
+              filePath: unlistedFile,
+              content:
+                '/** @phase 55 */\nimport { expect, it } from "vitest";\nit("FR-055", () => expect(1).toBe(2));\n',
+            },
+            {
+              action: "WRITE_FILE",
+              filePath: `specs/${p55FeatureId}/gap-matrix.md`,
+              content: badMatrix,
+            },
+          ],
+        }),
+        stderr: "",
+        durationS: 1,
+      })
+      .mockResolvedValueOnce({
+        exitCode: 0,
+        stdout: JSON.stringify({
+          summary: "Attempt 2 updated all 3 declared files with skip wrappers",
+          intents: [
+            ...declaredFiles.map((file) => ({
+              action: "WRITE_FILE",
+              filePath: file,
+              content: [
+                "/** @phase 12 */",
+                'import { describe, expect, it } from "vitest";',
+                'describe("existing baseline", () => {',
+                '  it("stays green", () => {',
+                "    expect(1).toBe(1);",
+                "  });",
+                "});",
+                "/** @phase 55 */",
+                `${DESCRIBE_SKIP}("FR-055", () => {`,
+                '  it("applies role rate", () => {',
+                "    expect(1).toBe(2);",
+                "  });",
+                "});",
+                "",
+              ].join("\n"),
+            })),
+            {
+              action: "WRITE_FILE",
+              filePath: `specs/${p55FeatureId}/gap-matrix.md`,
+              content: goodMatrix,
+            },
+          ],
+        }),
+        stderr: "",
+        durationS: 1,
+      });
+
+    const defineTestsExit = await new DefineOrchestrator(
+      {
+        featureId: p55FeatureId,
+        backend: "agy",
+        cwd: repoDir,
+        targetPhase: 55,
+      },
+      {
+        stage: DefineStage.DEFINE_TESTS,
+        featureId: p55FeatureId,
+        startedAt: new Date().toISOString(),
+        runId: "issue-363-define-tests",
+        backend: "agy",
+      },
+      new WorkflowRuntime(),
+    ).runLoop(undefined, { stopAfterOne: true });
+
+    expect(defineTestsExit).toBe(0);
+    expect(agent.dispatchToAgent).toHaveBeenCalledTimes(2);
+    expect(fs.existsSync(path.join(repoDir, unlistedFile))).toBe(false);
+
+    const retryStdin = vi.mocked(agent.dispatchToAgent).mock.calls[1][0].stdin;
+    expect(retryStdin).toContain("<validation_repair>");
+    expect(retryStdin).toContain("not listed in plan.md");
+    expect(retryStdin).toContain("skip wrapper");
+    for (const file of declaredFiles) {
+      expect(retryStdin).toContain(file);
+    }
+
+    const defineTasksExit = await new DefineOrchestrator(
+      { featureId: p55FeatureId, backend: "agy", cwd: repoDir },
+      {
+        stage: DefineStage.PLAN_TO_TASKS,
+        featureId: p55FeatureId,
+        startedAt: new Date().toISOString(),
+        runId: "issue-363-plan-to-tasks",
+        backend: "agy",
+      },
+      new WorkflowRuntime(),
+    ).runLoop(undefined, { stopAfterOne: true });
+
+    expect(defineTasksExit).toBe(0);
+    const taskState = TaskStateSchema.parse(loadTaskState(p55FeatureDir));
+    const phase55 = taskState.phases.find((p) => p.id === "phase-55");
+    expect(phase55).toBeDefined();
+    expect(phase55?.testTargets).toEqual(declaredFiles);
+
+    const activated = activatePhaseTests(repoDir, "phase-55", declaredFiles);
+    expect(activated.activated).toBe(3);
+    for (const file of declaredFiles) {
+      const text = fs.readFileSync(path.join(repoDir, file), "utf-8");
+      expect(text).not.toContain(`${DESCRIBE_SKIP}(`);
+      expect(text).toContain('describe("FR-055"');
+    }
   });
 });
