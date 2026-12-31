@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.6.0-beta.31](https://github.com/gforge-esc/gwrk/compare/cli-v1.6.0-beta.30...cli-v1.6.0-beta.31) (2026-12-31)
+
+
+### Bug Fixes
+
+* harden branch cleanup auth, remote plan project fallback, trunk sync, async harvest gates, and single-host docs ([#382](https://github.com/gforge-esc/gwrk/issues/382)) ([9695d4b](https://github.com/gforge-esc/gwrk/commit/9695d4bbaaf16e58d96e4f3c26a3d91c1e0d3c53))
+
 ## [1.6.0-beta.30](https://github.com/gforge-esc/gwrk/compare/cli-v1.6.0-beta.29...cli-v1.6.0-beta.30) (2026-12-31)
 
 
