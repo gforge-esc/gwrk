@@ -103,13 +103,32 @@ describe("explicit Vitest result artifact", () => {
   },20000);
 
   it.each([
-    ['beforeAll(()=>{throw new Error("setup")});test("blocked",()=>expect(1).toBe(1));'],
     ['afterAll(()=>{throw new Error("cleanup")});test("passed",()=>expect(1).toBe(1));'],
     ['test("unhandled",async()=>{Promise.reject(new Error("unhandled"));await new Promise(r=>setTimeout(r,20));expect(1).toBe(1)});'],
   ])("keeps actual hook or unhandled runtime failures strict: %s", (body) => {
     const result = executeTestCommand(actualRunner(body), { cwd: root, timeout: 15000 }, baseline);
     expect(result.executionError, result.output).toBeTruthy(); expect(result.ran).toBe(false);
   }, 20000);
+
+  it("Issue #337: treats a beforeAll hook throw with skipped tests as a failed suite in baseline mode and rejects in strict mode", () => {
+    const command = actualRunner('beforeAll(()=>{throw new Error("setup")});test("blocked",()=>expect(1).toBe(1));');
+    const baselineResult = executeTestCommand(command, { cwd: root, timeout: 15000 }, baseline);
+    expect(baselineResult.executionError, baselineResult.output).toBeUndefined();
+    expect(baselineResult).toMatchObject({ testsRun: 0, passed: 0, failed: 0, failedSuites: 1, exitCode: 1, ran: false });
+    expect(baselineResult.failures?.[0]?.message).toContain("a hook failed");
+    expect(baselineResult.failures?.[0]?.message).toContain("blocked");
+
+    const strictResult = executeTestCommand(command, { cwd: root, timeout: 15000 }, format);
+    expect(strictResult.executionError).toBeTruthy();
+    expect(strictResult.ran).toBe(false);
+  }, 20000);
+
+  it("Issue #337: reports the specific invariant check in executionError when artifact counts mismatch", () => {
+    const bad = { ...report(), numPassedTests: 99 };
+    const command = fakeRunner(`if(target)fs.writeFileSync(target,${JSON.stringify(JSON.stringify(bad))});`);
+    const result = executeTestCommand(command, { cwd: root, timeout: 15000 }, baseline);
+    expect(result.executionError).toContain("numPassedTests mismatch");
+  });
   it("selects structured output only from an explicit producer profile", () => {
     expect(getTestResultFormat({toolchain:{test:"vitest"}})).toBe("vitest-json");
     for (const profile of [{}, {toolchain:{test:"jest" as const}}, {toolchain:{test:null}}, {toolchain:{test:"vitest" as const,testCommand:"opaque wrapper"}}]) expect(getTestResultFormat(profile)).toBeUndefined();

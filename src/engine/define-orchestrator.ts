@@ -21,6 +21,7 @@ import {
   extractPlanTestFiles,
   formatPhaseContractContext,
   formatTestGenerationRepairPrompt,
+  mergePhaseRowsIntoGapMatrix,
   validateTestGenerationIntents,
 } from "../domain/test-generation.js";
 import { isPolyglotTestFile } from "../domain/test-rules.js";
@@ -29,6 +30,7 @@ import {
   getLintCommand,
   getTestExtension,
 } from "../domain/toolchain.js";
+import type { JsonIntent } from "../plugins/manifest.js";
 import { WorkflowRuntime } from "../plugins/workflow-runtime.js";
 import type { AgentTaskRequest } from "../ports/agent-port.js";
 import { dryRun as dryRunFmt } from "../utils/format.js";
@@ -432,6 +434,10 @@ export class DefineOrchestrator extends EventEmitter {
       const prompt =
         input || `Generate tests for feature ${this.config.featureId}`;
       const matrixPath = `specs/${this.config.featureId}/gap-matrix.md`;
+      const matrixAbsPath = path.join(this.config.cwd, matrixPath);
+      const existingGapMatrix = fs.existsSync(matrixAbsPath)
+        ? fs.readFileSync(matrixAbsPath, "utf-8")
+        : undefined;
 
       let planTestFiles: string[] = [];
       let phaseContract = "";
@@ -468,7 +474,30 @@ export class DefineOrchestrator extends EventEmitter {
         ...(planTestFiles.length > 0
           ? { expectedTestFiles: planTestFiles }
           : {}),
+        ...(existingGapMatrix !== undefined ? { existingGapMatrix } : {}),
       };
+      const targetPhaseNum = this.config.targetPhase;
+      const transformIntents =
+        targetPhaseNum !== undefined && existingGapMatrix !== undefined
+          ? (intents: JsonIntent[]): JsonIntent[] =>
+              intents.map((intent) => {
+                if (
+                  intent.action !== "WRITE_FILE" ||
+                  intent.filePath !== matrixPath ||
+                  typeof intent.content !== "string"
+                ) {
+                  return intent;
+                }
+                const merged = mergePhaseRowsIntoGapMatrix(
+                  existingGapMatrix,
+                  intent.content,
+                  targetPhaseNum,
+                );
+                return merged !== null
+                  ? { ...intent, content: merged }
+                  : intent;
+              })
+          : undefined;
 
       const maxAttempts = 2;
       let attemptInput = effectiveInput;
@@ -493,6 +522,7 @@ export class DefineOrchestrator extends EventEmitter {
               quiet: this.config.quiet ?? true,
               tolerant: false,
               artifactMode: "intents",
+              ...(transformIntents ? { transformIntents } : {}),
               validateIntents: (intents) => {
                 rejectedFiles = intents
                   .map((intent) => intent.filePath)

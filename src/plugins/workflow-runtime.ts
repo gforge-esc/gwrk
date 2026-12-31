@@ -180,6 +180,7 @@ export function wouldShrinkExistingFile(
 interface WorkflowOptions {
   /** Intents are the sole artifact contract. Native/prose recovery is disabled. */
   artifactMode?: "intents";
+  transformIntents?: (intents: JsonIntent[]) => JsonIntent[];
   validateIntents?: (intents: readonly JsonIntent[]) => void;
   profile?: ProjectProfile;
   /** Assessment requires structured output without mutation intents. */
@@ -644,6 +645,10 @@ export class WorkflowRuntime {
 
     if (options.reportOnly && output.intents.length > 0) {
       throw new Error("Report-only workflow cannot execute mutation intents.");
+    }
+
+    if (options.transformIntents) {
+      output.intents = options.transformIntents(output.intents);
     }
 
     options.validateIntents?.(output.intents);

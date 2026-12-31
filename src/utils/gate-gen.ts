@@ -16,11 +16,13 @@ import {
   parseGapMatrixMarkdown,
   resolveGapMatrixRowTask,
 } from "../domain/gap-matrix.js";
+import { extractPlanTestFiles } from "../domain/test-generation.js";
 import {
   getColocatedTestCandidates,
   isPolyglotSourceFile,
   isPolyglotTestFile,
 } from "../domain/test-rules.js";
+import { getTestExtension } from "../domain/toolchain.js";
 import type { ProjectProfile } from "../domain/types.js";
 import { isHollowGate, isUnauthoredGate } from "./gate-quality.js";
 import type { Phase, Task } from "./state.js";
@@ -489,6 +491,21 @@ export function generateDeterministicGates(
   const rows = parseGapMatrix(gapMatrixPath);
   const gatesDir = path.join(featureDir, "gates");
 
+  const planPath = path.join(featureDir, "plan.md");
+  const featurePlanTestFiles = fs.existsSync(planPath)
+    ? extractPlanTestFiles(
+        fs.readFileSync(planPath, "utf-8"),
+        getTestExtension(profile),
+      )
+    : [];
+  const phaseRefs =
+    featurePlanTestFiles.length > 0
+      ? phases.map((phase) => ({
+          ...phase,
+          planTestFiles: featurePlanTestFiles,
+        }))
+      : phases;
+
   if (!fs.existsSync(gatesDir)) {
     fs.mkdirSync(gatesDir, { recursive: true });
   }
@@ -518,7 +535,7 @@ export function generateDeterministicGates(
       continue;
     }
 
-    const resolvedGate = resolveGapMatrixRowTask(row, phases);
+    const resolvedGate = resolveGapMatrixRowTask(row, phaseRefs);
     if (!resolvedGate || !validTaskIds.has(resolvedGate)) {
       if (row.gate && !validTaskIds.has(row.gate)) {
         invalidGateIds.add(row.gate);

@@ -358,8 +358,12 @@ function readVitestArtifact(
   const failures: TestFailure[] = [];
   const root = realpathSync(cwd);
   for (const file of report.testResults) {
-    if (names.has(file.name) || file.endTime < file.startTime)
-      throw new Error();
+    if (names.has(file.name)) {
+      throw new Error(`Duplicate Vitest test file entry: ${file.name}`);
+    }
+    if (file.endTime < file.startTime) {
+      throw new Error(`Inverted timestamps for Vitest test file: ${file.name}`);
+    }
     names.add(file.name);
     let assertionFailures = 0;
     const relative = path.relative(root, file.name);
@@ -386,25 +390,95 @@ function readVitestArtifact(
           file: relative,
           message: stripVTControlCharacters(file.message),
         });
-      } else if (file.message || assertionFailures === 0) throw new Error();
-    } else if (file.message || assertionFailures > 0) throw new Error();
+      } else if (
+        file.assertionResults.length > 0 &&
+        file.assertionResults.every((a) => a.status === "skipped")
+      ) {
+        failedSuites++;
+        const skippedNames = file.assertionResults
+          .map((a) => a.fullName)
+          .filter((name): name is string => Boolean(name))
+          .join(", ");
+        const hookReason = file.message.trim()
+          ? stripVTControlCharacters(file.message.trim())
+          : "";
+        const message = hookReason
+          ? skippedNames
+            ? `a hook failed: ${hookReason} (skipped tests: ${skippedNames})`
+            : `a hook failed: ${hookReason}`
+          : skippedNames
+            ? `a hook failed (skipped tests: ${skippedNames})`
+            : "a hook failed";
+        failures.push({
+          file: relative,
+          message,
+        });
+      } else if (file.message || assertionFailures === 0) {
+        throw new Error(
+          `Vitest artifact invariant failed for ${relative}: status is failed with assertionFailures=${assertionFailures}, skipped=${file.assertionResults.every((a) => a.status === "skipped")}, messageLength=${file.message.length}`,
+        );
+      }
+    } else if (file.message || assertionFailures > 0) {
+      throw new Error(
+        `Vitest artifact invariant failed for ${relative}: status is ${file.status} with assertionFailures=${assertionFailures}, messageLength=${file.message.length}`,
+      );
+    }
+  }
+  if (report.numPassedTests !== passed) {
+    throw new Error(
+      `Vitest numPassedTests mismatch: reported=${report.numPassedTests}, counted=${passed}`,
+    );
+  }
+  if (report.numFailedTests !== failed) {
+    throw new Error(
+      `Vitest numFailedTests mismatch: reported=${report.numFailedTests}, counted=${failed}`,
+    );
+  }
+  if (report.numPendingTests !== skipped) {
+    throw new Error(
+      `Vitest numPendingTests mismatch: reported=${report.numPendingTests}, counted=${skipped}`,
+    );
+  }
+  if (report.numTodoTests !== todo) {
+    throw new Error(
+      `Vitest numTodoTests mismatch: reported=${report.numTodoTests}, counted=${todo}`,
+    );
+  }
+  if (report.numTotalTests !== passed + failed + skipped + todo) {
+    throw new Error(
+      `Vitest numTotalTests mismatch: reported=${report.numTotalTests}, counted=${passed + failed + skipped + todo}`,
+    );
   }
   if (
-    report.numPassedTests !== passed ||
-    report.numFailedTests !== failed ||
-    report.numPendingTests !== skipped ||
-    report.numTodoTests !== todo ||
-    report.numTotalTests !== passed + failed + skipped + todo ||
     report.numTotalTestSuites !==
-      report.numPassedTestSuites +
-        report.numFailedTestSuites +
-        report.numPendingTestSuites ||
-    report.numTotalTestSuites < report.testResults.length ||
-    report.numFailedTestSuites < failedFiles ||
-    (failedFiles === 0 && report.numFailedTestSuites !== 0) ||
-    report.success === (failed > 0 || failedFiles > 0)
-  )
-    throw new Error();
+    report.numPassedTestSuites +
+      report.numFailedTestSuites +
+      report.numPendingTestSuites
+  ) {
+    throw new Error(
+      `Vitest suite total mismatch: total=${report.numTotalTestSuites}, sum=${report.numPassedTestSuites + report.numFailedTestSuites + report.numPendingTestSuites}`,
+    );
+  }
+  if (report.numTotalTestSuites < report.testResults.length) {
+    throw new Error(
+      `Vitest numTotalTestSuites (${report.numTotalTestSuites}) is less than testResults length (${report.testResults.length})`,
+    );
+  }
+  if (report.numFailedTestSuites < failedFiles) {
+    throw new Error(
+      `Vitest numFailedTestSuites (${report.numFailedTestSuites}) is less than failedFiles (${failedFiles})`,
+    );
+  }
+  if (failedFiles === 0 && report.numFailedTestSuites !== 0) {
+    throw new Error(
+      `Vitest reported ${report.numFailedTestSuites} failed suite(s) with 0 failed files`,
+    );
+  }
+  if (report.success === (failed > 0 || failedFiles > 0)) {
+    throw new Error(
+      `Vitest success flag (${report.success}) conflicts with failed=${failed}, failedFiles=${failedFiles}`,
+    );
+  }
   return {
     testsRun: passed + failed,
     passed,
@@ -875,14 +949,29 @@ function executeCapturedTestCommand(
         const completion = completionSchema.parse(
           readOwnedJson(artifact.completion),
         );
-        if (
-          completion.unhandledErrorCount !== 0 ||
-          completion.reason === "interrupted" ||
-          completion.moduleCount !== result.fileCount ||
-          completion.reason !== (result.success ? "passed" : "failed")
-        )
-          throw new Error();
-        if (exitCode !== (result.success ? 0 : 1)) throw new Error();
+        if (completion.unhandledErrorCount !== 0) {
+          throw new Error(
+            `Vitest reported ${completion.unhandledErrorCount} unhandled error(s)`,
+          );
+        }
+        if (completion.reason === "interrupted") {
+          throw new Error("Vitest completion reason is interrupted");
+        }
+        if (completion.moduleCount !== result.fileCount) {
+          throw new Error(
+            `Vitest moduleCount mismatch: completion=${completion.moduleCount}, report=${result.fileCount}`,
+          );
+        }
+        if (completion.reason !== (result.success ? "passed" : "failed")) {
+          throw new Error(
+            `Vitest completion reason (${completion.reason}) conflicts with report success (${result.success})`,
+          );
+        }
+        if (exitCode !== (result.success ? 0 : 1)) {
+          throw new Error(
+            `Vitest exitCode (${exitCode}) conflicts with report success (${result.success})`,
+          );
+        }
         if (
           result.failedSuites > 0 &&
           purpose?.purpose !== "initial-baseline"
@@ -904,8 +993,10 @@ function executeCapturedTestCommand(
             output,
           };
         }
-      } catch {
-        executionError = `Vitest result artifact is unavailable, inconsistent, or incomplete: ${describeEnd(end)}`;
+      } catch (err) {
+        const detail =
+          err instanceof Error && err.message.trim() ? `: ${err.message}` : "";
+        executionError = `Vitest result artifact is unavailable, inconsistent, or incomplete: ${describeEnd(end)}${detail}`;
       }
     }
     return {

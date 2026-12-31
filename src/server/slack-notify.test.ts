@@ -307,6 +307,93 @@ describe("US-003: Slack Event Bridge", () => {
     expect(receipt).toBeUndefined();
   });
 
+  it("Issue #339: redacts metadata-only project notifications on Socket Mode and skips raw webhooks", async () => {
+    const postMessage = vi.fn().mockResolvedValue({ ok: true, ts: "123.45" });
+    vi.mocked(getSlackApp).mockReturnValue({
+      client: {
+        chat: { postMessage },
+        auth: {
+          test: vi
+            .fn()
+            .mockResolvedValue({ ok: true, team_id: SYNTHETIC_WORKSPACE_ID }),
+        },
+      },
+    } as unknown as ReturnType<typeof getSlackApp>);
+    const fetch = vi.fn().mockResolvedValue({ ok: true });
+    vi.stubGlobal("fetch", fetch);
+
+    const registry = createSyntheticRegistry({
+      projects: [
+        {
+          ...SYNTHETIC_PROJECT_ALPHA,
+          projectId: "proj-private",
+          notificationPolicy: "metadata-only",
+        },
+      ],
+    });
+
+    await notifySlack(
+      {
+        text: "SENTINEL private error at src/secret-module.ts:42",
+        blocks: [
+          {
+            type: "section",
+            text: { type: "mrkdwn", text: "SENTINEL private error" },
+          },
+        ],
+      },
+      {
+        type: "phase_fail",
+        projectId: "proj-private",
+        feature: "002-private",
+        phase: "phase-01",
+        payload: { error: "SENTINEL private error" },
+        timestamp: new Date().toISOString(),
+      },
+      {
+        projectId: "proj-private",
+        registry,
+      },
+    );
+
+    expect(postMessage).toHaveBeenCalledTimes(1);
+    const sent = postMessage.mock.calls[0][0] as {
+      text?: string;
+      blocks?: unknown[];
+    };
+    expect(sent.text).toBe("Dispatch failed.");
+    expect(sent.blocks ?? []).toEqual([]);
+    expect(JSON.stringify(sent)).not.toContain("SENTINEL");
+    expect(fetch).not.toHaveBeenCalled();
+
+    // No Socket Mode client -> webhook fallback must still stay silent for enrolled projects.
+    vi.mocked(getSlackApp).mockReturnValue(null);
+    await notifySlack(
+      {
+        text: "SENTINEL webhook leak",
+        blocks: [
+          {
+            type: "section",
+            text: { type: "mrkdwn", text: "SENTINEL webhook leak" },
+          },
+        ],
+      },
+      {
+        type: "phase_fail",
+        projectId: "proj-private",
+        feature: "002-private",
+        phase: "phase-01",
+        payload: { error: "SENTINEL webhook leak" },
+        timestamp: new Date().toISOString(),
+      },
+      {
+        projectId: "proj-private",
+        registry,
+      },
+    );
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
   it("TR-013: skips opsOnly delivery when the enrolled project has no opsChannelId instead of posting to the feature channel", async () => {
     const postMessage = vi.fn().mockResolvedValue({ ok: true });
     vi.mocked(getSlackApp).mockReturnValue({
