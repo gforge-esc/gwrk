@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.6.0-beta.30](https://github.com/gforge-esc/gwrk/compare/cli-v1.6.0-beta.29...cli-v1.6.0-beta.30) (2026-12-31)
+
+
+### Bug Fixes
+
+* harden define tests, gate mapping, vitest hooks, and metadata-only ship notices ([#373](https://github.com/gforge-esc/gwrk/issues/373)) ([6d6cbb9](https://github.com/gforge-esc/gwrk/commit/6d6cbb9a02aeccc848d8fca6f2eca03864b8fb4e))
+
 ## [1.6.0-beta.29](https://github.com/gforge-esc/gwrk/compare/cli-v1.6.0-beta.28...cli-v1.6.0-beta.29) (2026-12-31)
 
 
