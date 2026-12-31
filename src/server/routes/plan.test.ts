@@ -13,8 +13,27 @@ import {
 import { devNull, tmpdir } from "node:os";
 import { join } from "node:path";
 import fastify from "fastify";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { repositoryGitEnv } from "../../adapters/git/process-env.js";
+
+const { syncTrunkForHarvestAsyncMock } = vi.hoisted(() => ({
+  syncTrunkForHarvestAsyncMock: vi.fn().mockResolvedValue({
+    status: "updated",
+    commit: "0123456789abcdef0123456789abcdef01234567",
+    syncedAt: "2026-12-31T19:00:00.000Z",
+  }),
+}));
+
+vi.mock("../../utils/git.js", async () => {
+  const actual =
+    await vi.importActual<typeof import("../../utils/git.js")>(
+      "../../utils/git.js",
+    );
+  return {
+    ...actual,
+    syncTrunkForHarvestAsync: syncTrunkForHarvestAsyncMock,
+  };
+});
 import { resolveProjectId } from "../../adapters/git/project-id.js";
 import { createSqliteProjectRegistryAdapter } from "../../adapters/sqlite/index.js";
 import { recordGateResult } from "../../db/gates.js";
@@ -351,7 +370,7 @@ describe("FR-005 / US-004 / TR-005: /api/plan/* read and sync routes", () => {
       expect(viewerSync.statusCode).toBe(403);
       expect(viewerSync.json().code).toBe("INSUFFICIENT_ROLE");
 
-      // Operator succeeds on POST /api/plan/sync
+      // Operator succeeds on POST /api/plan/sync and receives the synced commit
       const opSync = await server.inject({
         method: "POST",
         url: "/api/plan/sync",
@@ -359,7 +378,32 @@ describe("FR-005 / US-004 / TR-005: /api/plan/* read and sync routes", () => {
         payload: { project: "alpha" },
       });
       expect(opSync.statusCode).toBe(200);
-      expect(PlanSyncResponseSchema.parse(opSync.json()).ok).toBe(true);
+      const opSyncBody = PlanSyncResponseSchema.parse(opSync.json());
+      expect(opSyncBody.ok).toBe(true);
+      expect(opSyncBody.commit).toBe(
+        "0123456789abcdef0123456789abcdef01234567",
+      );
+      expect(syncTrunkForHarvestAsyncMock).toHaveBeenCalled();
+
+      // Trunk fetch failure is surfaced as 502 TRUNK_SYNC_FAILED (#378)
+      syncTrunkForHarvestAsyncMock.mockResolvedValueOnce({
+        status: "failed",
+        reason: "fetch_failed",
+        message: "fatal: Authentication failed",
+        commit: "2620080989d8948e5b778ce4bb398eb603f0ac86",
+      });
+      const failedSync = await server.inject({
+        method: "POST",
+        url: "/api/plan/sync",
+        headers: { "x-test-sub": "iss:operator" },
+        payload: { project: "alpha" },
+      });
+      expect(failedSync.statusCode).toBe(502);
+      expect(failedSync.json()).toMatchObject({
+        ok: false,
+        code: "TRUNK_SYNC_FAILED",
+        reason: "fetch_failed",
+      });
 
       // Dependency cycle returns 409 PLAN_CYCLE_DETECTED
       const store = new PlanStore(alphaId, db);

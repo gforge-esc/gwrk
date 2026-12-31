@@ -13,6 +13,17 @@ import { repositoryGitEnv } from "./process-env.js";
 
 const execute = promisify(execFile);
 const isSha = (value: string) => /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(value);
+const isGitHubHttpsDestination = (destination: string): boolean => {
+  try {
+    const parsed = new URL(destination);
+    return (
+      parsed.protocol === "https:" &&
+      parsed.hostname.toLowerCase() === "github.com"
+    );
+  } catch {
+    return false;
+  }
+};
 const failureStatus = (error: unknown) =>
   error && typeof error === "object" && "code" in error
     ? error.code
@@ -266,6 +277,17 @@ export function createGitHarvestAdapter(): VcsHarvestExtensions {
           destination,
         ]);
         await run(["config", "--local", "http.followRedirects", "false"]);
+        if (
+          isGitHubHttpsDestination(destination) &&
+          (env.GH_TOKEN || env.GITHUB_TOKEN)
+        ) {
+          await run([
+            "config",
+            "--local",
+            "credential.https://github.com.helper",
+            "!gh auth git-credential",
+          ]);
+        }
         if ((await verifyOriginDestination(cwd, env)) !== destination)
           throw new Error(
             "Isolated origin URL differs from the verified destination",

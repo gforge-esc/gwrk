@@ -349,4 +349,54 @@ describe.each([
     ).rejects.toThrow();
     expect(git(checkout, "rev-parse", "HEAD")).toBe(initial);
   });
+
+  it("configures gh credential helper only for github.com HTTPS remotes when a GitHub token is present (#376)", async () => {
+    const ghCheckout = join(root, "gh-checkout");
+    const logFile = join(root, "git-config.log");
+    git(root, "init", "--quiet", ghCheckout);
+    git(
+      ghCheckout,
+      "remote",
+      "add",
+      "origin",
+      "https://github.com/wisecodeai/daybook.git",
+    );
+    const realGit = execFileSync("which", ["git"], {
+      encoding: "utf8",
+      env: cleanEnv,
+    }).trim();
+    writeFileSync(
+      join(root, "git"),
+      [
+        "#!/bin/sh",
+        'printf "%s\\n" "$*" >> "$GWRK_TEST_GIT_LOG"',
+        'if [ "$3" = "ls-remote" ]; then',
+        '  echo "$GWRK_TEST_EXPECTED_SHA	refs/heads/feat/008-dashboards"',
+        "  exit 0",
+        "fi",
+        'if [ "$3" = "push" ]; then',
+        "  exit 0",
+        "fi",
+        'exec "$GWRK_TEST_REAL_GIT" "$@"',
+        "",
+      ].join("\n"),
+      { mode: 0o755 },
+    );
+    vi.stubEnv("PATH", `${root}:${process.env.PATH}`);
+    vi.stubEnv("GH_TOKEN", "synthetic-org-token");
+    vi.stubEnv("GWRK_TEST_REAL_GIT", realGit);
+    vi.stubEnv("GWRK_TEST_GIT_LOG", logFile);
+    vi.stubEnv("GWRK_TEST_EXPECTED_SHA", initial);
+
+    const res = await createAdapter().deleteRemoteBranchAtTip(
+      ghCheckout,
+      "feat/008-dashboards",
+      initial,
+    );
+    expect(res).toEqual({ deleted: true });
+    const logged = readFileSync(logFile, "utf8");
+    expect(logged).toContain(
+      "config --local credential.https://github.com.helper !gh auth git-credential",
+    );
+  });
 });

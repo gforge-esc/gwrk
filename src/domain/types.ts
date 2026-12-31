@@ -233,6 +233,7 @@ export interface HarvestRecord {
   mergedBy: string;
   status: "merged" | "closed";
   headBranch?: string;
+  headSha?: string;
 }
 
 export interface CompressionSummary {

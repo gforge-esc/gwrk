@@ -46,6 +46,7 @@ import { loadConfig } from "../utils/config.js";
 import {
   commitFiles,
   deleteRemoteBranch,
+  deleteRemoteBranchAtTipSync,
   detectDefaultBranch,
 } from "../utils/git.js";
 import { loadManifests } from "../utils/manifest.js";
@@ -632,13 +633,24 @@ export async function harvestFeature(
 
   // 5. Branch Cleanup (FR-H08)
   if (status === "merged" && record.headBranch) {
-    try {
-      await cleanupBranch(record.headBranch, projectPath, env);
-    } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : String(err);
+    if (!record.headSha) {
       warnCli(
-        `Failed to cleanup branch ${record.headBranch} (non-fatal): ${msg}`,
+        `Skipping remote branch cleanup for ${record.headBranch}: missing merged head SHA`,
       );
+    } else {
+      try {
+        await cleanupBranch(
+          record.headBranch,
+          projectPath,
+          env,
+          record.headSha,
+        );
+      } catch (err: unknown) {
+        const msg = err instanceof Error ? err.message : String(err);
+        warnCli(
+          `Failed to cleanup branch ${record.headBranch} (non-fatal): ${msg}`,
+        );
+      }
     }
   }
 
@@ -664,13 +676,25 @@ export async function notifyDoneDone(
 
 /**
  * Deletes the merged branch from origin.
+ * When expectedHeadSha is provided, only deletes if origin still points at that commit.
  * (FR-H08)
  */
 export async function cleanupBranch(
   branchName: string,
   projectPath: string,
   env?: NodeJS.ProcessEnv,
+  expectedHeadSha?: string,
 ): Promise<void> {
+  if (expectedHeadSha) {
+    deleteRemoteBranchAtTipSync(
+      projectPath,
+      branchName,
+      expectedHeadSha,
+      "origin",
+      env,
+    );
+    return;
+  }
   if (env) {
     deleteRemoteBranch(projectPath, branchName, undefined, env);
   } else {

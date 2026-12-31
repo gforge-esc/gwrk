@@ -34,7 +34,9 @@ import {
 } from "../domain/project-registry.js";
 import { PlanStore } from "../engine/plan-store.js";
 import type { ProjectRegistryPort } from "../ports/store-port.js";
+import { readShortTrunkSha } from "../server/plan-sync.js";
 import type { ProjectReadinessReport } from "../server/types.js";
+import { getLastSuccessfulFetchAt } from "../utils/git.js";
 import { createOutput, resolveFormat } from "../utils/output.js";
 import { CommandError, withSignal } from "../utils/signal.js";
 
@@ -305,6 +307,12 @@ export function evaluateEnrolledProjectReadiness(
     trunkBranch: project.trunkBranch,
     checkoutPath,
     checkoutReady,
+    checkoutCommit: verifiedCheckout
+      ? (readShortTrunkSha(verifiedCheckout) ?? null)
+      : null,
+    lastFetchAt: verifiedCheckout
+      ? getLastSuccessfulFetchAt(verifiedCheckout)
+      : null,
     runnerAllowed,
     slackBound,
     status,

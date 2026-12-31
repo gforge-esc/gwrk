@@ -2,9 +2,10 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { execFileSync } from "node:child_process";
+import { execFile } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { promisify } from "node:util";
 import type Database from "better-sqlite3";
 import {
   finishRun,
@@ -26,7 +27,7 @@ import { reconcileGates } from "../../engine/reconcile-gates.js";
 import { resolveRoleMultipliers } from "../../engine/roles.js";
 import type { HarvestExecutionPort } from "../../ports/operations-port.js";
 import { loadConfig } from "../../utils/config.js";
-import { syncTrunkForHarvest } from "../../utils/git.js";
+import { syncTrunkForHarvestAsync } from "../../utils/git.js";
 import { loadManifests } from "../../utils/manifest.js";
 import { parsePlan } from "../../utils/parser.js";
 import { loadTaskState, saveTaskState } from "../../utils/state.js";
@@ -36,9 +37,11 @@ import { createSqliteRunStoreAdapter } from "../sqlite/index.js";
 
 export interface HarvestExecutionAdapterOptions {
   db?: Database.Database;
-  gitEnv?: () => NodeJS.ProcessEnv;
+  gitEnv?: (repoPath?: string) => NodeJS.ProcessEnv;
   onCompressionReport?: (report: CompressionReport) => void;
 }
+
+const execFileAsync = promisify(execFile);
 
 function normalizePhaseId(phaseId: string): string {
   return phaseId.replace(
@@ -54,20 +57,19 @@ interface TasksJsonShape {
   }>;
 }
 
-function discoverCommitScopedPhases(
+async function discoverCommitScopedPhases(
   checkoutDir: string,
   featureId: string,
   allPhases: readonly string[],
   env: NodeJS.ProcessEnv,
-): string[] | null {
+): Promise<string[] | null> {
   try {
-    execFileSync(
+    await execFileAsync(
       "git",
       ["-C", checkoutDir, "rev-parse", "--verify", "--quiet", "HEAD^1"],
       {
         env,
         encoding: "utf8",
-        stdio: ["ignore", "pipe", "ignore"],
         timeout: 5_000,
       },
     );
@@ -81,28 +83,29 @@ function discoverCommitScopedPhases(
   const runsRelPath = `specs/${featureId}/.gwrk/runs`;
 
   try {
-    const changed = execFileSync(
-      "git",
-      [
-        "-C",
-        checkoutDir,
-        "diff-tree",
-        "--no-commit-id",
-        "--name-only",
-        "-r",
-        "--diff-filter=AM",
-        "HEAD^1",
-        "HEAD",
-        "--",
-        runsRelPath,
-      ],
-      {
-        env,
-        encoding: "utf8",
-        stdio: ["ignore", "pipe", "ignore"],
-        timeout: 10_000,
-      },
-    );
+    const changed = (
+      await execFileAsync(
+        "git",
+        [
+          "-C",
+          checkoutDir,
+          "diff-tree",
+          "--no-commit-id",
+          "--name-only",
+          "-r",
+          "--diff-filter=AM",
+          "HEAD^1",
+          "HEAD",
+          "--",
+          runsRelPath,
+        ],
+        {
+          env,
+          encoding: "utf8",
+          timeout: 10_000,
+        },
+      )
+    ).stdout;
     for (const line of changed.split(/\r?\n/)) {
       const rel = line.trim();
       if (!rel || !rel.endsWith(".json")) continue;
@@ -144,17 +147,18 @@ function discoverCommitScopedPhases(
         ) as TasksJsonShape;
         const prevStatusByPhaseTask = new Map<string, string>();
         try {
-          const prevRaw = execFileSync(
-            "git",
-            ["-C", checkoutDir, "show", `HEAD^1:${tasksRelPath}`],
-            {
-              env,
-              encoding: "utf8",
-              stdio: ["ignore", "pipe", "ignore"],
-              maxBuffer: 20 * 1024 * 1024,
-              timeout: 10_000,
-            },
-          );
+          const prevRaw = (
+            await execFileAsync(
+              "git",
+              ["-C", checkoutDir, "show", `HEAD^1:${tasksRelPath}`],
+              {
+                env,
+                encoding: "utf8",
+                maxBuffer: 20 * 1024 * 1024,
+                timeout: 10_000,
+              },
+            )
+          ).stdout;
           const prevState = JSON.parse(prevRaw) as TasksJsonShape;
           for (const phase of prevState.phases ?? []) {
             if (typeof phase.id !== "string") continue;
@@ -203,7 +207,7 @@ export function createHarvestExecutionAdapter(
 ): HarvestExecutionPort {
   const { db, gitEnv, onCompressionReport } = options;
   const resolveEnv = (checkoutDir: string): NodeJS.ProcessEnv =>
-    gitEnv ? gitEnv() : repositoryGitEnv(checkoutDir);
+    gitEnv ? gitEnv(checkoutDir) : repositoryGitEnv(checkoutDir);
 
   return {
     async discoverPhasesAtCheckout(checkoutDir, featureId) {
@@ -231,7 +235,7 @@ export function createHarvestExecutionAdapter(
       if (allPhases.length <= 1) {
         return allPhases;
       }
-      const scoped = discoverCommitScopedPhases(
+      const scoped = await discoverCommitScopedPhases(
         checkoutDir,
         featureId,
         allPhases,
@@ -539,8 +543,12 @@ export function createHarvestExecutionAdapter(
       }
     },
 
-    syncPlanFromTrunk({ projectRoot, projectId, trunkBranch }) {
-      syncTrunkForHarvest(projectRoot, trunkBranch, resolveEnv(projectRoot));
+    async syncPlanFromTrunk({ projectRoot, projectId, trunkBranch }) {
+      await syncTrunkForHarvestAsync(
+        projectRoot,
+        trunkBranch,
+        resolveEnv(projectRoot),
+      );
       const specsDir = scopedSpecsDirectory(projectRoot);
       if (!specsDir) return;
       new PlanStore(projectId, db).initFromSpecs(specsDir);

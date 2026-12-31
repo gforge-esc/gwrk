@@ -630,8 +630,17 @@ function printOperationalReadiness(
     `    ${DIM}Status:   ${RESET}${readiness.status} (${readiness.readyCount}/${readiness.totalCount} ready)`,
   );
   for (const project of readiness.projects) {
+    const syncDetails: string[] = [];
+    if (project.checkoutCommit) {
+      syncDetails.push(`commit: ${project.checkoutCommit}`);
+    }
+    if (project.lastFetchAt) {
+      syncDetails.push(`fetch: ${project.lastFetchAt}`);
+    }
+    const syncSuffix =
+      syncDetails.length > 0 ? ` | ${syncDetails.join(", ")}` : "";
     logCliOutput(
-      `    ${DIM}${project.slug.padEnd(16)}${RESET} | ${project.status}${project.reason ? ` (${project.reason})` : ""}`,
+      `    ${DIM}${project.slug.padEnd(16)}${RESET} | ${project.status}${project.reason ? ` (${project.reason})` : ""}${syncSuffix}`,
     );
   }
 

@@ -307,6 +307,7 @@ export type PlanSyncRequest = z.infer<typeof PlanSyncRequestSchema>;
 export const PlanSyncResponseSchema = z.object({
   ok: z.literal(true),
   projectId: z.string().min(1),
+  commit: z.string().min(1).optional(),
   sync: PlanSyncCountsSchema,
 });
 export type PlanSyncResponse = z.infer<typeof PlanSyncResponseSchema>;

@@ -67,6 +67,7 @@ export interface DurableHarvestWatcherOptions {
 export interface HarvestPullRequest {
   number: number;
   headRefName: string;
+  headRefOid?: string;
   mergedAt: string | null;
   closedAt: string | null;
   state: string;
@@ -119,7 +120,7 @@ export class HarvestWatcher {
     private slackApp: App | null,
     private projectRoot: string = process.cwd(),
     private ledger?: DispatchLedgerScope,
-    private gitEnv?: () => NodeJS.ProcessEnv,
+    private gitEnv?: (repoPath?: string) => NodeJS.ProcessEnv,
     private readonly options: HarvestWatcherOptions = {},
   ) {
     const durableOptions = this.options;
@@ -278,12 +279,12 @@ export class HarvestWatcher {
       "--limit",
       "40",
       "--json",
-      "number,headRefName,mergedAt,mergeCommit,url,state,closedAt",
+      "number,headRefName,headRefOid,mergedAt,mergeCommit,url,state,closedAt",
     ];
 
     const result = await execCommand("gh", args, undefined, {
       cwd: target.projectRoot,
-      env: this.gitEnv?.(),
+      env: this.gitEnv?.(target.projectRoot),
       timeoutMs: GH_POLL_TIMEOUT_MS,
     });
 
@@ -434,10 +435,13 @@ export class HarvestWatcher {
             mergedBy: "HarvestWatcher",
             status: prStatus,
             headBranch: headRef,
+            ...(typeof pr.headRefOid === "string" && pr.headRefOid.length > 0
+              ? { headSha: pr.headRefOid }
+              : {}),
           };
 
           try {
-            const env = this.gitEnv?.();
+            const env = this.gitEnv?.(target.projectRoot);
             syncTrunk(target.projectRoot, target.baseBranch, env);
             await harvest(
               target.projectRoot,
