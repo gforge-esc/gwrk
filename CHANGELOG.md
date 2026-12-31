@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.6.0-beta.29](https://github.com/gforge-esc/gwrk/compare/cli-v1.6.0-beta.28...cli-v1.6.0-beta.29) (2026-12-31)
+
+
+### Bug Fixes
+
+* ground define tests phase targets, clarify skip contract, and add bounded repair retry ([#367](https://github.com/gforge-esc/gwrk/issues/367)) ([7932814](https://github.com/gforge-esc/gwrk/commit/7932814d8305cc90ece7b162de55aa1e3e903649))
+
 ## [1.6.0-beta.28](https://github.com/gforge-esc/gwrk/compare/cli-v1.6.0-beta.27...cli-v1.6.0-beta.28) (2026-12-30)
 
 
