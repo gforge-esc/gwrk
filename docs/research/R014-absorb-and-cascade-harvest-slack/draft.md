@@ -91,36 +91,36 @@ Replace per-phase review prompts with one feature-level report in the pull reque
 
 ## Tenant isolation and hosted server architecture
 
-Personal `gwrk` moved out of the client `skills-connection` VPC (`vpc-06c9b4c1a78f54f66`) into dedicated `gwrk-vpc` (`i-0dd947edd9281683f`, `t3a.small`). GitHub authentication uses fail-closed per-org tokens under `/etc/gwrk/secrets/github-orgs/<org>` via `GitCredentialPort`. Those files cover `gforge-esc` and `dgonzo` and `wisecodeai`. Ambient `GH_TOKEN` and `GITHUB_TOKEN` are stripped from `worktree.setup` and tests and agent CLIs.
+`gwrk.gforge.ai` moved out of the client `skills-connection` VPC (`vpc-06c9b4c1a78f54f66`) into dedicated `gwrk-vpc` (`i-0dd947edd9281683f` `t3a.small` `us-east-2`). It runs as a single-operator hosted server for `gforge-esc` and `dgonzo` and `wisecodeai/daybook`. GitHub tokens live in fail-closed per-org files under `/etc/gwrk/secrets/github-orgs/<org>` via `GitCredentialPort`. Ambient `GH_TOKEN` and `GITHUB_TOKEN` are stripped from `worktree.setup` and tests and agent CLIs. Private repos use `metadata-only` Slack notices. Heavy Daybook `gwrk ship` runs stay on the work laptop. EC2 runs harvest and plan tracking and Slack.
 
 | Org token file | GitHub owner | Scope |
 |---|---|---|
 | `/etc/gwrk/secrets/github-orgs/gforge-esc` | `gforge-esc` | `gwrk` and org repos |
 | `/etc/gwrk/secrets/github-orgs/dgonzo` | `dgonzo` | Personal repos |
-| `/etc/gwrk/secrets/github-orgs/wisecodeai` | `wisecodeai` | WiseCode `daybook` repos (only on authorized hosts) |
+| `/etc/gwrk/secrets/github-orgs/wisecodeai` | `wisecodeai` | WiseCode `daybook` repo |
 
-| Environment | Cloud boundary | Allowed repositories | Credentials |
+| Surface | Host | Allowed repositories | Role and credentials |
 |---|---|---|---|
-| Personal (`gwrk`) | Dedicated `gwrk-vpc` (`i-0dd947edd9281683f`, `t3a.small`, `us-east-2`) | `gwrk` and personal projects | `github-orgs/gforge-esc` and `github-orgs/dgonzo` |
-| WiseCode (`daybook`) | Authorized host sized for Bun `1.4.5` and 8,000+ tests | `wisecodeai/daybook` | `github-orgs/wisecodeai` |
+| Hosted server (`gwrk.gforge.ai`) | Dedicated `gwrk-vpc` (`i-0dd947edd9281683f` `t3a.small` `us-east-2`) | `gforge-esc/gwrk` and `dgonzo/*` and `wisecodeai/daybook` | Harvest and plan tracking and Slack via `github-orgs/{gforge-esc,dgonzo,wisecodeai}` |
+| Work laptop | Local macOS | `wisecodeai/daybook` | Heavy local `gwrk ship` runs phoning home to `gwrk.gforge.ai` |
 
 The AWS Lambda port stays tabled because long ship runs, SQLite, and Socket Mode conflict with Lambda.
 
 ## Next steps to build off `cli-v1.6.0-beta.18`
 
-Move `gwrk` out of the client `skills-connection` VPC first while keeping personal AWS and WiseCode completely separate.
+Move `gwrk` out of the client `skills-connection` VPC first. Serve personal and WiseCode repos from one single-operator host with per-org GitHub tokens.
 
 | Step | Work item | Scope | Dependency |
 |---|---|---|---|
 | 0 | Migrate personal `gwrk` out of `skills-connection` | Create dedicated `gwrk-vpc` (USD 0/mo), migrate `/var/lib/gwrk` volume and `gwrk.gforge.ai` DNS, merge [PR #313](https://github.com/gforge-esc/gwrk/pull/313) and terminate `i-0e1e1453967c7c1c8` | None |
 | 1 | `054-feature-implementation-report` | Upgrade `buildPrBody` and Slack `reviewReady` with findings, ADR status, commits, time and GitHub iOS deep links | None (spec drafted) |
 | 2 | `055-uninterrupted-ship-harvest-delivery` | Run all phases stopping only on token budget, quota or error and split harvest Shipping from Delivery | Step 1 |
-| 3 | WiseCode sandbox runner for `daybook` | Deploy a separate `gwrk server` inside a WiseCode sandbox with Bun 1.4.5 and WiseCode-only credentials | [PR #313](https://github.com/gforge-esc/gwrk/pull/313) (`beta.19`) |
+| 3 | Enroll `daybook` on `gwrk.gforge.ai` | Enroll `wisecodeai/daybook` on the single-operator host with `github-orgs/wisecodeai` and `metadata-only` Slack policy | [PR #313](https://github.com/gforge-esc/gwrk/pull/313) (`beta.19`) |
 | 4 | `056-mobile-interaction-surface` | Pick Slack 100% vs Slack plus `gwrk` MCP after using Steps 1 and 2 on iOS and add deep-linked spec cards plus `gwrk inbox` | Steps 1 and 2 |
 
 ### Immediate actions
 
 1. Create `gwrk-vpc` in `gforge-dev` (`us-east-2`), migrate `gwrk-pilot-051` out of `skills-connection` and terminate `i-0e1e1453967c7c1c8`.
 2. Merge [PR #313](https://github.com/gforge-esc/gwrk/pull/313) (`fix(dispatch): load worktree.setup from target project config`) and [PR #311](https://github.com/gforge-esc/gwrk/pull/311) (`R014`).
-3. Close or re-scope [Issue #312](https://github.com/gforge-esc/gwrk/issues/312) so `daybook` moves to a dedicated WiseCode sandbox track.
+3. Keep [Issue #312](https://github.com/gforge-esc/gwrk/issues/312) scoped to the Slack phone-ship proof on `gwrk.gforge.ai`.
 4. Move [specs/054-feature-implementation-report/spec.md](../../../specs/054-feature-implementation-report/spec.md) into `plan.md` and tasks. Then draft `055`.
