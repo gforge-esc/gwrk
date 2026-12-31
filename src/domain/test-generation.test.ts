@@ -12,6 +12,7 @@ import {
   extractPlanTestFiles,
   formatPhaseContractContext,
   formatTestGenerationRepairPrompt,
+  mergePhaseRowsIntoGapMatrix,
   validateTestGenerationIntents,
 } from "./test-generation.js";
 
@@ -835,5 +836,90 @@ describe("Issue #363: plan test target extraction, phase contract grounding, and
     expect(prompt).toContain("1. Error one");
     expect(prompt).toContain("2. Error two");
     expect(prompt).toContain("packages/core/src/readings/role-rates.test.ts");
+  });
+});
+
+describe("Issue #370: preserves existing gap-matrix.md phases on single-phase runs", () => {
+  const existingMatrix = [
+    "# Gap Matrix",
+    "",
+    "## Shared Requirements",
+    "",
+    "| AC | Acceptance Criterion | Test Type | Test File | Test Exists | Gate | Phase |",
+    "|---|---|---|---|---|---|---|",
+    "| FR-001 | Calendar load | unit | src/cal.test.ts | yes | T001 | phase-01 |",
+    "| FR-002 | Range filter | unit | src/range.test.ts | yes | T002 | phase-02 |",
+    "| FR-017 | Old phase 17 row | unit | src/old17.test.ts | yes | | phase-17 |",
+    "",
+    "## Notes",
+    "Keep this section verbatim.",
+  ].join("\n");
+
+  it("mergePhaseRowsIntoGapMatrix merges a pure single-phase delta and replaces prior rows for targetPhase", () => {
+    const incomingDelta = [
+      "| AC | Acceptance Criterion | Test Type | Test File | Test Exists | Gate | Phase |",
+      "|---|---|---|---|---|---|---|",
+      "| FR-017B | New phase 17 row | unit | src/new17.test.ts | yes | | phase-17 |",
+    ].join("\n");
+
+    const merged = mergePhaseRowsIntoGapMatrix(
+      existingMatrix,
+      incomingDelta,
+      17,
+    );
+    expect(merged).not.toBeNull();
+    expect(merged).toContain("## Shared Requirements");
+    expect(merged).toContain("FR-001");
+    expect(merged).toContain("FR-002");
+    expect(merged).not.toContain("Old phase 17 row");
+    expect(merged).toContain("FR-017B");
+    expect(merged).toContain("Keep this section verbatim.");
+  });
+
+  it("mergePhaseRowsIntoGapMatrix returns null for partial truncation and validation rejects dropped phases", () => {
+    const truncated = [
+      "| AC | Acceptance Criterion | Test Type | Test File | Test Exists | Gate | Phase |",
+      "|---|---|---|---|---|---|---|",
+      "| FR-001 | Calendar load | unit | src/cal.test.ts | yes | T001 | phase-01 |",
+      "| FR-017 | Phase 17 row | unit | src/new17.test.ts | yes | | phase-17 |",
+    ].join("\n");
+
+    expect(
+      mergePhaseRowsIntoGapMatrix(existingMatrix, truncated, 17),
+    ).toBeNull();
+
+    expect(() =>
+      validateTestGenerationIntents(
+        [
+          {
+            action: "WRITE_FILE",
+            filePath: "src/new17.test.ts",
+            content:
+              '/** @phase 17 */\nimport { describe, it, expect } from "vitest";\ndescribe.skip("FR-017", () => { it("ok", () => expect(1).toBe(2)); });\n',
+          },
+          {
+            action: "WRITE_FILE",
+            filePath: MATRIX_PATH,
+            content: truncated,
+          },
+        ],
+        FEATURE_ID,
+        ".test.ts",
+        {
+          targetPhase: 17,
+          requirePhaseContracts: true,
+          existingGapMatrix: existingMatrix,
+        },
+      ),
+    ).toThrow(/dropped existing phase\(s\).*phase-02/);
+  });
+
+  it("formatPhaseContractContext mentions gap matrix preservation for single-phase runs", () => {
+    const ctx = formatPhaseContractContext({
+      featureId: "018-calendar-range",
+      phaseNumber: 17,
+    });
+    expect(ctx).toContain("Gap matrix preservation:");
+    expect(ctx).toContain("specs/018-calendar-range/gap-matrix.md");
   });
 });

@@ -133,6 +133,26 @@ export function validateProjectEnrollment(
   return { ok: false, error: `${field}: ${issue.message}` };
 }
 
+const METADATA_ONLY_LABELS: Record<string, string> = {
+  harvest_completed: "Harvest completed.",
+  harvest_gate_failed: "Harvest gate verification failed.",
+  dispatch_completed: "Dispatch completed.",
+  dispatch_failed: "Dispatch failed.",
+  dispatch_started: "Dispatch started.",
+  phase_fail: "Dispatch failed.",
+  review_ready: "Dispatch completed.",
+  spec_ready: "Spec ready for review.",
+  define_spec_ready: "Spec ready for review.",
+  plan_ready: "Plan ready for review.",
+  define_plan_ready: "Plan ready for review.",
+};
+
+const METADATA_ONLY_LABEL_VALUES = new Set(Object.values(METADATA_ONLY_LABELS));
+
+export function isMetadataOnlyLabel(text: string): boolean {
+  return METADATA_ONLY_LABEL_VALUES.has(text);
+}
+
 /** Private notifications use fixed event labels rather than generated content. */
 export function applyNotificationPolicy(
   policy: EnrolledProject["notificationPolicy"],
@@ -140,16 +160,9 @@ export function applyNotificationPolicy(
   message: { text: string; blocks?: unknown[]; opsOnly?: boolean },
 ): { text: string; blocks?: unknown[]; opsOnly?: boolean } {
   if (policy !== "metadata-only") return message;
-  const labels: Record<string, string> = {
-    harvest_completed: "Harvest completed.",
-    harvest_gate_failed: "Harvest gate verification failed.",
-    dispatch_completed: "Dispatch completed.",
-    dispatch_failed: "Dispatch failed.",
-    dispatch_started: "Dispatch started.",
-  };
   return {
-    text: Object.hasOwn(labels, eventType)
-      ? labels[eventType]
+    text: Object.hasOwn(METADATA_ONLY_LABELS, eventType)
+      ? METADATA_ONLY_LABELS[eventType]
       : "Project operation status updated.",
     ...(message.opsOnly ? { opsOnly: true } : {}),
   };

@@ -46,6 +46,8 @@ export interface TestGenerationValidationContext {
   targetPhase?: number;
   /** Declared test file paths extracted from plan.md for the active phase. */
   expectedTestFiles?: readonly string[];
+  /** Existing feature gap-matrix.md content used to reject dropped non-target phases. */
+  existingGapMatrix?: string;
 }
 
 export const GAP_MATRIX_COLUMNS = [
@@ -240,6 +242,9 @@ export function formatPhaseContractContext(options: {
         "Skip wrapper requirement: Phase 1 tests run active (unskipped) so they fail before implementation.",
       );
     }
+    lines.push(
+      `Gap matrix preservation: keep all existing phases in specs/${featureId}/gap-matrix.md. For large matrices, emit only Phase ${phaseNumber} rows in a canonical gap-matrix table and the runner will merge them into the existing file without dropping other phases.`,
+    );
   }
 
   if (planTestFiles.length > 0) {
@@ -265,6 +270,153 @@ export function formatPhaseContractContext(options: {
 
   lines.push("</phase_contract>");
   return lines.join("\n");
+}
+
+interface ParsedGapMatrixTable {
+  headerIdx: number;
+  endIdx: number;
+  headers: string[];
+  acIndex: number;
+  phaseIndex: number;
+  rows: Array<{
+    lineIdx: number;
+    rawLine: string;
+    cells: string[];
+    ac: string;
+    phaseNum: number | null;
+  }>;
+}
+
+function parseCanonicalGapMatrixTables(
+  markdown: string,
+): ParsedGapMatrixTable[] {
+  const lines = markdown.split(/\r?\n/);
+  const tables: ParsedGapMatrixTable[] = [];
+  let i = 0;
+
+  while (i < lines.length) {
+    const line = lines[i]?.trim() ?? "";
+    if (!line.startsWith("|")) {
+      i++;
+      continue;
+    }
+    const headers = splitMarkdownRow(line).map((h) => h.toLowerCase());
+    if (
+      GAP_MATRIX_COLUMNS.some((col) => !headers.includes(col.toLowerCase()))
+    ) {
+      i++;
+      continue;
+    }
+    const acIndex = headers.indexOf("ac");
+    const phaseIndex = headers.indexOf("phase");
+    const headerIdx = i;
+    const rows: ParsedGapMatrixTable["rows"] = [];
+    let j = i + 1;
+    while (j < lines.length) {
+      const rowLine = lines[j] ?? "";
+      if (!rowLine.trim().startsWith("|")) break;
+      const cells = splitMarkdownRow(rowLine);
+      if (!isSeparatorRow(cells)) {
+        const ac = cells[acIndex] ?? "";
+        const phaseNum =
+          phaseIndex >= 0 ? parsePhaseNumber(cells[phaseIndex] ?? "") : null;
+        rows.push({ lineIdx: j, rawLine: rowLine, cells, ac, phaseNum });
+      }
+      j++;
+    }
+    tables.push({
+      headerIdx,
+      endIdx: j,
+      headers,
+      acIndex,
+      phaseIndex,
+      rows,
+    });
+    i = j;
+  }
+
+  return tables;
+}
+
+function formatMatrixRowForHeaders(
+  rowCells: readonly string[],
+  sourceHeaders: readonly string[],
+  targetHeaders: readonly string[],
+): string {
+  const byHeader = new Map<string, string>();
+  sourceHeaders.forEach((header, idx) => {
+    byHeader.set(header, rowCells[idx] ?? "");
+  });
+  const mapped = targetHeaders.map((header) => byHeader.get(header) ?? "");
+  return `| ${mapped.join(" | ")} |`;
+}
+
+/**
+ * Merge a pure single-phase gap-matrix delta into an existing multi-phase
+ * gap-matrix.md without dropping any non-target phases or sections.
+ * Returns null when the incoming matrix already spans multiple phases or
+ * contains no target-phase rows, leaving truncation checks to reject it.
+ */
+export function mergePhaseRowsIntoGapMatrix(
+  existingMatrix: string,
+  incomingMatrix: string,
+  targetPhase: number,
+): string | null {
+  const existingTables = parseCanonicalGapMatrixTables(existingMatrix);
+  const incomingTables = parseCanonicalGapMatrixTables(incomingMatrix);
+  if (existingTables.length === 0 || incomingTables.length === 0) {
+    return null;
+  }
+
+  const targetTable = existingTables[existingTables.length - 1];
+  if (targetTable.phaseIndex < 0) {
+    return null;
+  }
+
+  const incomingEntries = incomingTables.flatMap((table) =>
+    table.rows.map((row) => ({ table, row })),
+  );
+  if (incomingEntries.length === 0) {
+    return null;
+  }
+  if (incomingEntries.some(({ row }) => row.phaseNum !== targetPhase)) {
+    return null;
+  }
+
+  const lines = existingMatrix.split(/\r?\n/);
+  const removeIndices = new Set<number>();
+  for (const table of existingTables) {
+    for (const row of table.rows) {
+      if (row.phaseNum === targetPhase) {
+        removeIndices.add(row.lineIdx);
+      }
+    }
+  }
+
+  const formattedNewRows = incomingEntries.map(({ table, row }) =>
+    table.headers.length === targetTable.headers.length &&
+    table.headers.every((h, idx) => h === targetTable.headers[idx])
+      ? row.rawLine
+      : formatMatrixRowForHeaders(
+          row.cells,
+          table.headers,
+          targetTable.headers,
+        ),
+  );
+
+  const output: string[] = [];
+  for (let idx = 0; idx < lines.length; idx++) {
+    if (idx === targetTable.endIdx) {
+      output.push(...formattedNewRows);
+    }
+    if (!removeIndices.has(idx)) {
+      output.push(lines[idx]);
+    }
+  }
+  if (targetTable.endIdx >= lines.length) {
+    output.push(...formattedNewRows);
+  }
+  return output.join("\n");
 }
 
 /**
@@ -442,6 +594,65 @@ export function validateTestGenerationIntents(
           assigned.add(phaseNum);
         }
       }
+    }
+  }
+
+  if (context?.targetPhase !== undefined && context.existingGapMatrix) {
+    const existingTables = parseCanonicalGapMatrixTables(
+      context.existingGapMatrix,
+    );
+    const incomingTables = parseCanonicalGapMatrixTables(matrixContent);
+    const existingNonTargetRows = new Set<string>();
+    const existingNonTargetPhases = new Set<number>();
+    for (const table of existingTables) {
+      for (const row of table.rows) {
+        if (
+          row.phaseNum !== null &&
+          !Number.isNaN(row.phaseNum) &&
+          row.phaseNum !== context.targetPhase
+        ) {
+          existingNonTargetPhases.add(row.phaseNum);
+          if (row.ac.trim()) {
+            existingNonTargetRows.add(`${row.phaseNum}::${row.ac.trim()}`);
+          }
+        }
+      }
+    }
+
+    const incomingNonTargetRows = new Set<string>();
+    const incomingNonTargetPhases = new Set<number>();
+    for (const table of incomingTables) {
+      for (const row of table.rows) {
+        if (
+          row.phaseNum !== null &&
+          !Number.isNaN(row.phaseNum) &&
+          row.phaseNum !== context.targetPhase
+        ) {
+          incomingNonTargetPhases.add(row.phaseNum);
+          if (row.ac.trim()) {
+            incomingNonTargetRows.add(`${row.phaseNum}::${row.ac.trim()}`);
+          }
+        }
+      }
+    }
+
+    const missingPhases = [...existingNonTargetPhases]
+      .filter((phase) => !incomingNonTargetPhases.has(phase))
+      .sort((a, b) => a - b);
+    let droppedRows = 0;
+    for (const key of existingNonTargetRows) {
+      if (!incomingNonTargetRows.has(key)) droppedRows++;
+    }
+    if (missingPhases.length > 0 || droppedRows > 0) {
+      const missingLabel =
+        missingPhases.length > 0
+          ? missingPhases
+              .map((phase) => `phase-${String(phase).padStart(2, "0")}`)
+              .join(", ")
+          : "none";
+      errors.push(
+        `gap-matrix.md dropped existing phase(s) [${missingLabel}] (${droppedRows} non-target row(s) missing). Single-phase define tests runs must preserve all non-target phase rows (or emit only Phase ${context.targetPhase} rows for merging).`,
+      );
     }
   }
 

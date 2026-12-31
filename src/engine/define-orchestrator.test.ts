@@ -684,6 +684,133 @@ describe("FR-005: formats generated test files via ProjectProfile and rejects un
     );
     expect(Number(git("rev-list", "--count", "HEAD"))).toBe(commitsBefore);
   });
+
+  it("Issue #370: merges pure single-phase gap-matrix delta without dropping existing phases", async () => {
+    const matrixPath = path.join(repoDir, `specs/${featureId}/gap-matrix.md`);
+    fs.writeFileSync(
+      matrixPath,
+      [
+        "# Gap Matrix",
+        "",
+        "| AC | Acceptance Criterion | Test Type | Test File | Test Exists | Gate | Phase |",
+        "|---|---|---|---|---|---|---|",
+        "| FR-001 | Baseline phase 1 | unit | src/base.test.ts | yes | T001 | phase-01 |",
+        "| FR-002 | Baseline phase 2 | unit | src/two.test.ts | yes | T002 | phase-02 |",
+      ].join("\n"),
+    );
+    git("add", matrixPath);
+    git("commit", "-m", "chore: seed multi-phase gap matrix");
+
+    const skipDescribe = ["describe", "skip"].join(".");
+    vi.mocked(agent.dispatchToAgent).mockResolvedValueOnce({
+      exitCode: 0,
+      stdout: JSON.stringify({
+        summary: "Phase 55 delta",
+        intents: [
+          {
+            action: "WRITE_FILE",
+            filePath: "src/phase55.test.ts",
+            content: `/** @phase 55 */\nimport { describe, expect, it } from "vitest";\n${skipDescribe}("FR-055", () => {\n  it("works", () => expect(1).toBe(2));\n});\n`,
+          },
+          {
+            action: "WRITE_FILE",
+            filePath: `specs/${featureId}/gap-matrix.md`,
+            content: [
+              "| AC | Acceptance Criterion | Test Type | Test File | Test Exists | Gate | Phase |",
+              "|---|---|---|---|---|---|---|",
+              "| FR-055 | Phase 55 row | unit | src/phase55.test.ts | yes | | phase-55 |",
+            ].join("\n"),
+          },
+        ],
+      }),
+      stderr: "",
+      durationS: 1,
+    });
+
+    const exitCode = await new DefineOrchestrator(
+      { featureId, backend: "agy", cwd: repoDir, targetPhase: 55 },
+      {
+        stage: DefineStage.DEFINE_TESTS,
+        featureId,
+        startedAt: new Date().toISOString(),
+        runId: "define-tests-370-merge",
+        backend: "agy",
+      },
+      new WorkflowRuntime(),
+    ).runLoop(undefined, { stopAfterOne: true });
+
+    expect(exitCode).toBe(0);
+    const updated = fs.readFileSync(matrixPath, "utf-8");
+    expect(updated).toContain("FR-001");
+    expect(updated).toContain("FR-002");
+    expect(updated).toContain("FR-055");
+  });
+
+  it("Issue #370: rejects partial truncation of gap-matrix.md across 2 attempts without overwriting", async () => {
+    const matrixPath = path.join(repoDir, `specs/${featureId}/gap-matrix.md`);
+    const original = [
+      "# Gap Matrix",
+      "",
+      "| AC | Acceptance Criterion | Test Type | Test File | Test Exists | Gate | Phase |",
+      "|---|---|---|---|---|---|---|",
+      "| FR-001 | Baseline phase 1 | unit | src/base.test.ts | yes | T001 | phase-01 |",
+      "| FR-002 | Baseline phase 2 | unit | src/two.test.ts | yes | T002 | phase-02 |",
+    ].join("\n");
+    fs.writeFileSync(matrixPath, original);
+    git("add", matrixPath);
+    git("commit", "-m", "chore: seed gap matrix for truncation test");
+
+    const skipDescribe = ["describe", "skip"].join(".");
+    const badPayload = JSON.stringify({
+      summary: "Dropped phase 2",
+      intents: [
+        {
+          action: "WRITE_FILE",
+          filePath: "src/phase55.test.ts",
+          content: `/** @phase 55 */\nimport { describe, expect, it } from "vitest";\n${skipDescribe}("FR-055", () => {\n  it("works", () => expect(1).toBe(2));\n});\n`,
+        },
+        {
+          action: "WRITE_FILE",
+          filePath: `specs/${featureId}/gap-matrix.md`,
+          content: [
+            "| AC | Acceptance Criterion | Test Type | Test File | Test Exists | Gate | Phase |",
+            "|---|---|---|---|---|---|---|",
+            "| FR-001 | Baseline phase 1 | unit | src/base.test.ts | yes | T001 | phase-01 |",
+            "| FR-055 | Phase 55 row | unit | src/phase55.test.ts | yes | | phase-55 |",
+          ].join("\n"),
+        },
+      ],
+    });
+    vi.mocked(agent.dispatchToAgent)
+      .mockResolvedValueOnce({
+        exitCode: 0,
+        stdout: badPayload,
+        stderr: "",
+        durationS: 1,
+      })
+      .mockResolvedValueOnce({
+        exitCode: 0,
+        stdout: badPayload,
+        stderr: "",
+        durationS: 1,
+      });
+
+    const exitCode = await new DefineOrchestrator(
+      { featureId, backend: "agy", cwd: repoDir, targetPhase: 55 },
+      {
+        stage: DefineStage.DEFINE_TESTS,
+        featureId,
+        startedAt: new Date().toISOString(),
+        runId: "define-tests-370-truncate",
+        backend: "agy",
+      },
+      new WorkflowRuntime(),
+    ).runLoop(undefined, { stopAfterOne: true });
+
+    expect(exitCode).toBe(1);
+    expect(agent.dispatchToAgent).toHaveBeenCalledTimes(2);
+    expect(fs.readFileSync(matrixPath, "utf-8")).toBe(original);
+  });
 });
 
 describe("FR-007: syncs tasks.json phase testTargets directly from gap-matrix.md", () => {
