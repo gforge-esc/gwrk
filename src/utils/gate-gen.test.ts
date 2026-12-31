@@ -1259,6 +1259,74 @@ describe("FR-006: resolves gap-matrix rows to tasks by phase and requirement ID"
       false,
     );
   });
+
+  it("Issue #371: maps phase-scoped cross-cutting rows when the test file is declared anywhere in plan.md", () => {
+    const planPath = path.join(featureDir, "plan.md");
+    fs.writeFileSync(
+      planPath,
+      [
+        "# Plan",
+        "",
+        "## Axioms",
+        "| Axiom | Verification |",
+        "|---|---|",
+        "| Core boundary | `tests/workspace/core-boundary.test.ts` |",
+        "",
+        "## Verification",
+        "- Privacy count check: `tests/workspace/verification-002-privacy.test.ts`",
+        "",
+        "### Phase 55: Role Rates",
+      ].join("\n"),
+    );
+
+    const matrixPath = path.join(featureDir, "gap-matrix.md");
+    fs.writeFileSync(
+      matrixPath,
+      [
+        "| AC | Acceptance Criterion | Test Type | Test File | Test Exists | Gate | Phase |",
+        "|---|---|---|---|---|---|---|",
+        "| TC-005 | Core boundary scan | integration | tests/workspace/core-boundary.test.ts | yes | | phase-55 |",
+        "| VR-001 | Privacy mutation count | integration | tests/workspace/verification-002-privacy.test.ts | yes | | phase-55 |",
+      ].join("\n"),
+    );
+
+    const phases = [
+      {
+        id: "phase-55",
+        title: "Role Rates",
+        tasks: [
+          {
+            id: "T100",
+            title: "Modify role-rates.ts",
+            description: "Implement role rates",
+            status: "open" as const,
+          },
+          {
+            id: "T101",
+            title: "Modify team-week.ts",
+            description: "Wire role rates",
+            status: "open" as const,
+          },
+        ],
+      },
+    ];
+
+    const result = GateGenResultSchema.parse(
+      generateDeterministicGates(featureDir, matrixPath, phases, {
+        type: "nodejs",
+        toolchain: { test: "vitest" },
+      }),
+    );
+
+    expect(result.unmapped).toBe(0);
+    expect(result.generated).toBe(2);
+    expect(
+      fs.readFileSync(path.join(featureDir, "gates", "T100-gate.sh"), "utf-8"),
+    ).toContain("tests/workspace/core-boundary.test.ts");
+    expect(
+      fs.readFileSync(path.join(featureDir, "gates", "T100-gate.sh"), "utf-8"),
+    ).toContain("tests/workspace/verification-002-privacy.test.ts");
+  });
 });
 
 describe("FR-007: syncPhaseTestTargetsFromGapMatrix merges gap-matrix test files into phase.testTargets", () => {

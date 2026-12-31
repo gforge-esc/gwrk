@@ -4,10 +4,12 @@
 
 import { type App, webApi } from "@slack/bolt";
 import { logCliError, warnCli } from "../adapters/cli/output-scope.js";
-import type {
-  DeliveryRecipient,
-  EnrolledProject,
-  SlackFeatureThread,
+import {
+  type DeliveryRecipient,
+  type EnrolledProject,
+  type SlackFeatureThread,
+  applyNotificationPolicy,
+  isMetadataOnlyLabel,
 } from "../domain/project-registry.js";
 import {
   type ResolvedSlackRoute,
@@ -244,11 +246,31 @@ export async function notifySlack(
       }
     }
 
-    const routedMessage: SlackMessage = {
-      ...message,
-      channel: route.channelId,
-      thread_ts: route.threadTs,
-    };
+    const isMetadataOnly = project?.notificationPolicy === "metadata-only";
+    const alreadyRedacted =
+      !event &&
+      (!message.blocks || message.blocks.length === 0) &&
+      isMetadataOnlyLabel(message.text);
+    const policyMessage =
+      isMetadataOnly && project && !alreadyRedacted
+        ? applyNotificationPolicy(
+            project.notificationPolicy,
+            event?.type ?? "project_update",
+            message,
+          )
+        : message;
+    const routedMessage: SlackMessage = isMetadataOnly
+      ? {
+          text: policyMessage.text,
+          blocks: [],
+          channel: route.channelId,
+          thread_ts: route.threadTs,
+        }
+      : {
+          ...message,
+          channel: route.channelId,
+          thread_ts: route.threadTs,
+        };
 
     let receipt: NotificationReceipt | undefined;
     if (client) {
@@ -256,6 +278,7 @@ export async function notifySlack(
       if (event) {
         const routedEvent: SlackEvent = {
           ...event,
+          ...(isMetadataOnly ? { payload: {} } : {}),
           projectId: route.projectId ?? event.projectId,
           recipient: route.recipient,
           opsOnly: route.opsOnly || undefined,

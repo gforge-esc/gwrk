@@ -34,6 +34,7 @@ export interface GapMatrixPhaseRef {
   tasks: readonly GapMatrixTaskRef[];
   doneWhen?: readonly string[];
   testTargets?: readonly string[];
+  planTestFiles?: readonly string[];
 }
 
 /** Thrown when a gap-matrix table exists but lacks a required column. Fatal by
@@ -376,9 +377,15 @@ function resolveInPhaseScope(
     if (
       normalizedTestFile &&
       phase.tasks.length > 0 &&
-      phase.testTargets?.some(
+      (phase.testTargets?.some(
         (target) => target.replace(/\\/g, "/") === normalizedTestFile,
-      )
+      ) ||
+        phase.planTestFiles?.some(
+          (target) => target.replace(/\\/g, "/") === normalizedTestFile,
+        ) ||
+        phase.doneWhen?.some((entry) =>
+          entry.replace(/\\/g, "/").includes(normalizedTestFile),
+        ))
     ) {
       return phase.tasks[0].id;
     }

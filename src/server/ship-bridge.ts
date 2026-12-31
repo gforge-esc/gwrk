@@ -161,14 +161,26 @@ export class ShipBridge {
         return;
       }
 
-      notifySlack(MessageBuilder.phaseFail(this.record, event.error), {
-        type: "phase_fail",
-        feature: event.featureId,
-        phase: event.phaseId,
-        // biome-ignore lint/suspicious/noExplicitAny: notification payload envelope
-        payload: { ...this.record, error: event.error } as any,
-        timestamp: new Date().toISOString(),
-      });
+      notifySlack(
+        MessageBuilder.phaseFail(this.record, event.error),
+        {
+          type: "phase_fail",
+          ...(this.record.projectId
+            ? { projectId: this.record.projectId }
+            : {}),
+          feature: event.featureId,
+          phase: event.phaseId,
+          // biome-ignore lint/suspicious/noExplicitAny: notification payload envelope
+          payload: { ...this.record, error: event.error } as any,
+          timestamp: new Date().toISOString(),
+        },
+        {
+          ...(this.record.projectId
+            ? { projectId: this.record.projectId }
+            : {}),
+          projectRoot: this.record.projectRoot,
+        },
+      );
     });
 
     orchestrator.on("ship:complete", (event) => {
@@ -273,14 +285,26 @@ export class ShipBridge {
 
       // Notify that it's ready for review (with blessing actions)
       // The phase_complete message is redundant if review_ready is sent
-      notifySlack(MessageBuilder.reviewReady(this.record), {
-        type: "review_ready",
-        feature: event.featureId,
-        phase: event.phaseId,
-        // biome-ignore lint/suspicious/noExplicitAny: notification payload envelope
-        payload: this.record as any,
-        timestamp: new Date().toISOString(),
-      });
+      notifySlack(
+        MessageBuilder.reviewReady(this.record),
+        {
+          type: "review_ready",
+          ...(this.record.projectId
+            ? { projectId: this.record.projectId }
+            : {}),
+          feature: event.featureId,
+          phase: event.phaseId,
+          // biome-ignore lint/suspicious/noExplicitAny: notification payload envelope
+          payload: this.record as any,
+          timestamp: new Date().toISOString(),
+        },
+        {
+          ...(this.record.projectId
+            ? { projectId: this.record.projectId }
+            : {}),
+          projectRoot: this.record.projectRoot,
+        },
+      );
     });
 
     orchestrator.on("ship:blocked", (event) => {
@@ -336,11 +360,20 @@ export class ShipBridge {
         ),
         {
           type: "phase_fail",
+          ...(this.record.projectId
+            ? { projectId: this.record.projectId }
+            : {}),
           feature: event.featureId,
           phase: event.phaseId,
           // biome-ignore lint/suspicious/noExplicitAny: notification payload envelope
           payload: { ...this.record, error: event.reason } as any,
           timestamp: new Date().toISOString(),
+        },
+        {
+          ...(this.record.projectId
+            ? { projectId: this.record.projectId }
+            : {}),
+          projectRoot: this.record.projectRoot,
         },
       );
     });
@@ -362,13 +395,25 @@ export class ShipBridge {
         return;
       }
 
-      notifySlack(MessageBuilder.specReady(event.featureId, event.specPath), {
-        type: "spec_ready",
-        feature: event.featureId,
-        // biome-ignore lint/suspicious/noExplicitAny: notification payload envelope
-        payload: event as any,
-        timestamp: new Date().toISOString(),
-      });
+      notifySlack(
+        MessageBuilder.specReady(event.featureId, event.specPath),
+        {
+          type: "spec_ready",
+          ...(this.record.projectId
+            ? { projectId: this.record.projectId }
+            : {}),
+          feature: event.featureId,
+          // biome-ignore lint/suspicious/noExplicitAny: notification payload envelope
+          payload: event as any,
+          timestamp: new Date().toISOString(),
+        },
+        {
+          ...(this.record.projectId
+            ? { projectId: this.record.projectId }
+            : {}),
+          projectRoot: this.record.projectRoot,
+        },
+      );
     });
 
     orchestrator.on("define:plan:ready", (event) => {
@@ -397,10 +442,19 @@ export class ShipBridge {
         ),
         {
           type: "plan_ready",
+          ...(this.record.projectId
+            ? { projectId: this.record.projectId }
+            : {}),
           feature: event.featureId,
           // biome-ignore lint/suspicious/noExplicitAny: notification payload envelope
           payload: event as any,
           timestamp: new Date().toISOString(),
+        },
+        {
+          ...(this.record.projectId
+            ? { projectId: this.record.projectId }
+            : {}),
+          projectRoot: this.record.projectRoot,
         },
       );
     });

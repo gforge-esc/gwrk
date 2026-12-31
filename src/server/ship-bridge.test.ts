@@ -69,6 +69,7 @@ describe("ShipBridge (FR-005, FR-006)", () => {
     expect(notifySlack).toHaveBeenCalledWith(
       expect.objectContaining({ text: "Review Ready" }),
       expect.objectContaining({ type: "review_ready" }),
+      expect.objectContaining({ projectRoot: "/tmp" }),
     );
   });
 
@@ -84,6 +85,7 @@ describe("ShipBridge (FR-005, FR-006)", () => {
     expect(notifySlack).toHaveBeenCalledWith(
       expect.objectContaining({ text: "Phase Fail" }),
       expect.objectContaining({ type: "phase_fail" }),
+      expect.objectContaining({ projectRoot: "/tmp" }),
     );
   });
 
@@ -100,6 +102,7 @@ describe("ShipBridge (FR-005, FR-006)", () => {
     expect(notifySlack).toHaveBeenCalledWith(
       expect.objectContaining({ text: "Spec Ready" }),
       expect.objectContaining({ type: "spec_ready" }),
+      expect.objectContaining({ projectRoot: "/tmp" }),
     );
   });
 
@@ -118,7 +121,51 @@ describe("ShipBridge (FR-005, FR-006)", () => {
     expect(notifySlack).toHaveBeenCalledWith(
       expect.objectContaining({ text: "Plan Ready" }),
       expect.objectContaining({ type: "plan_ready" }),
+      expect.objectContaining({ projectRoot: "/tmp" }),
     );
+  });
+
+  it("Issue #339: forwards projectId on all direct notifySlack calls", () => {
+    const emitter = new EventEmitter();
+    new ShipBridge(emitter as unknown as ShipOrchestrator, "/tmp", {
+      projectId: "proj-secret",
+    });
+
+    emitter.emit("ship:failed", {
+      runId: "run-1",
+      featureId: "002-build-server",
+      phaseId: "2",
+      error: "SENTINEL private error",
+    });
+    emitter.emit("ship:complete", {
+      runId: "run-1",
+      featureId: "002-build-server",
+      phaseId: "2",
+    });
+    emitter.emit("ship:blocked", {
+      runId: "run-1",
+      featureId: "002-build-server",
+      phaseId: "2",
+      reason: "SENTINEL blocked",
+    });
+    emitter.emit("define:spec:ready", {
+      featureId: "002-build-server",
+      specPath: "specs/002-build-server/spec.md",
+    });
+    emitter.emit("define:plan:ready", {
+      featureId: "002-build-server",
+      planPath: "specs/002-build-server/plan.md",
+      phaseCount: 3,
+    });
+
+    expect(notifySlack).toHaveBeenCalledTimes(5);
+    for (const call of vi.mocked(notifySlack).mock.calls) {
+      expect(call[1]).toMatchObject({ projectId: "proj-secret" });
+      expect(call[2]).toMatchObject({
+        projectId: "proj-secret",
+        projectRoot: "/tmp",
+      });
+    }
   });
 
   it("FR-006: ensures every message has exactly one primary CTA (RED)", () => {
