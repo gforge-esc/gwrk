@@ -45,6 +45,8 @@ export interface DefineRunConfig {
   reconcile?: boolean;
   quiet?: boolean;
   tolerant?: boolean;
+  /** Targeted phase number for single-phase define tests runs (e.g. 55). */
+  targetPhase?: number;
 }
 
 /**

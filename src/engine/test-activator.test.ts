@@ -107,4 +107,25 @@ describe.skip('Suite', () => {
     // "012" !== "12" as string, but parseInt("012") === 12
     expect(result.activated).toBe(1);
   });
+
+  it("activates test.skip( alongside it.skip( and describe.skip(", () => {
+    const content = `/**
+ * @phase 55
+ * @status red
+ */
+import { test, expect } from 'vitest';
+
+test.skip('role rate calculation', () => {
+  expect(1).toBe(2);
+});
+`;
+    vi.mocked(fs.readFileSync).mockReturnValue(content);
+
+    const result = activatePhaseTests(cwd, "phase-55", ["src/role.test.ts"]);
+
+    expect(result.activated).toBe(1);
+    const written = vi.mocked(fs.writeFileSync).mock.calls[0][1] as string;
+    expect(written).toContain("test('role rate calculation'");
+    expect(written).not.toContain("test.skip(");
+  });
 });

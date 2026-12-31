@@ -1,6 +1,6 @@
 # Test generation
 
-Generate failing behavioral tests from the selected feature specification and phase plan. Return JSON artifacts for the runner to apply. Do not implement production code.
+Generate behavioral RED tests for the selected feature specification and phase plan. Return JSON artifacts for the runner to apply. Do not implement production code.
 
 ## Grounding
 
@@ -12,16 +12,16 @@ Use the supplied test_toolchain contract for the command and filename suffix. Pr
 
 Map each phase requirement to a behavioral test. Include error paths and observable outcomes. Use synthetic fixtures. Do not copy production evidence into tests or reports.
 
-A new test must fail because the required behavior is missing. An existing API called with malformed fixture data is a broken test. Read its current signature and correct the fixture. Missing imports are appropriate only for new interfaces defined by the approved plan.
+Phase 1 tests run active and must fail because the required behavior is missing. Phases after Phase 1 must use a skip wrapper until `gwrk ship` activates them. This rule applies to single-phase runs such as phase-02 or phase-55. An existing API called with malformed fixture data is a broken test. Read its current signature and correct the fixture. Missing imports are appropriate only for new interfaces defined by the approved plan.
 
-Use the test locations named by the plan. Use the selected filename suffix. Import existing modules through their real project paths. Do not create source stubs. Existing regression tests may pass. New behavior needs a failing test before implementation.
+Use ONLY the test file locations named by the plan or `<phase_contract>`. Do not invent unlisted test files when the plan declares target test files. Use the selected filename suffix. Import existing modules through their real project paths. Do not create source stubs. Existing regression tests may pass.
 
 ## Phase contracts
 
 Add a `@phase N` docblock tag to every phase test file. Match the phase number in `gap-matrix.md`. For example, use `@phase 1` for `phase-01` and `@phase 2` for `phase-02`.
 
-Wrap tests for phases after Phase 1 in a skip wrapper so baseline test runs stay green until phase activation:
-- TypeScript and JavaScript: `describe.skip` or `it.skip`
+Wrap tests for every phase after Phase 1 in a skip wrapper. Single-phase runs after Phase 1 follow the same rule:
+- TypeScript and JavaScript: `describe.skip` or `it.skip` or `test.skip`
 - Python: `@pytest.mark.skip`
 - Rust: `#[ignore]`
 - Go: `t.Skip`
@@ -47,4 +47,4 @@ The gap matrix maps every assigned requirement to its test file and phase. Use c
 
 Use yes or no in Test Exists. Leave Gate empty until actual task IDs exist. Never put a phase label in Gate. Use actual requirement IDs and paths from the feature. Document deferred requirements explicitly. Do not fabricate coverage.
 
-The caller runs the declared test command after application and records the failing behavior before implementation. Test generation does not approve a merge or deploy the project.
+Phase 1 tests fail immediately when run. Phases after Phase 1 stay skipped until `gwrk ship` activates them and records their failing RED behavior before implementation. Test generation does not approve a merge or deploy the project.

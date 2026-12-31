@@ -7,7 +7,13 @@
  */
 
 import { describe, expect, it } from "vitest";
-import { validateTestGenerationIntents } from "./test-generation.js";
+import {
+  TestGenerationValidationError,
+  extractPlanTestFiles,
+  formatPhaseContractContext,
+  formatTestGenerationRepairPrompt,
+  validateTestGenerationIntents,
+} from "./test-generation.js";
 
 interface TestIntent {
   action: string;
@@ -660,5 +666,174 @@ describe("FR-004: rejects missing phase tags and static future-phase imports at 
     expect(
       validateTestGenerationIntents(intents, FEATURE_ID, ".test.ts"),
     ).toEqual(["src/domain/legacy.test.ts", MATRIX_PATH]);
+  });
+});
+
+describe("Issue #363: plan test target extraction, phase contract grounding, and multi-error validation", () => {
+  it("extractPlanTestFiles collects declared test paths from Files, Test Strategy, and Done When blocks while ignoring sources and specs", () => {
+    const phaseSection = [
+      "### Phase 55: Role Rates",
+      "",
+      "#### Files",
+      "- `packages/core/src/readings/role-rates.ts` (NEW: role rate math)",
+      "- `packages/core/src/readings/weekly-multiplier.test.ts` (MODIFY: add phase 55 cases)",
+      "- `specs/002-core-domain/contracts/rates.md` (MODIFY: docs)",
+      "",
+      "#### Test Strategy",
+      "| ID | Type | Target | Assertion |",
+      "|---|---|---|---|",
+      "| TR-055 | unit | `packages/core/src/readings/range.test.ts` | range rates |",
+      "",
+      "#### Done When",
+      "```bash",
+      "pnpm vitest run packages/core/src/readings/weekly-multiplier.test.ts packages/core/src/readings/range.test.ts packages/core/src/readings/team-week.test.ts",
+      "```",
+    ].join("\n");
+
+    expect(extractPlanTestFiles(phaseSection, ".test.ts")).toEqual([
+      "packages/core/src/readings/weekly-multiplier.test.ts",
+      "packages/core/src/readings/range.test.ts",
+      "packages/core/src/readings/team-week.test.ts",
+    ]);
+  });
+
+  it("extractPlanTestFiles preserves polyglot test files and drops traversal and reserved paths", () => {
+    const phaseSection = [
+      "- `tests/portal/test_links.py` (NEW)",
+      "- `cmd/app/run_test.go` (NEW)",
+      "- `../escape.test.ts` (BAD)",
+      "- `.gwrk/internal.test.ts` (BAD)",
+      "- `src/not-a-test.ts` (SOURCE)",
+    ].join("\n");
+
+    expect(extractPlanTestFiles(phaseSection, ".test.ts")).toEqual([
+      "tests/portal/test_links.py",
+      "cmd/app/run_test.go",
+    ]);
+  });
+
+  it("formatPhaseContractContext states mandatory skip rule for Phase > 1 and active rule for Phase 1", () => {
+    const phase55 = formatPhaseContractContext({
+      featureId: "002-core-domain",
+      phaseNumber: 55,
+      planTestFiles: ["packages/core/src/readings/team-week.test.ts"],
+      phaseSection: "### Phase 55: Role Rates",
+    });
+    expect(phase55).toContain("<phase_contract>");
+    expect(phase55).toContain("@phase 55");
+    expect(phase55).toContain("MANDATORY");
+    expect(phase55).toContain("describe.skip");
+    expect(phase55).toContain("test.skip");
+    expect(phase55).toContain("packages/core/src/readings/team-week.test.ts");
+    expect(phase55).toContain("<phase_plan>");
+
+    const phase1 = formatPhaseContractContext({
+      featureId: "002-core-domain",
+      phaseNumber: 1,
+    });
+    expect(phase1).toContain("@phase 1");
+    expect(phase1).toContain("active (unskipped)");
+    expect(phase1).not.toContain("MANDATORY");
+  });
+
+  it("collects unlisted-file, missing-tag, and missing-skip errors together in TestGenerationValidationError", () => {
+    const matrix = buildGapMatrix([
+      {
+        ac: "FR-055",
+        criterion: "Role rate calculation",
+        testType: "unit",
+        testFile: "packages/core/src/readings/role-rates.test.ts",
+        testExists: "yes",
+        phase: "phase-55",
+      },
+    ]);
+
+    let caught: unknown;
+    try {
+      validateTestGenerationIntents(
+        [
+          {
+            action: "WRITE_FILE",
+            filePath: "packages/core/src/readings/role-rates.test.ts",
+            content:
+              'import { it, expect } from "vitest";\nit("FR-055", () => expect(1).toBe(2));\n',
+          },
+          { action: "WRITE_FILE", filePath: MATRIX_PATH, content: matrix },
+        ],
+        FEATURE_ID,
+        ".test.ts",
+        {
+          requirePhaseContracts: true,
+          targetPhase: 55,
+          expectedTestFiles: [
+            "packages/core/src/readings/weekly-multiplier.test.ts",
+            "packages/core/src/readings/range.test.ts",
+            "packages/core/src/readings/team-week.test.ts",
+          ],
+        },
+      );
+    } catch (err) {
+      caught = err;
+    }
+
+    expect(caught).toBeInstanceOf(TestGenerationValidationError);
+    const err = caught as TestGenerationValidationError;
+    expect(err.errors.length).toBeGreaterThanOrEqual(3);
+    expect(err.message).toContain("not listed in plan.md");
+    expect(err.message).toContain("@phase 55");
+    expect(err.message).toContain("skip wrapper");
+  });
+
+  it("accepts updating an existing test file carrying an earlier @phase tag when targetPhase and skip wrapper are present", () => {
+    const existingPath = "packages/core/src/readings/team-week.test.ts";
+    const matrix = buildGapMatrix([
+      {
+        ac: "FR-055",
+        criterion: "Team week role rate",
+        testType: "unit",
+        testFile: existingPath,
+        testExists: "yes",
+        phase: "phase-55",
+      },
+    ]);
+
+    const paths = validateTestGenerationIntents(
+      [
+        {
+          action: "WRITE_FILE",
+          filePath: existingPath,
+          content: [
+            "/** @phase 12 */",
+            'import { describe, expect, it } from "vitest";',
+            'describe("existing", () => { it("passes", () => expect(1).toBe(1)); });',
+            "/** @phase 55 */",
+            'describe.skip("FR-055", () => { it("role rate", () => expect(1).toBe(2)); });',
+          ].join("\n"),
+        },
+        { action: "WRITE_FILE", filePath: MATRIX_PATH, content: matrix },
+      ],
+      FEATURE_ID,
+      ".test.ts",
+      {
+        existingFiles: new Set([existingPath]),
+        requirePhaseContracts: true,
+        targetPhase: 55,
+        expectedTestFiles: [existingPath],
+      },
+    );
+
+    expect(paths).toEqual([existingPath, MATRIX_PATH]);
+  });
+
+  it("formatTestGenerationRepairPrompt lists all errors and rejected files", () => {
+    const prompt = formatTestGenerationRepairPrompt(
+      "Generate tests for 002-core-domain phase p55",
+      ["Error one", "Error two"],
+      ["packages/core/src/readings/role-rates.test.ts"],
+    );
+    expect(prompt).toContain("<validation_repair>");
+    expect(prompt).toContain("1. Error one");
+    expect(prompt).toContain("2. Error two");
+    expect(prompt).toContain("packages/core/src/readings/role-rates.test.ts");
   });
 });

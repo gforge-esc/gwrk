@@ -13,6 +13,28 @@ export interface ArtifactIntent {
   content?: string;
 }
 
+export class TestGenerationValidationError extends Error {
+  readonly errors: readonly string[];
+
+  constructor(errors: readonly string[]) {
+    const normalized = errors.filter((entry) => entry.trim().length > 0);
+    const list =
+      normalized.length > 0
+        ? normalized
+        : ["Test generation validation failed."];
+    const message =
+      list.length === 1
+        ? list[0]
+        : [
+            `Test generation validation failed (${list.length} issues):`,
+            ...list.map((entry, idx) => `${idx + 1}. ${entry}`),
+          ].join("\n");
+    super(message);
+    this.name = "TestGenerationValidationError";
+    this.errors = list;
+  }
+}
+
 export interface TestGenerationValidationContext {
   /** Relative paths already present in the repository checkout. */
   existingFiles?: ReadonlySet<string>;
@@ -20,6 +42,10 @@ export interface TestGenerationValidationContext {
   fileExists?: (relPath: string) => boolean;
   /** Enforce @phase N tags, Phase > 1 skip wrappers, and dynamic imports. */
   requirePhaseContracts?: boolean;
+  /** Targeted phase number for single-phase runs (e.g. 55). */
+  targetPhase?: number;
+  /** Declared test file paths extracted from plan.md for the active phase. */
+  expectedTestFiles?: readonly string[];
 }
 
 export const GAP_MATRIX_COLUMNS = [
@@ -137,6 +163,153 @@ function resolveImportCandidates(
   return [...candidates];
 }
 
+const RESERVED_PATH_SEGMENTS = new Set([
+  ".git",
+  ".gwrk",
+  ".runs",
+  "node_modules",
+]);
+const MAX_PHASE_PLAN_CHARS = 12_000;
+const PLAN_PATH_TOKEN_RE =
+  /`([^`\s]+\/[^`\s]+\.[A-Za-z0-9]+)`|(?:^|[\s"'(=:])([A-Za-z0-9._-]+\/[A-Za-z0-9._/-]+\.[A-Za-z0-9]+)/gm;
+
+function normalizeRelativePosixPath(raw: string): string {
+  return raw
+    .trim()
+    .replace(/\\/g, "/")
+    .replace(/^\.\//, "")
+    .replace(/[,;.:)]+$/, "");
+}
+
+/**
+ * Extract declared test file paths from a phase plan section.
+ * Covers Files lists, Test Strategy tables, and Done When commands.
+ */
+export function extractPlanTestFiles(
+  phaseSection: string,
+  testExtension: string,
+): string[] {
+  const seen = new Set<string>();
+  const results: string[] = [];
+
+  for (const match of phaseSection.matchAll(PLAN_PATH_TOKEN_RE)) {
+    const raw = match[1] ?? match[2];
+    if (!raw) continue;
+    const candidate = normalizeRelativePosixPath(raw);
+    if (!candidate || candidate.startsWith("/")) continue;
+    const parts = candidate.split("/");
+    if (parts.some((part) => !part || part === ".." || part === ".")) continue;
+    if (parts[0] === "specs") continue;
+    if (parts.some((part) => RESERVED_PATH_SEGMENTS.has(part))) continue;
+    if (!isPolyglotTestFile(candidate, testExtension)) continue;
+    if (seen.has(candidate)) continue;
+    seen.add(candidate);
+    results.push(candidate);
+  }
+
+  return results;
+}
+
+/**
+ * Build a phase-scoped contract block injected into gwrk-define-tests prompts.
+ */
+export function formatPhaseContractContext(options: {
+  featureId: string;
+  phaseNumber?: number;
+  planTestFiles?: readonly string[];
+  phaseSection?: string;
+}): string {
+  const { featureId, phaseNumber, planTestFiles = [], phaseSection } = options;
+  if (phaseNumber === undefined && planTestFiles.length === 0) {
+    return "";
+  }
+
+  const lines: string[] = ["<phase_contract>"];
+  lines.push(`Feature: ${featureId}`);
+  if (phaseNumber !== undefined) {
+    const padded = String(phaseNumber).padStart(2, "0");
+    lines.push(
+      `Target phase: phase-${padded} (docblock tag: @phase ${phaseNumber})`,
+    );
+    if (phaseNumber > 1) {
+      lines.push(
+        `Skip wrapper requirement: MANDATORY. Phase ${phaseNumber} is after Phase 1. Wrap every new Phase ${phaseNumber} test block in a skip wrapper (describe.skip, it.skip, test.skip, @pytest.mark.skip, @unittest.skip, #[ignore], or t.Skip) so baseline runs stay green. Do not expect new Phase ${phaseNumber} tests to fail before activation; gwrk ship activates them later.`,
+      );
+    } else {
+      lines.push(
+        "Skip wrapper requirement: Phase 1 tests run active (unskipped) so they fail before implementation.",
+      );
+    }
+  }
+
+  if (planTestFiles.length > 0) {
+    lines.push("Declared plan test files:");
+    for (const file of planTestFiles) {
+      lines.push(`- ${file}`);
+    }
+    lines.push(
+      "Use ONLY these declared plan test file paths. Do not invent unlisted test files. Preserve existing passing tests when updating an existing file.",
+    );
+  }
+
+  if (phaseSection?.trim()) {
+    const trimmed = phaseSection.trim();
+    const bounded =
+      trimmed.length > MAX_PHASE_PLAN_CHARS
+        ? `${trimmed.slice(0, MAX_PHASE_PLAN_CHARS)}\n[truncated]`
+        : trimmed;
+    lines.push("<phase_plan>");
+    lines.push(bounded);
+    lines.push("</phase_plan>");
+  }
+
+  lines.push("</phase_contract>");
+  return lines.join("\n");
+}
+
+/**
+ * Append a structured repair directive after a validation failure.
+ */
+export function formatTestGenerationRepairPrompt(
+  originalInput: string,
+  errors: readonly string[],
+  rejectedFiles: readonly string[],
+): string {
+  const lines: string[] = [originalInput, "", "<validation_repair>"];
+  lines.push(
+    "Your previous test generation output failed validation and was not applied.",
+  );
+  lines.push("Validation errors:");
+  errors.forEach((error, idx) => {
+    lines.push(`${idx + 1}. ${error}`);
+  });
+  if (rejectedFiles.length > 0) {
+    lines.push("Rejected test files from attempt 1:");
+    for (const file of rejectedFiles) {
+      lines.push(`- ${file}`);
+    }
+  }
+  lines.push("Repair instructions:");
+  lines.push("- Fix every listed validation error.");
+  lines.push(
+    "- Keep the required @phase N docblock tag on every phase test file.",
+  );
+  lines.push(
+    "- Wrap tests for phases after Phase 1 in a skip wrapper (describe.skip, it.skip, test.skip, @pytest.mark.skip, @unittest.skip, #[ignore], or t.Skip).",
+  );
+  lines.push(
+    "- Use dynamic await import(...) inside skipped test bodies for uncreated future-phase modules.",
+  );
+  lines.push(
+    "- Emit only declared plan test files (when listed) plus the feature gap-matrix.md.",
+  );
+  lines.push(
+    "- Return one complete JSON object with summary and full WRITE_FILE content intents.",
+  );
+  lines.push("</validation_repair>");
+  return lines.join("\n");
+}
+
 export function testGenerationContext(profile: ProjectProfile): string {
   const command = getTestCommand(profile, ["<test-files>"]);
   return [
@@ -174,23 +347,19 @@ export function validateTestGenerationIntents(
       target
         .split("/")
         .some((part) => part === ".." || part === "." || !part) ||
-      target
-        .split("/")
-        .some((part) =>
-          [".git", ".gwrk", ".runs", "node_modules"].includes(part),
-        ) ||
+      target.split("/").some((part) => RESERVED_PATH_SEGMENTS.has(part)) ||
       seen.has(target) ||
       typeof intent.content !== "string" ||
       !intent.content.trim()
     )
-      throw new Error(
+      throw new TestGenerationValidationError([
         "Test generation requires unique relative WRITE_FILE artifacts with content.",
-      );
+      ]);
     if (target !== matrix) {
       if (!isPolyglotTestFile(target, testExtension)) {
-        throw new Error(
+        throw new TestGenerationValidationError([
           `Test generation rejected non-test artifact '${target}': expected a recognized test file (${testExtension} or polyglot test) or the feature gap matrix.`,
-        );
+        ]);
       }
       testContents.set(target, intent.content);
       tests++;
@@ -200,9 +369,9 @@ export function validateTestGenerationIntents(
     seen.add(target);
   }
   if (tests === 0 || !matrixContent) {
-    throw new Error(
+    throw new TestGenerationValidationError([
       "Test generation requires test WRITE_FILE intents and the feature gap-matrix.md.",
-    );
+    ]);
   }
 
   const lines = matrixContent.split(/\r?\n/);
@@ -216,18 +385,21 @@ export function validateTestGenerationIntents(
   if (
     GAP_MATRIX_COLUMNS.some((column) => !headers.includes(column.toLowerCase()))
   ) {
-    throw new Error(
+    throw new TestGenerationValidationError([
       "The gap matrix must include the canonical acceptance and test coverage columns.",
-    );
+    ]);
   }
 
+  const errors: string[] = [];
   const acIndex = headers.indexOf("ac");
   const testFileIndex = headers.indexOf("test file");
   const gateIndex = headers.indexOf("gate");
   const phaseIndex = headers.indexOf("phase");
   const hasPhaseColumn = phaseIndex >= 0;
   const enforcePhaseContracts =
-    hasPhaseColumn || context?.requirePhaseContracts === true;
+    hasPhaseColumn ||
+    context?.requirePhaseContracts === true ||
+    context?.targetPhase !== undefined;
   const filePhases = new Map<string, Set<number>>();
 
   for (let i = headerIdx + 1; i < lines.length; i++) {
@@ -239,14 +411,15 @@ export function validateTestGenerationIntents(
 
     const ac = cells[acIndex] ?? "";
     if (!ac) {
-      throw new Error(
+      errors.push(
         `Gap matrix row ${i + 1} has an empty AC value. Every row must specify a requirement ID.`,
       );
+      continue;
     }
 
     const gate = cells[gateIndex] ?? "";
     if (/^phase[\s_-]*\d+$/i.test(gate)) {
-      throw new Error(
+      errors.push(
         "A phase label is not a task gate. Leave Gate empty until task IDs exist.",
       );
     }
@@ -255,11 +428,10 @@ export function validateTestGenerationIntents(
       const phaseRaw = cells[phaseIndex] ?? "";
       const phaseNum = parsePhaseNumber(phaseRaw);
       if (Number.isNaN(phaseNum)) {
-        throw new Error(
+        errors.push(
           `Invalid Phase value '${phaseRaw}' in gap-matrix.md for AC '${ac}'. Expected a positive phase such as phase-01.`,
         );
-      }
-      if (phaseNum !== null) {
+      } else if (phaseNum !== null) {
         const testFile = stripBackticks(cells[testFileIndex] ?? "");
         if (testFile && testFile !== "-" && testFile !== "—") {
           let assigned = filePhases.get(testFile);
@@ -273,6 +445,21 @@ export function validateTestGenerationIntents(
     }
   }
 
+  if (context?.expectedTestFiles && context.expectedTestFiles.length > 0) {
+    const expectedNormalized = context.expectedTestFiles.map(
+      normalizeRelativePosixPath,
+    );
+    const expectedSet = new Set(expectedNormalized);
+    const expectedList = expectedNormalized.join(", ");
+    for (const target of testContents.keys()) {
+      if (!expectedSet.has(target)) {
+        errors.push(
+          `Test file '${target}' is not listed in plan.md for this phase. Use the declared plan test file(s): ${expectedList}.`,
+        );
+      }
+    }
+  }
+
   if (enforcePhaseContracts) {
     const hasFileExistenceOracle =
       context?.existingFiles !== undefined || context?.fileExists !== undefined;
@@ -282,17 +469,59 @@ export function validateTestGenerationIntents(
           context?.fileExists?.(relPath) ||
           seen.has(relPath),
       );
+    const targetPhase = context?.targetPhase;
 
     for (const [target, content] of testContents) {
       const assignedPhases = filePhases.get(target);
+      const foundTags = extractPhaseTags(content);
+
+      if (targetPhase !== undefined) {
+        if (!foundTags.has(targetPhase)) {
+          errors.push(
+            `Test file '${target}' is missing required '@phase ${targetPhase}' docblock tag for phase-${String(targetPhase).padStart(2, "0")}.`,
+          );
+        }
+        const existsAlready = Boolean(
+          context?.existingFiles?.has(target) || context?.fileExists?.(target),
+        );
+        for (const tag of foundTags) {
+          if (tag === targetPhase) continue;
+          if (assignedPhases?.has(tag)) continue;
+          if (tag < targetPhase && existsAlready) continue;
+          errors.push(
+            `Test file '${target}' has mismatched '@phase ${tag}' tag; expected @phase ${targetPhase}.`,
+          );
+        }
+
+        if (targetPhase > 1) {
+          if (!SKIP_WRAPPER_RE.test(content)) {
+            errors.push(
+              `Test file '${target}' targets a phase after Phase 1 and must wrap future-phase tests in a skip wrapper (describe.skip, it.skip, test.skip, @pytest.mark.skip, @unittest.skip, #[ignore], or t.Skip).`,
+            );
+          }
+
+          if (hasFileExistenceOracle) {
+            const staticImports = extractStaticRelativeImports(content);
+            for (const specifier of staticImports) {
+              const candidates = resolveImportCandidates(target, specifier);
+              if (!candidates.some(checkFileExists)) {
+                errors.push(
+                  `Test file '${target}' uses static top-level import '${specifier}' for an uncreated future-phase module. Use dynamic await import("${specifier}") inside the skipped test body instead.`,
+                );
+              }
+            }
+          }
+        }
+        continue;
+      }
+
       if (!assignedPhases || assignedPhases.size === 0) continue;
 
       const sortedPhases = [...assignedPhases].sort((a, b) => a - b);
-      const foundTags = extractPhaseTags(content);
 
       for (const expectedPhase of sortedPhases) {
         if (!foundTags.has(expectedPhase)) {
-          throw new Error(
+          errors.push(
             `Test file '${target}' is missing required '@phase ${expectedPhase}' docblock tag for phase-${String(expectedPhase).padStart(2, "0")}.`,
           );
         }
@@ -302,7 +531,7 @@ export function validateTestGenerationIntents(
           const expectedList = sortedPhases
             .map((phase) => `@phase ${phase}`)
             .join(", ");
-          throw new Error(
+          errors.push(
             `Test file '${target}' has mismatched '@phase ${tag}' tag; expected ${expectedList}.`,
           );
         }
@@ -311,7 +540,7 @@ export function validateTestGenerationIntents(
       const hasFuturePhase = sortedPhases.some((phase) => phase > 1);
       if (hasFuturePhase) {
         if (!SKIP_WRAPPER_RE.test(content)) {
-          throw new Error(
+          errors.push(
             `Test file '${target}' targets a phase after Phase 1 and must wrap future-phase tests in a skip wrapper (describe.skip, it.skip, test.skip, @pytest.mark.skip, @unittest.skip, #[ignore], or t.Skip).`,
           );
         }
@@ -321,7 +550,7 @@ export function validateTestGenerationIntents(
           for (const specifier of staticImports) {
             const candidates = resolveImportCandidates(target, specifier);
             if (!candidates.some(checkFileExists)) {
-              throw new Error(
+              errors.push(
                 `Test file '${target}' uses static top-level import '${specifier}' for an uncreated future-phase module. Use dynamic await import("${specifier}") inside the skipped test body instead.`,
               );
             }
@@ -329,6 +558,10 @@ export function validateTestGenerationIntents(
         }
       }
     }
+  }
+
+  if (errors.length > 0) {
+    throw new TestGenerationValidationError(errors);
   }
 
   return [...seen];
