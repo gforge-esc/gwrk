@@ -341,4 +341,56 @@ describe("FR-011: uses RemoteServerClient when configured and falls back to loca
     expect(configured?.config.projectSelector).toBe("alpha");
     expect(configured?.client).toBeInstanceOf(actualHttp.RemoteServerClient);
   });
+
+  it("uses config.project.githubRepo with no --project flag and prints --project hint on AMBIGUOUS_PROJECT_SELECTION (#377)", async () => {
+    const { RemoteClientError } = await import(
+      "../adapters/http/remote-client.js"
+    );
+    const remote = makeRemoteMock();
+    vi.mocked(createConfiguredRemoteClient).mockReturnValue({
+      config: {
+        serverUrl: "https://gwrk.gforge.ai",
+        projectSelector: "wisecodeai/daybook",
+      },
+      client: remote as never,
+    });
+
+    await runPlan(["status", "--json"]);
+    await runPlan(["next", "--json"]);
+    await runPlan(["waves", "--json"]);
+    await runPlan(["critical", "--json"]);
+    await runPlan(["verify", "--json"]);
+    await runPlan(["sync", "--json"]);
+
+    expect(remote.getPlanFeatures).toHaveBeenCalledWith(
+      expect.objectContaining({ project: "wisecodeai/daybook" }),
+    );
+    expect(remote.getPlanWaves).toHaveBeenCalledWith(
+      expect.objectContaining({ project: "wisecodeai/daybook" }),
+    );
+    expect(remote.getPlanCritical).toHaveBeenCalledWith(
+      expect.objectContaining({ project: "wisecodeai/daybook" }),
+    );
+    expect(remote.getPlanVerify).toHaveBeenCalledWith(
+      expect.objectContaining({ project: "wisecodeai/daybook" }),
+    );
+    expect(remote.syncPlan).toHaveBeenCalledWith({
+      project: "wisecodeai/daybook",
+    });
+
+    remote.getPlanFeatures.mockRejectedValueOnce(
+      new RemoteClientError(
+        "HTTP_ERROR",
+        "HTTP 400: Select one project explicitly.",
+        "https://gwrk.gforge.ai/api/plan/features",
+        400,
+        "AMBIGUOUS_PROJECT_SELECTION",
+      ),
+    );
+    const errRes = await runPlan(["status"]);
+    expect(errRes.exitCode).toBe(1);
+    expect(errRes.stderr).toContain("--project");
+    expect(errRes.stderr).toContain("GWRK_PROJECT");
+    expect(errRes.stderr).toContain("project.githubRepo");
+  });
 });

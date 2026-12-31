@@ -56,6 +56,7 @@ export type RemoteClientErrorCode =
 export class RemoteClientError extends Error {
   readonly code: RemoteClientErrorCode;
   readonly statusCode?: number;
+  readonly serverCode?: string;
   readonly safeUrl: string;
 
   constructor(
@@ -63,6 +64,7 @@ export class RemoteClientError extends Error {
     message: string,
     safeUrl: string,
     statusCode?: number,
+    serverCode?: string,
   ) {
     super(redactAuthText(message));
     this.name = "RemoteClientError";
@@ -70,6 +72,9 @@ export class RemoteClientError extends Error {
     this.safeUrl = redactAuthUrl(safeUrl);
     if (statusCode !== undefined) {
       this.statusCode = statusCode;
+    }
+    if (serverCode !== undefined) {
+      this.serverCode = serverCode;
     }
   }
 }
@@ -94,6 +99,9 @@ export interface ResolveRemoteServerConfigInput {
       readonly remoteUrl?: string;
       readonly credentialFile?: string;
       readonly credentialOrigin?: string;
+    };
+    readonly project?: {
+      readonly githubRepo?: string;
     };
   };
 }
@@ -126,7 +134,10 @@ export function resolveRemoteServerConfig(
     nonEmpty(input.env?.GWRK_CREDENTIAL_ORIGIN) ??
     nonEmpty(input.config?.server?.credentialOrigin);
 
-  const projectSelector = nonEmpty(input.flags?.project);
+  const projectSelector =
+    nonEmpty(input.flags?.project) ??
+    nonEmpty(input.env?.GWRK_PROJECT) ??
+    nonEmpty(input.config?.project?.githubRepo);
 
   return {
     serverUrl,
@@ -176,10 +187,13 @@ function isAbortError(error: unknown): boolean {
   return error instanceof Error && error.name === "AbortError";
 }
 
-function extractErrorDetail(bodyText: string, status: number): string {
+function extractErrorInfo(
+  bodyText: string,
+  status: number,
+): { detail: string; serverCode?: string } {
   const trimmed = bodyText.trim();
   if (trimmed.length === 0) {
-    return `HTTP ${status}`;
+    return { detail: `HTTP ${status}` };
   }
   try {
     const parsed = JSON.parse(trimmed) as unknown;
@@ -191,14 +205,24 @@ function extractErrorDetail(bodyText: string, status: number): string {
           : typeof record.message === "string"
             ? record.message
             : undefined;
+      const serverCode =
+        typeof record.code === "string" && record.code.trim().length > 0
+          ? record.code.trim()
+          : undefined;
       if (message && message.trim().length > 0) {
-        return message.trim().slice(0, MAX_ERROR_BODY_CHARS);
+        return {
+          detail: message.trim().slice(0, MAX_ERROR_BODY_CHARS),
+          ...(serverCode !== undefined ? { serverCode } : {}),
+        };
+      }
+      if (serverCode !== undefined) {
+        return { detail: `HTTP ${status}`, serverCode };
       }
     }
   } catch {
     // Fall back to truncated raw body text.
   }
-  return trimmed.slice(0, MAX_ERROR_BODY_CHARS);
+  return { detail: trimmed.slice(0, MAX_ERROR_BODY_CHARS) };
 }
 
 const NotifyOkSchema: SafeParseSchema<{ ok: true }> = {
@@ -406,12 +430,16 @@ export class RemoteServerClient {
         } catch {
           bodyText = "";
         }
-        const detail = extractErrorDetail(bodyText, response.status);
+        const { detail, serverCode } = extractErrorInfo(
+          bodyText,
+          response.status,
+        );
         throw new RemoteClientError(
           "HTTP_ERROR",
           `HTTP ${response.status}: ${detail}`,
           safeUrl,
           response.status,
+          serverCode,
         );
       }
 

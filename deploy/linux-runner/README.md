@@ -69,7 +69,7 @@ Install the per-org directory and tokens as root:
 install -d -o root -g gwrk -m 0750 /etc/gwrk/secrets/github-orgs
 install -o root -g gwrk -m 0640 "$GFORGE_PAT_SOURCE" /etc/gwrk/secrets/github-orgs/gforge-esc
 install -o root -g gwrk -m 0640 "$DGONZO_PAT_SOURCE" /etc/gwrk/secrets/github-orgs/dgonzo
-# Add wisecodeai only on hosts authorized for WiseCode repos:
+# Add wisecodeai for WiseCode repos enrolled on this host:
 install -o root -g gwrk -m 0640 "$WISECODE_PAT_SOURCE" /etc/gwrk/secrets/github-orgs/wisecodeai
 ```
 
@@ -96,7 +96,7 @@ Open GitHub Settings. Select Developer settings. Open Personal access tokens and
 | `github-orgs/dgonzo` | `dgonzo` personal account | Only select repositories | 90 days |
 | `github-orgs/wisecodeai` | Exact WiseCode org slug | Only select repositories | 90 days |
 
-Select only the repositories this host runs. For `dgonzo`, select `daybook` and your personal `gwrk` repositories. For WiseCode, match the filename in `github-orgs/` to the exact lowercase owner in `git config --get remote.origin.url`. If the WiseCode org requires approval for fine-grained PATs, request admin approval before running preflight. Install the WiseCode token only on hosts authorized for WiseCode repositories.
+Select only the repositories this host runs. For `dgonzo`, select your personal repositories. For `wisecodeai`, select `daybook` and match the filename in `github-orgs/` to the exact lowercase owner in `git config --get remote.origin.url`. If the org requires approval for fine-grained PATs, request admin approval before running preflight. A single-operator host can serve `gforge-esc` and `dgonzo` and `wisecodeai` together with per-org tokens.
 
 ### Reusing the existing `gforge-esc` token
 

@@ -33,6 +33,19 @@ import type {
 } from "../ports/operations-port.js";
 import { GwrkConfigSchema } from "../utils/config.js";
 import { HarvestWatcher } from "./harvest-watcher.js";
+
+vi.mock("../utils/git.js", async () => {
+  const actual =
+    await vi.importActual<typeof import("../utils/git.js")>("../utils/git.js");
+  return {
+    ...actual,
+    syncTrunkForHarvestAsync: async () => ({
+      status: "already_current",
+      commit: "0000000000000000000000000000000000000000",
+      syncedAt: "2026-12-31T19:00:00.000Z",
+    }),
+  };
+});
 import { startServer } from "./index.js";
 import { SystemMonitor } from "./monitor.js";
 import type { SandboxManager } from "./sandbox.js";

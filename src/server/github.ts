@@ -45,7 +45,10 @@ import type { ProjectRegistryPort } from "../ports/store-port.js";
 import type { VcsHarvestExtensions, VcsPort } from "../ports/vcs-port.js";
 import type { GwrkConfig } from "../utils/config.js";
 import { parseFeatureBranch } from "../utils/feature-branch.js";
-import { syncTrunkForHarvest } from "../utils/git.js";
+import {
+  isCommitAncestorAsync,
+  syncTrunkForHarvestAsync,
+} from "../utils/git.js";
 import { resolveProjectId } from "../utils/project-id.js";
 import type { DispatchLedgerScope } from "./dispatch.js";
 import { syncPlanStoreFromCheckout } from "./plan-sync.js";
@@ -54,7 +57,7 @@ export interface GithubWebhookPluginOptions {
   config: GwrkConfig;
   projectRoot: string;
   ledger?: DispatchLedgerScope;
-  gitEnv?: () => NodeJS.ProcessEnv;
+  gitEnv?: (repoPath?: string) => NodeJS.ProcessEnv;
   harvestService?: DurableHarvestService;
   store?: OperationsStorePort;
   registry?: ProjectRegistryPort;
@@ -407,14 +410,46 @@ export async function githubWebhookPlugin(
         }
 
         const syncBranch = targetTrunkBranch;
+        const expectedAfter =
+          typeof payload.after === "string" &&
+          /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(payload.after) &&
+          !/^0+$/.test(payload.after)
+            ? payload.after
+            : null;
         const syncWork = (async () => {
-          const env = gitEnv ? gitEnv() : repositoryGitEnv(checkoutPath);
-          syncTrunkForHarvest(checkoutPath, syncBranch, env);
-          return syncPlanStoreFromCheckout(
+          const env = gitEnv
+            ? gitEnv(checkoutPath)
+            : repositoryGitEnv(checkoutPath);
+          const trunkSync = await syncTrunkForHarvestAsync(
+            checkoutPath,
+            syncBranch,
+            env,
+          );
+          if (trunkSync.status === "failed") {
+            return { trunkSync, sync: null, headMismatch: false as const };
+          }
+          if (
+            expectedAfter &&
+            trunkSync.status !== "no_remote" &&
+            trunkSync.commit &&
+            trunkSync.commit.toLowerCase() !== expectedAfter.toLowerCase()
+          ) {
+            const containsAfter = await isCommitAncestorAsync(
+              checkoutPath,
+              expectedAfter,
+              trunkSync.commit,
+              env,
+            );
+            if (!containsAfter) {
+              return { trunkSync, sync: null, headMismatch: true as const };
+            }
+          }
+          const sync = syncPlanStoreFromCheckout(
             targetProjectId,
             checkoutPath,
             ledger?.db,
           );
+          return { trunkSync, sync, headMismatch: false as const };
         })();
         const trackedWork = syncWork.then(
           () => undefined,
@@ -424,7 +459,33 @@ export async function githubWebhookPlugin(
         options.trackWork?.(trackedWork);
 
         try {
-          const sync = await syncWork;
+          const { trunkSync, sync, headMismatch } = await syncWork;
+          if (trunkSync.status === "failed") {
+            const statusCode = trunkSync.reason === "fetch_failed" ? 502 : 409;
+            return reply.status(statusCode).send({
+              status: "sync_failed",
+              projectId: targetProjectId,
+              event: "push",
+              branch: syncBranch,
+              reason: trunkSync.reason,
+              error: trunkSync.message,
+              commit: trunkSync.commit ?? null,
+            });
+          }
+          if (headMismatch) {
+            fastify.log.warn(
+              `Plan sync skipped for ${targetProjectId} on push to ${syncBranch}: checkout ${trunkSync.commit} does not contain ${expectedAfter}`,
+            );
+            return reply.status(409).send({
+              status: "sync_failed",
+              projectId: targetProjectId,
+              event: "push",
+              branch: syncBranch,
+              reason: "head_mismatch",
+              expectedAfter,
+              commit: trunkSync.commit,
+            });
+          }
           if (sync === null) {
             return reply
               .status(200)
@@ -435,6 +496,7 @@ export async function githubWebhookPlugin(
             projectId: targetProjectId,
             event: "push",
             branch: syncBranch,
+            ...(trunkSync.commit ? { commit: trunkSync.commit } : {}),
             sync,
           });
         } catch (err) {
@@ -595,11 +657,16 @@ export async function githubWebhookPlugin(
         mergedBy: pr.merged_by?.login || "unknown",
         status: pr.merged ? "merged" : "closed",
         headBranch: headRef,
+        ...(typeof pr.head?.sha === "string" && pr.head.sha.length > 0
+          ? { headSha: pr.head.sha }
+          : {}),
       };
 
       // 5. Trigger Harvest (FR-H01)
-      const env = gitEnv?.();
-      if (pr.merged) syncTrunkForHarvest(checkoutPath, baseRef, env);
+      const env = gitEnv ? gitEnv(checkoutPath) : undefined;
+      if (pr.merged) {
+        await syncTrunkForHarvestAsync(checkoutPath, baseRef, env);
+      }
       const harvest = harvestFeature(
         checkoutPath,
         record,

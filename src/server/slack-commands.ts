@@ -12,6 +12,7 @@ import {
   scopedFeaturePath,
   scopedSpecsDirectory,
 } from "../adapters/filesystem/scoped-feature.js";
+import { repositoryGitEnv } from "../adapters/git/process-env.js";
 import { verifyEnrolledCheckout } from "../adapters/git/project-id.js";
 import type { ProjectRoutingService } from "../application/project-routing/index.js";
 import { findOpenPr, listOpenPrs, listRuns } from "../db/runs.js";
@@ -54,6 +55,7 @@ import { PlanSolver } from "../engine/plan-solver.js";
 import { PlanStore } from "../engine/plan-store.js";
 import type { OperationsStorePort } from "../ports/operations-port.js";
 import type { VcsProjectPort } from "../ports/vcs-port.js";
+import { detectDefaultBranch, syncTrunkForHarvestAsync } from "../utils/git.js";
 import { resolveProjectId } from "../utils/project-id.js";
 import {
   type DeferDispatchDrain,
@@ -1188,6 +1190,19 @@ const handlers: Record<string, SlashCommandHandler> = {
         );
       }
       try {
+        const trunkBranch =
+          context.enrolledProject?.trunkBranch ??
+          detectDefaultBranch(checkout, "develop");
+        const trunkSync = await syncTrunkForHarvestAsync(
+          checkout,
+          trunkBranch,
+          repositoryGitEnv(checkout),
+        );
+        if (trunkSync.status === "failed") {
+          return ephemeralWarning(
+            `:warning: Trunk sync failed (\`${trunkSync.reason}\`): ${trunkSync.message}`,
+          );
+        }
         const sync = syncPlanStoreFromCheckout(projectId, checkout, context.db);
         if (!sync) {
           return ephemeralWarning(

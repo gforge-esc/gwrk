@@ -203,7 +203,7 @@ Open GitHub Settings and select Developer settings. Open Personal access tokens 
 | `github-orgs/dgonzo` | `dgonzo` personal account | Only select repositories | 90 days |
 | `github-orgs/wisecodeai` | Exact WiseCode org slug | Only select repositories | 90 days |
 
-Match the filename to the exact lowercase owner in `git config --get remote.origin.url`. If the WiseCode org requires admin approval for fine-grained PATs, request approval before running preflight. Install the WiseCode token only on hosts authorized for WiseCode repositories.
+Match the filename to the exact lowercase owner in `git config --get remote.origin.url`. If the WiseCode org requires admin approval for fine-grained PATs, request approval before running preflight. A single-operator host can serve `gforge-esc` and `dgonzo` and `wisecodeai` together using per-org token files.
 
 Set Account permissions to None. Set these repository permissions on each PAT.
 

@@ -133,6 +133,9 @@ function tryLoadConfigForRemote(cwd: string):
         readonly credentialFile?: string;
         readonly credentialOrigin?: string;
       };
+      readonly project?: {
+        readonly githubRepo?: string;
+      };
     }
   | undefined {
   try {
@@ -152,6 +155,9 @@ function tryLoadConfigForRemote(cwd: string):
           remoteUrl?: string;
           credentialFile?: string;
           credentialOrigin?: string;
+        };
+        project?: {
+          githubRepo?: string;
         };
       };
       return parsed && typeof parsed === "object" ? parsed : undefined;
@@ -185,6 +191,15 @@ function handleRemotePlanError(err: unknown): never {
     ) {
       hint =
         "Verify --server-url uses HTTPS and matches --credential-origin and --credential-file.";
+    } else if (
+      err.serverCode === "AMBIGUOUS_PROJECT_SELECTION" ||
+      (err.statusCode === 400 && /select one project/i.test(message))
+    ) {
+      hint =
+        "Pass --project <slug-or-repo>, set GWRK_PROJECT, or configure project.githubRepo in .gwrkrc.json.";
+    } else if (err.statusCode === 400) {
+      hint =
+        "Verify request options and pass --project <slug-or-repo> if required.";
     } else if (err.statusCode === 401 || err.statusCode === 403) {
       hint =
         "Verify --credential-file, --credential-origin, and project role grants.";
@@ -446,6 +461,9 @@ Subcommands:
           if (out.isJson) {
             out.write(res);
             return;
+          }
+          if (res.commit) {
+            logCliOutput(`  Commit: ${res.commit.slice(0, 7)}`);
           }
           printSyncSummary(res.sync);
           return;

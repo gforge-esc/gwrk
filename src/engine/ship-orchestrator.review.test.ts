@@ -39,11 +39,54 @@ vi.mock("../utils/agent.js", () => ({
 }));
 vi.mock("node:child_process", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:child_process")>();
+  const execSyncMock = vi.fn();
+  const execFileMock = vi.fn(
+    (
+      file: string,
+      args: readonly string[] | ((err: unknown, stdout: string, stderr: string) => void),
+      optsOrCb?: unknown,
+      maybeCb?: unknown,
+    ) => {
+      const cb = (
+        typeof args === "function"
+          ? args
+          : typeof optsOrCb === "function"
+            ? optsOrCb
+            : maybeCb
+      ) as ((err: unknown, stdout: string, stderr: string) => void) | undefined;
+      const cmdArgs = Array.isArray(args) ? args : [];
+      const script = cmdArgs[cmdArgs.length - 1] ?? file;
+      const opts =
+        optsOrCb && typeof optsOrCb === "object"
+          ? (optsOrCb as Record<string, unknown>)
+          : undefined;
+      try {
+        const out = execSyncMock(script, opts);
+        cb?.(null, out == null ? "" : String(out), "");
+      } catch (err) {
+        const e = err as {
+          status?: number;
+          code?: number | string;
+          stdout?: Buffer | string;
+          stderr?: Buffer | string;
+        };
+        if (typeof e.status === "number" && e.code === undefined) {
+          e.code = e.status;
+        }
+        cb?.(
+          err,
+          e.stdout == null ? "" : String(e.stdout),
+          e.stderr == null ? "" : String(e.stderr),
+        );
+      }
+      return undefined as never;
+    },
+  );
   return {
     ...actual,
-    execSync: vi.fn(),
+    execSync: execSyncMock,
     exec: vi.fn(),
-    execFile: vi.fn(),
+    execFile: execFileMock,
   };
 });
 

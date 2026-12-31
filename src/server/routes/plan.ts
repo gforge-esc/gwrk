@@ -9,6 +9,7 @@ import {
   scopedFeatureDirectory,
   scopedFeaturePath,
 } from "../../adapters/filesystem/scoped-feature.js";
+import { repositoryGitEnv } from "../../adapters/git/process-env.js";
 import { verifyEnrolledCheckout } from "../../adapters/git/project-id.js";
 import { type GateResultRecord, getAllGateResults } from "../../db/gates.js";
 import type { PlanFeature, PlanPhase } from "../../db/plan.js";
@@ -41,6 +42,10 @@ import type {
 import { DriftDetector } from "../../engine/drift-detector.js";
 import { PlanSolver } from "../../engine/plan-solver.js";
 import type { ProjectRegistryPort } from "../../ports/store-port.js";
+import {
+  detectDefaultBranch,
+  syncTrunkForHarvestAsync,
+} from "../../utils/git.js";
 import {
   hydratePlanStoreIfEmpty,
   syncPlanStoreFromCheckout,
@@ -806,11 +811,39 @@ export async function planRoutes(
     }
 
     const checkoutRoot = auth.verifiedCheckoutRoot;
-    const syncWork = Promise.resolve().then(() =>
-      syncPlanStoreFromCheckout(auth.projectId, checkoutRoot, options?.db),
-    );
+    const trunkBranch =
+      options?.registry?.getProject(auth.projectId)?.trunkBranch ??
+      detectDefaultBranch(checkoutRoot, "develop");
+    const syncWork = (async () => {
+      const trunkSync = await syncTrunkForHarvestAsync(
+        checkoutRoot,
+        trunkBranch,
+        repositoryGitEnv(checkoutRoot),
+      );
+      if (trunkSync.status === "failed") {
+        return { trunkSync, sync: null };
+      }
+      const sync = syncPlanStoreFromCheckout(
+        auth.projectId,
+        checkoutRoot,
+        options?.db,
+      );
+      return { trunkSync, sync };
+    })();
     options?.trackWork?.(syncWork);
-    const sync = await syncWork;
+    const { trunkSync, sync } = await syncWork;
+
+    if (trunkSync.status === "failed") {
+      return reply
+        .status(trunkSync.reason === "fetch_failed" ? 502 : 409)
+        .send({
+          ok: false,
+          code: "TRUNK_SYNC_FAILED",
+          reason: trunkSync.reason,
+          error: trunkSync.message,
+          commit: trunkSync.commit ?? null,
+        });
+    }
 
     if (!sync) {
       return reply.status(409).send({
@@ -824,6 +857,7 @@ export async function planRoutes(
       PlanSyncResponseSchema.parse({
         ok: true,
         projectId: auth.projectId,
+        ...(trunkSync.commit ? { commit: trunkSync.commit } : {}),
         sync,
       }),
     );

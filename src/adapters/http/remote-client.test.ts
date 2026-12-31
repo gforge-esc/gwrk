@@ -70,11 +70,15 @@ describe("FR-009: enforces HTTPS origin binding, redirect error, timeout, and er
           GWRK_SERVER_URL: "https://env.gforge.ai",
           GWRK_CREDENTIAL_FILE: "/env/cred",
           GWRK_CREDENTIAL_ORIGIN: "https://flag.gforge.ai",
+          GWRK_PROJECT: "env-project",
         },
         config: {
           server: {
             remoteUrl: "https://config.gforge.ai",
             credentialFile: "/cfg/cred",
+          },
+          project: {
+            githubRepo: "org/config-repo",
           },
         },
       }),
@@ -84,6 +88,34 @@ describe("FR-009: enforces HTTPS origin binding, redirect error, timeout, and er
       credentialOrigin: "https://flag.gforge.ai",
       projectSelector: "alpha",
     });
+
+    expect(
+      resolveRemoteServerConfig({
+        env: { GWRK_PROJECT: "env-project" },
+        config: {
+          server: { remoteUrl: "https://config.gforge.ai" },
+          project: { githubRepo: "org/config-repo" },
+        },
+      })?.projectSelector,
+    ).toBe("env-project");
+
+    expect(
+      resolveRemoteServerConfig({
+        env: { GWRK_PROJECT: "   " },
+        config: {
+          server: { remoteUrl: "https://config.gforge.ai" },
+          project: { githubRepo: "org/config-repo" },
+        },
+      })?.projectSelector,
+    ).toBe("org/config-repo");
+
+    expect(
+      resolveRemoteServerConfig({
+        config: {
+          server: { remoteUrl: "https://config.gforge.ai" },
+        },
+      })?.projectSelector,
+    ).toBeUndefined();
   });
 
   it("TR-009 US-007 rejects http:// targets and mismatched origins before any fetch call", async () => {
@@ -194,6 +226,28 @@ describe("FR-009: enforces HTTPS origin binding, redirect error, timeout, and er
       expect(rErr.message).not.toContain(CANARY_TOKEN);
       expect(rErr.safeUrl).toContain("https://gwrk.gforge.ai/api/projects");
     }
+
+    const ambiguousFetch = vi.fn(async () => {
+      return new Response(
+        JSON.stringify({
+          ok: false,
+          code: "AMBIGUOUS_PROJECT_SELECTION",
+          error: "Select one project explicitly.",
+        }),
+        { status: 400, headers: { "content-type": "application/json" } },
+      );
+    });
+    const ambiguousClient = new RemoteServerClient({
+      baseUrl: ORIGIN,
+      boundOrigin: ORIGIN,
+      credentials: makeCredPort(ORIGIN),
+      fetchImpl: ambiguousFetch as unknown as typeof fetch,
+    });
+    await expect(ambiguousClient.getPlanFeatures()).rejects.toMatchObject({
+      code: "HTTP_ERROR",
+      statusCode: 400,
+      serverCode: "AMBIGUOUS_PROJECT_SELECTION",
+    });
 
     const invalidSchemaFetch = vi.fn(async () => {
       return new Response(JSON.stringify({ wrong: true }), {

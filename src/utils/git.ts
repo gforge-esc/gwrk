@@ -2,10 +2,150 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { promisify } from "node:util";
 import { logCliError, warnCli } from "../adapters/cli/output-scope.js";
+import { redactAuthText } from "../domain/auth-policy.js";
+
+const COMMIT_SHA_RE = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i;
+let cachedExecFileAsync:
+  | ((
+      file: string,
+      args: readonly string[],
+      options: {
+        cwd?: string;
+        env?: NodeJS.ProcessEnv;
+        encoding?: "utf-8";
+        timeout?: number;
+        maxBuffer?: number;
+      },
+    ) => Promise<{ stdout: string; stderr: string }>)
+  | null = null;
+function execFileAsync(
+  file: string,
+  args: readonly string[],
+  options: {
+    cwd?: string;
+    env?: NodeJS.ProcessEnv;
+    encoding?: "utf-8";
+    timeout?: number;
+    maxBuffer?: number;
+  },
+): Promise<{ stdout: string; stderr: string }> {
+  if (!cachedExecFileAsync) {
+    cachedExecFileAsync = promisify(
+      execFile,
+    ) as unknown as typeof cachedExecFileAsync;
+  }
+  return cachedExecFileAsync?.(file, args, options) as Promise<{
+    stdout: string;
+    stderr: string;
+  }>;
+}
+const lastSuccessfulFetchByRepo = new Map<string, string>();
+
+export type TrunkSyncFailureReason =
+  | "not_git_repo"
+  | "dirty_working_tree"
+  | "fetch_failed"
+  | "merge_failed";
+
+export type TrunkSyncResult =
+  | {
+      status: "updated" | "already_current" | "no_remote";
+      commit: string;
+      previousCommit?: string;
+      syncedAt: string;
+    }
+  | {
+      status: "failed";
+      reason: TrunkSyncFailureReason;
+      message: string;
+      commit?: string;
+    };
+
+export interface DeleteRemoteBranchResult {
+  deleted: boolean;
+  reason?: "missing" | "tip_moved" | "error";
+}
+
+function resolveGitDir(repoPath: string): string | null {
+  const dotGit = path.join(repoPath, ".git");
+  try {
+    const stat = fs.lstatSync(dotGit);
+    if (stat.isDirectory()) return dotGit;
+    if (stat.isFile()) {
+      const content = fs.readFileSync(dotGit, "utf-8");
+      const match = content.match(/^gitdir:\s*(.+)\s*$/m);
+      if (!match) return null;
+      return path.resolve(repoPath, match[1].trim());
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+export function recordSuccessfulFetch(
+  repoPath: string,
+  timestamp: string = new Date().toISOString(),
+): void {
+  lastSuccessfulFetchByRepo.set(path.resolve(repoPath), timestamp);
+}
+
+export function getLastSuccessfulFetchAt(repoPath: string): string | null {
+  const cached = lastSuccessfulFetchByRepo.get(path.resolve(repoPath));
+  if (cached) return cached;
+  const gitDir = resolveGitDir(repoPath);
+  if (!gitDir) return null;
+  const fetchHead = path.join(gitDir, "FETCH_HEAD");
+  try {
+    const stat = fs.statSync(fetchHead);
+    return stat.mtime.toISOString();
+  } catch {
+    return null;
+  }
+}
+
+function extractRedactedGitError(err: unknown): string {
+  const e = err as {
+    stderr?: Buffer | string;
+    stdout?: Buffer | string;
+    message?: string;
+  };
+  const stderr = e.stderr?.toString().trim() ?? "";
+  const stdout = e.stdout?.toString().trim() ?? "";
+  const raw = stderr || stdout || e.message || String(err);
+  const firstMeaningful =
+    raw
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .find(Boolean) ?? raw;
+  return redactAuthText(firstMeaningful).slice(0, 400);
+}
+
+function nonInteractiveGitEnv(env?: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  return {
+    ...(env ?? process.env),
+    GIT_TERMINAL_PROMPT: "0",
+  };
+}
+
+function parseRemoteHeadSha(output: string, branch: string): string | null {
+  const lines = output
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+  if (lines.length === 0) return null;
+  if (lines.length !== 1) return null;
+  const [sha, ref] = lines[0].split(/\s+/);
+  if (!sha || !COMMIT_SHA_RE.test(sha) || ref !== `refs/heads/${branch}`) {
+    return null;
+  }
+  return sha.toLowerCase();
+}
 
 /**
  * Auto-detects the default branch of a repository.
@@ -341,38 +481,354 @@ export async function syncBranch(
 
 /**
  * Fetches origin/<baseBranch> and fast-forwards the local checkout when clean
- * on baseBranch, or updates the local baseBranch ref otherwise. Non-fatal when
- * offline or running in a non-git test fixture.
+ * on baseBranch, or updates the local baseBranch ref otherwise. Returns a
+ * structured status and logs redacted failure details instead of swallowing errors.
+ */
+export async function syncTrunkForHarvestAsync(
+  repoPath: string,
+  baseBranch = "develop",
+  env?: NodeJS.ProcessEnv,
+): Promise<TrunkSyncResult> {
+  if (!fs.existsSync(path.join(repoPath, ".git"))) {
+    return {
+      status: "failed",
+      reason: "not_git_repo",
+      message: "Directory is not a git repository",
+    };
+  }
+  const gitEnv = nonInteractiveGitEnv(env);
+  const execOpts = {
+    cwd: repoPath,
+    env: gitEnv,
+    encoding: "utf-8" as const,
+    timeout: 30_000,
+    maxBuffer: 4 * 1024 * 1024,
+  };
+
+  let beforeSha: string | undefined;
+  try {
+    beforeSha = (
+      await execFileAsync("git", ["rev-parse", "HEAD"], execOpts)
+    ).stdout.trim();
+  } catch {
+    beforeSha = undefined;
+  }
+
+  try {
+    const remoteUrl = (
+      await execFileAsync("git", ["remote", "get-url", "origin"], execOpts)
+    ).stdout.trim();
+    if (!remoteUrl) {
+      return {
+        status: "no_remote",
+        commit: beforeSha ?? "",
+        syncedAt: new Date().toISOString(),
+      };
+    }
+  } catch {
+    return {
+      status: "no_remote",
+      commit: beforeSha ?? "",
+      syncedAt: new Date().toISOString(),
+    };
+  }
+
+  try {
+    await execFileAsync(
+      "git",
+      ["fetch", "--no-tags", "origin", baseBranch],
+      execOpts,
+    );
+  } catch (err) {
+    const message = extractRedactedGitError(err);
+    warnCli(
+      `Trunk fetch failed for ${repoPath} (origin/${baseBranch}): ${message}`,
+    );
+    return {
+      status: "failed",
+      reason: "fetch_failed",
+      message,
+      ...(beforeSha ? { commit: beforeSha } : {}),
+    };
+  }
+
+  let current = "";
+  try {
+    current = (
+      await execFileAsync(
+        "git",
+        ["rev-parse", "--abbrev-ref", "HEAD"],
+        execOpts,
+      )
+    ).stdout.trim();
+  } catch (err) {
+    const message = extractRedactedGitError(err);
+    warnCli(`Trunk branch lookup failed for ${repoPath}: ${message}`);
+    return {
+      status: "failed",
+      reason: "merge_failed",
+      message,
+      ...(beforeSha ? { commit: beforeSha } : {}),
+    };
+  }
+
+  if (current === baseBranch) {
+    try {
+      const statusOut = (
+        await execFileAsync("git", ["status", "--porcelain"], execOpts)
+      ).stdout.trim();
+      if (statusOut.length > 0) {
+        const message = "Working tree has uncommitted changes";
+        warnCli(`Trunk update skipped for ${repoPath}: ${message}`);
+        return {
+          status: "failed",
+          reason: "dirty_working_tree",
+          message,
+          ...(beforeSha ? { commit: beforeSha } : {}),
+        };
+      }
+    } catch (err) {
+      const message = extractRedactedGitError(err);
+      warnCli(`Trunk clean check failed for ${repoPath}: ${message}`);
+      return {
+        status: "failed",
+        reason: "dirty_working_tree",
+        message,
+        ...(beforeSha ? { commit: beforeSha } : {}),
+      };
+    }
+
+    try {
+      await execFileAsync(
+        "git",
+        ["merge", "--ff-only", `origin/${baseBranch}`],
+        execOpts,
+      );
+    } catch (err) {
+      const message = extractRedactedGitError(err);
+      warnCli(
+        `Trunk fast-forward failed for ${repoPath} (${baseBranch}): ${message}`,
+      );
+      return {
+        status: "failed",
+        reason: "merge_failed",
+        message,
+        ...(beforeSha ? { commit: beforeSha } : {}),
+      };
+    }
+  } else {
+    try {
+      await execFileAsync(
+        "git",
+        ["fetch", "--no-tags", "origin", `${baseBranch}:${baseBranch}`],
+        execOpts,
+      );
+    } catch (err) {
+      const message = extractRedactedGitError(err);
+      warnCli(
+        `Trunk ref update failed for ${repoPath} (${baseBranch}): ${message}`,
+      );
+      return {
+        status: "failed",
+        reason: "merge_failed",
+        message,
+        ...(beforeSha ? { commit: beforeSha } : {}),
+      };
+    }
+  }
+
+  let afterSha = beforeSha ?? "";
+  try {
+    afterSha = (
+      await execFileAsync(
+        "git",
+        ["rev-parse", current === baseBranch ? "HEAD" : baseBranch],
+        execOpts,
+      )
+    ).stdout.trim();
+  } catch {
+    // Keep beforeSha fallback when rev-parse fails after update.
+  }
+
+  const syncedAt = new Date().toISOString();
+  recordSuccessfulFetch(repoPath, syncedAt);
+  const status =
+    beforeSha && afterSha && beforeSha !== afterSha
+      ? "updated"
+      : "already_current";
+  return {
+    status,
+    commit: afterSha,
+    ...(beforeSha ? { previousCommit: beforeSha } : {}),
+    syncedAt,
+  };
+}
+
+/**
+ * Synchronous variant of syncTrunkForHarvestAsync for legacy callers and tests.
+ * Reports failures with redacted logs instead of swallowing errors.
  */
 export function syncTrunkForHarvest(
   repoPath: string,
   baseBranch = "develop",
   env?: NodeJS.ProcessEnv,
-): void {
-  if (!fs.existsSync(path.join(repoPath, ".git"))) return;
-  try {
-    const options = {
-      cwd: repoPath,
-      env,
-      stdio: "ignore" as const,
+): TrunkSyncResult {
+  if (!fs.existsSync(path.join(repoPath, ".git"))) {
+    return {
+      status: "failed",
+      reason: "not_git_repo",
+      message: "Directory is not a git repository",
     };
-    execFileSync("git", ["fetch", "origin", baseBranch], options);
-    const current = getCurrentBranch(repoPath, env);
-    if (current === baseBranch && isWorkingTreeClean(repoPath, env)) {
+  }
+  const gitEnv = nonInteractiveGitEnv(env);
+  const options = {
+    cwd: repoPath,
+    env: gitEnv,
+    encoding: "utf-8" as const,
+    stdio: ["ignore", "pipe", "pipe"] as ["ignore", "pipe", "pipe"],
+    timeout: 30_000,
+    maxBuffer: 4 * 1024 * 1024,
+  };
+
+  let beforeSha: string | undefined;
+  try {
+    beforeSha = execFileSync("git", ["rev-parse", "HEAD"], options).trim();
+  } catch {
+    beforeSha = undefined;
+  }
+
+  try {
+    const remoteUrl = execFileSync(
+      "git",
+      ["remote", "get-url", "origin"],
+      options,
+    ).trim();
+    if (!remoteUrl) {
+      return {
+        status: "no_remote",
+        commit: beforeSha ?? "",
+        syncedAt: new Date().toISOString(),
+      };
+    }
+  } catch {
+    return {
+      status: "no_remote",
+      commit: beforeSha ?? "",
+      syncedAt: new Date().toISOString(),
+    };
+  }
+
+  try {
+    execFileSync("git", ["fetch", "--no-tags", "origin", baseBranch], options);
+  } catch (err) {
+    const message = extractRedactedGitError(err);
+    warnCli(
+      `Trunk fetch failed for ${repoPath} (origin/${baseBranch}): ${message}`,
+    );
+    return {
+      status: "failed",
+      reason: "fetch_failed",
+      message,
+      ...(beforeSha ? { commit: beforeSha } : {}),
+    };
+  }
+
+  const current = getCurrentBranch(repoPath, gitEnv);
+  if (current === baseBranch) {
+    if (!isWorkingTreeClean(repoPath, gitEnv)) {
+      const message = "Working tree has uncommitted changes";
+      warnCli(`Trunk update skipped for ${repoPath}: ${message}`);
+      return {
+        status: "failed",
+        reason: "dirty_working_tree",
+        message,
+        ...(beforeSha ? { commit: beforeSha } : {}),
+      };
+    }
+    try {
       execFileSync(
         "git",
         ["merge", "--ff-only", `origin/${baseBranch}`],
         options,
       );
-    } else if (current !== baseBranch) {
+    } catch (err) {
+      const message = extractRedactedGitError(err);
+      warnCli(
+        `Trunk fast-forward failed for ${repoPath} (${baseBranch}): ${message}`,
+      );
+      return {
+        status: "failed",
+        reason: "merge_failed",
+        message,
+        ...(beforeSha ? { commit: beforeSha } : {}),
+      };
+    }
+  } else {
+    try {
       execFileSync(
         "git",
-        ["fetch", "origin", `${baseBranch}:${baseBranch}`],
+        ["fetch", "--no-tags", "origin", `${baseBranch}:${baseBranch}`],
         options,
       );
+    } catch (err) {
+      const message = extractRedactedGitError(err);
+      warnCli(
+        `Trunk ref update failed for ${repoPath} (${baseBranch}): ${message}`,
+      );
+      return {
+        status: "failed",
+        reason: "merge_failed",
+        message,
+        ...(beforeSha ? { commit: beforeSha } : {}),
+      };
     }
+  }
+
+  let afterSha = beforeSha ?? "";
+  try {
+    afterSha = execFileSync(
+      "git",
+      ["rev-parse", current === baseBranch ? "HEAD" : baseBranch],
+      options,
+    ).trim();
   } catch {
-    // Non-fatal: offline or local repository without origin remote
+    // Keep beforeSha fallback.
+  }
+
+  const syncedAt = new Date().toISOString();
+  recordSuccessfulFetch(repoPath, syncedAt);
+  const status =
+    beforeSha && afterSha && beforeSha !== afterSha
+      ? "updated"
+      : "already_current";
+  return {
+    status,
+    commit: afterSha,
+    ...(beforeSha ? { previousCommit: beforeSha } : {}),
+    syncedAt,
+  };
+}
+
+export async function isCommitAncestorAsync(
+  repoPath: string,
+  ancestorSha: string,
+  descendantRef: string,
+  env?: NodeJS.ProcessEnv,
+): Promise<boolean> {
+  if (!COMMIT_SHA_RE.test(ancestorSha)) return false;
+  try {
+    await execFileAsync(
+      "git",
+      ["merge-base", "--is-ancestor", ancestorSha, descendantRef],
+      {
+        cwd: repoPath,
+        env: nonInteractiveGitEnv(env),
+        timeout: 10_000,
+      },
+    );
+    return true;
+  } catch {
+    return false;
   }
 }
 
@@ -513,6 +969,114 @@ export function gitPush(repoPath: string, remote = "origin"): void {
 }
 
 /**
+ * Deletes a branch from origin only if the remote ref still points at expectedHeadSha.
+ * Uses --force-with-lease to protect reused feature branches from concurrent pushes.
+ */
+export function deleteRemoteBranchAtTipSync(
+  repoPath: string,
+  branch: string,
+  expectedHeadSha: string,
+  remote = "origin",
+  env?: NodeJS.ProcessEnv,
+): DeleteRemoteBranchResult {
+  if (!COMMIT_SHA_RE.test(expectedHeadSha)) {
+    warnCli(
+      `Skipping remote branch cleanup for ${branch}: invalid expected head SHA`,
+    );
+    return { deleted: false, reason: "error" };
+  }
+  const gitEnv = nonInteractiveGitEnv(env);
+  const readTip = (): { found: boolean; sha: string | null } => {
+    try {
+      const output = execFileSync(
+        "git",
+        [
+          "ls-remote",
+          "--exit-code",
+          "--heads",
+          "--",
+          remote,
+          `refs/heads/${branch}`,
+        ],
+        {
+          cwd: repoPath,
+          env: gitEnv,
+          encoding: "utf-8",
+          stdio: ["ignore", "pipe", "pipe"],
+          timeout: 30_000,
+        },
+      );
+      const parsed = parseRemoteHeadSha(output, branch);
+      return { found: parsed !== null, sha: parsed };
+    } catch (err) {
+      const status = (err as { status?: number }).status;
+      if (status === 2) {
+        return { found: false, sha: null };
+      }
+      throw err;
+    }
+  };
+
+  try {
+    const current = readTip();
+    if (!current.found || !current.sha) {
+      return { deleted: false, reason: "missing" };
+    }
+    if (current.sha !== expectedHeadSha.toLowerCase()) {
+      warnCli(
+        `Skipping remote branch cleanup for ${branch}: remote head ${current.sha} moved past merged head ${expectedHeadSha}`,
+      );
+      return { deleted: false, reason: "tip_moved" };
+    }
+    try {
+      execFileSync(
+        "git",
+        [
+          "push",
+          `--force-with-lease=refs/heads/${branch}:${expectedHeadSha}`,
+          "--",
+          remote,
+          `:refs/heads/${branch}`,
+        ],
+        {
+          cwd: repoPath,
+          env: gitEnv,
+          stdio: ["ignore", "ignore", "pipe"],
+          timeout: 30_000,
+        },
+      );
+      return { deleted: true };
+    } catch (pushErr) {
+      try {
+        const latest = readTip();
+        if (!latest.found || !latest.sha) {
+          return { deleted: false, reason: "missing" };
+        }
+        if (latest.sha !== expectedHeadSha.toLowerCase()) {
+          warnCli(
+            `Skipping remote branch cleanup for ${branch}: remote head ${latest.sha} moved past merged head ${expectedHeadSha}`,
+          );
+          return { deleted: false, reason: "tip_moved" };
+        }
+      } catch {
+        // Fall through to log the push error below.
+      }
+      const cleanMsg = extractRedactedGitError(pushErr);
+      logCliError(
+        `Failed to delete remote branch ${branch} (non-fatal): ${cleanMsg}`,
+      );
+      return { deleted: false, reason: "error" };
+    }
+  } catch (e: unknown) {
+    const cleanMsg = extractRedactedGitError(e);
+    logCliError(
+      `Failed to delete remote branch ${branch} (non-fatal): ${cleanMsg}`,
+    );
+    return { deleted: false, reason: "error" };
+  }
+}
+
+/**
  * Deletes a branch from origin.
  */
 export function deleteRemoteBranch(
@@ -529,9 +1093,7 @@ export function deleteRemoteBranch(
     });
   } catch (e: unknown) {
     // Log error but don't fail, as per FR-H08
-    const msg = e instanceof Error ? e.message : String(e);
-    // Suppress the massive stack trace and buffer output from execFileSync
-    const cleanMsg = msg.split("\n")[0];
+    const cleanMsg = extractRedactedGitError(e);
     logCliError(
       `Failed to delete remote branch ${branch} (non-fatal): ${cleanMsg}`,
     );

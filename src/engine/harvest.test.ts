@@ -26,6 +26,7 @@ vi.mock("../utils/git.js", async () => {
     ...(actual as any),
     commitFiles: vi.fn(),
     deleteRemoteBranch: vi.fn(),
+    deleteRemoteBranchAtTipSync: vi.fn(() => ({ deleted: true })),
   };
 });
 
@@ -227,6 +228,40 @@ describe("FR-H08: Branch Cleanup", () => {
   it("US-H06: cleanupBranch deletes branch (TR-H05)", async () => {
     await cleanupBranch("feat/test", "/tmp");
     expect(gitUtils.deleteRemoteBranch).toHaveBeenCalledWith("/tmp", "feat/test");
+  });
+
+  it("cleanupBranch uses SHA-guarded delete when expectedHeadSha is passed (#376)", async () => {
+    const sha = "104574ee0a574e488dafe6a88e778173ee38365a";
+    await cleanupBranch("feat/008-dashboards", "/tmp", undefined, sha);
+    expect(gitUtils.deleteRemoteBranchAtTipSync).toHaveBeenCalledWith(
+      "/tmp",
+      "feat/008-dashboards",
+      sha,
+      "origin",
+      undefined,
+    );
+  });
+
+  it("harvestFeature skips remote branch cleanup when headSha is missing (#376)", async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "gwrk-harvest-nosha-"));
+    try {
+      vi.clearAllMocks();
+      await harvestFeature(tmpDir, {
+        featureId: "008-dashboards",
+        phaseId: "phase-70",
+        prNumber: 475,
+        prUrl: "https://github.com/wisecodeai/daybook/pull/475",
+        mergeCommitSha: "43ab352a2a3cb6e5c14e9cec1ef5d9b2007fb3c4",
+        mergedAt: new Date().toISOString(),
+        mergedBy: "dev",
+        status: "merged",
+        headBranch: "feat/008-dashboards",
+      } as any);
+      expect(gitUtils.deleteRemoteBranch).not.toHaveBeenCalled();
+      expect(gitUtils.deleteRemoteBranchAtTipSync).not.toHaveBeenCalled();
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
   });
 });
 
